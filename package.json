@@ -1,14 +1,12 @@
 {
   "name": "@tzyc/dsh-model-visibility",
   "version": "1.16.1",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "type": "module",
   "engines": {
     "node": ">=24"
   },
-  "description": "Final maintenance release of DSH Model visibility: chat picker, capability evidence, guarded settings writes, and usage. New development moves to github.com/TZYCeng/DSH-The-Model-List.",
+  "description": "Private development baseline for DSH-The-Model-List, based on Model Visibility v1.16.1.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -52,9 +50,9 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/TZYCeng/dsh-model-visibility.git"
+    "url": "git+https://github.com/TZYCeng/DSH-The-Model-List.git"
   },
-  "homepage": "https://github.com/TZYCeng/dsh-model-visibility#readme",
+  "homepage": "https://github.com/TZYCeng/DSH-The-Model-List#readme",
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
