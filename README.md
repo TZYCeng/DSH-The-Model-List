@@ -8,7 +8,7 @@ DeepSeek Harness（DSH）的模型目录、能力核验、Token 用量统计与�
 
 ## 安装与启用
 
-1. 在 DSH「插件 → 添加插件」中输入 `dsh-the-model-list@2.0.0`，或从 [GitHub Releases](https://github.com/TZYCeng/DSH-The-Model-List/releases) 下载 `.tgz` 离线安装。
+1. 在 DSH「插件 → 添加插件」中输入 `dsh-the-model-list@2.0.1`，或从 [GitHub Releases](https://github.com/TZYCeng/DSH-The-Model-List/releases) 下载 `.tgz` 离线安装。
 2. 启用后刷新页面，在「设置 → 模型目录」打开主面板。
 3. 扩展行（按需在插件列表中启用）：
    - **模型响应兼容**（`dsh-the-model-list/response`）：将上游明确标记的 thinking 分离到 DSH 思考区，并识别支持的协议包装。
