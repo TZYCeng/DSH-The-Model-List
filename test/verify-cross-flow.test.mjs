@@ -322,7 +322,7 @@ test('each sweep owns its UUID, listing slots, and single nonblocking post-commi
   // An uncancellable old listing cannot be adopted by the new run after a route swap.
   assert.deepEqual([state.done, state.aliasMatches, state.publicReliable, state.runId], [2, 1, 1, active])
   assert.equal(peak, 2)
-  assert.deepEqual(hooks, [{ runId: active, mode: 'public', startedAt: state.startedAt, count: 1, ids: ['vendor/a'], effortIds: [] }])
+  assert.deepEqual(hooks, [{ runId: active, mode: 'public', startedAt: state.startedAt, count: 1, ids: ['vendor/a'], effortIds: [], inputIds: [] }])
   assert.deepEqual(verifier.cancel(active), { cancelled: false, reason: 'not-running', runId: active })
   assert.ok(trace.some(e => e.step === 'list' && e.data.status === 'busy'))
   assert.ok(trace.some(e => e.step === 'commit' && e.data.count > 0))
@@ -376,7 +376,7 @@ test('a partial refresh offers fresh exact and alias ladders, never an old unrel
   store.upsertEntries({ id: old, reasoningEfforts: ['low'], origins: ['checker'], evidence: [{ url: 'https://example.org/spec', fields: ['reasoningEfforts'] }] })
   const v = createCapabilityVerifier({ learned: store, logger: quiet,
     llm: { listProviders: () => [{ id: 'r' }], listModels: () => [old, exact, alias].map(id => ({ id })), prepareCall: () => assert.fail('no paid checker') },
-    fetch: catalogs({ free: { [old]: { limit: { context: 9000 } }, [exact]: { reasoningEfforts: ['medium'] } } }),
+    fetch: catalogs({ free: { [old]: { limit: { context: 9000 } }, [exact]: { reasoningEfforts: ['medium'], modalities: { input: ['text', 'image'] } } } }),
     onLearned: event => events.push(event),
   })
   const state = await v.start({ mode: 'supplement', checker })
@@ -384,6 +384,7 @@ test('a partial refresh offers fresh exact and alias ladders, never an old unrel
   assert.equal(state.aliasMatches, 1)
   assert.deepEqual(events[0].ids, [old, exact])
   assert.deepEqual(events[0].effortIds, [exact, alias])
+  assert.deepEqual(events[0].inputIds, [exact, alias])
   const aliasFact = store.getExact(alias)
   assert.equal(aliasFact.publicLookupId, exact)
   assert.ok(aliasFact.fieldVerifiedAt.reasoningEfforts >= state.startedAt)
@@ -404,6 +405,7 @@ test('alias observations persist separately and never inherit a ladder from a di
   assert.equal(fact.publicReasoning.publicLookupId, 'example/b')
   assert.equal(fact.fieldVerifiedAt.contextWindow, 10)
   assert.equal(fact.input, undefined)
+  assert.deepEqual(fact.publicInput, { input: ['image'], publicLookupId: 'example/b', verifiedAt: 20 })
   store.upsertEntries([alias(one, 'example/a2'), alias(two, 'example/b2')], { verifiedAt: 30 })
   assert.equal(reopened.getExact(one).publicLookupId, 'example/a2')
   assert.equal(reopened.getExact(one).reasoningEfforts, undefined)

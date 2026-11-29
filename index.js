@@ -301,8 +301,8 @@ export function apply(ctx, config) {
       settings,
       configEditor, overrides, trace,
       automaticWriteFact: service.automaticWriteFact,
-      onLearned: ({ effortIds, startedAt }) => {
-        if (effortIds?.length && bulk.inspect().enabled) void Promise.resolve().then(() => bulk.reconcile({ modelIds: effortIds, startedAt })).catch(() => trace('bulk', 'reconcile.failed', { ok: false }))
+      onLearned: ({ effortIds, inputIds, startedAt }) => {
+        if (effortIds?.length || inputIds?.length) bulk.reconcile({ effortIds, inputIds, startedAt })
       },
       onSettled: () => service.invalidate(),
       web: typeof scope.get === 'function' ? scope.get('web') : undefined,
@@ -317,7 +317,7 @@ export function apply(ctx, config) {
     })
     scope.effect(
       () => async () => {
-        // Stop authorization and prevent new work before waiting on workers.
+        // Stop new bulk dispatches before waiting on workers.
         bulk.dispose()
         versions.dispose()
         const stopping = [probe?.dispose?.(), service.dispose?.(), verifier.dispose()]

@@ -90,10 +90,10 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
   const features = Array.isArray(catalog?.learned?.features) ? catalog.learned.features : []
   const hasFeatureList = catalog?.source === 'host' && Array.isArray(catalog.learned?.features)
   const canEnableBulk = catalogAdvertisesBulk(catalog)
-  const readBulk = open && (canEnableBulk || catalog?.status === 'error' || (!hasFeatureList && catalog?.status === 'ready'))
+  const readBulk = canEnableBulk || (open && (catalog?.status === 'error' || (!hasFeatureList && catalog?.status === 'ready')))
   const bulk = verify.bulk
-  // Observe an already-known operation even when catalog/verification is no
-  // longer usable, but don't probe unsupported Hosts or an unopened checker.
+  // Keep known operations reachable across catalog failures. Only probe Hosts
+  // without a known feature list when the checker is opened.
   const cachedBulk = bulk?.getSnapshot()
   const keepBulk = (next) => Boolean(next?.snapshot?.enabled || next?.snapshot?.running || next?.mayBeEnabled || next?.pending || next?.lostReply || next?.snapshot?.rows?.length)
   const bulkState = React.useSyncExternalStore(bulk && (readBulk || keepBulk(cachedBulk)) ? bulk.subscribe : noSubscription, bulk?.getSnapshot ?? noBulk)
@@ -263,6 +263,7 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
       running ? h('button', { type: 'button', className: 'mvp_button', disabled: cancelLocked,
         title: t(requiresRunId && !runId ? 'checker.stopNoId' : 'checker.cancelTitle'), onClick: cancel }, t(stopping ? 'checker.stopping' : 'checker.cancel')) : null,
     ),
+    showBulk ? h(BulkEffortsControl, { api: bulk, t, canEnable: canEnableBulk }) : null,
     pendingWrite?.waitEnded != null ? h('div', { className: 'mvp_usageHint mvp_usageHint--warn mvp_checkerNotice', role: 'status' },
       t('checker.pendingWrite', { target: routeLabel(pendingWrite) })) : null,
     open ? h('div', { className: 'mvp_checkerBody' },
@@ -367,6 +368,5 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
       ) : null,
     ) : null,
     // Its own shallow child position survives collapsing verification and catalog fallback.
-    showBulk ? h(BulkEffortsControl, { api: bulk, t, canUse: open && canEnableBulk }) : null,
   )
 }

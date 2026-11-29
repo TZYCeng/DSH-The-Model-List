@@ -39,10 +39,10 @@ test('the private bundle reports its local identity without a registry lookup', 
   assert.equal(snapshot.latest, null)
 })
 
-test('support routes require explicit one-use scope tokens; preview/read do not dispatch writes',async t=>{
+test('support routes accept a direct switch action and GET does not dispatch',async t=>{
   const routes=new Map(), received=[];const journal=createDebugTrace({dir:scratch(t)});t.after(()=>journal.dispose())
   const connection={fetch:{register:r=>{routes.set(r.path.split('/').at(-1),r);return ()=>{}}}}
-  const bulk={inspect:()=>({enabled:false,rows:[],counts:{}}),preview:()=>({ticket:'t',rows:[{status:'pending'}],counts:{pending:1,skipped:0}}),enable:({ticket})=>{if(ticket!=='t')throw Object.assign(Error(),{code:'bulk-efforts/stale'});received.push(ticket);return {enabled:true}},disable:()=>({enabled:false})}
+  const bulk={inspect:()=>({enabled:false,rows:[],counts:{}}),enable:(...args)=>{received.push(args);return {enabled:true}},disable:()=>({enabled:false})}
   registerSupportRoutes({effect:f=>f()},{connection:wrapConnection(connection,journal.trace),diagnostics:journal,versions:createVersionInfo(),bulk})
   const req=(key,body)=>{const route=routes.get(key);const request=new Request('http://local/'+key,body?{method:'POST',body:JSON.stringify(body)}:{});
     // Mirrors dsh-client-connection 0.2.2-rc.5's node:http bridge: streaming routes
@@ -53,9 +53,10 @@ test('support routes require explicit one-use scope tokens; preview/read do not 
   assert.equal((await req('diagnostics',{action:'toggle',enabled:'false'})).status,400)
   const key=(await (await req('diagnostics',{action:'toggle',enabled:true})).json()).value.epoch
   assert.equal((await req('diagnostics',{action:'append',epoch:key,events:[]})).status,200)
-  assert.equal((await (await req('bulk-efforts',{action:'preview'})).json()).value.eligible,1)
-  assert.equal((await req('bulk-efforts',{action:'enable'})).status,400);assert.equal((await req('bulk-efforts',{action:'enable',ticket:'stale'})).status,409)
-  assert.deepEqual(received,[]);const accepted=await req('bulk-efforts',{action:'enable',ticket:'t'});assert.equal(accepted.status,200);assert.ok(accepted.headers.get('x-mv-request-id'));assert.deepEqual(received,['t'])
+  assert.equal((await (await req('bulk-efforts')).json()).value.enabled,false)
+  assert.equal((await req('bulk-efforts',{action:'preview'})).status,400)
+  assert.equal((await req('bulk-efforts',{action:'enable',ticket:'stale'})).status,400)
+  assert.deepEqual(received,[]);const accepted=await req('bulk-efforts',{action:'enable'});assert.equal(accepted.status,200);assert.ok(accepted.headers.get('x-mv-request-id'));assert.deepEqual(received,[[]])
   const before=journal.snapshot().count;await req('diagnostics');assert.equal(journal.snapshot().count,before)
   const stopped = (await (await req('diagnostics',{action:'toggle',enabled:false,detail:true})).json()).value
   assert.equal(stopped.enabled,false);assert.ok(stopped.events.some(e=>e.step==='recording.off'));assert.ok(stopped.events.some(e=>e.step==='response.sent'))

@@ -275,7 +275,7 @@ test('the usage store reads the ledger snapshot', async () => {
 
 const json = value => Response.json({ ok: true, value })
 const countsOf = rows => Object.fromEntries(['pending', 'written', 'skipped', 'failed'].map(k => [k, rows.filter(r => r.status === k).length]))
-const emptyBulk = () => ({ enabled: false, running: false, scopeCount: 0, rows: [], counts: countsOf([]) })
+const emptyBulk = () => ({ enabled: false, running: false, rows: [], counts: countsOf([]) })
 const tick = () => new Promise(setImmediate)
 
 test('unobserved invalidations stay lazy; the first subscriber loads one current generation, then an obsolete body cannot publish', async t => {
@@ -326,40 +326,35 @@ test('a stalled POST body releases pending and aborts transport even when the un
   body.resolve({ ok: true, value: { state: { runId: 'obsolete' } } }); await tick(); assert.equal(api.getSnapshot().snapshot, null)
 })
 
-test('bulk requests only hit the same-origin Host, store no ticket, and return a full per-route receipt', async t => {
-  const rows = [{ provider: 'a/b', model: 'c', authorized: true, status: 'pending', reason: 'ready' },
-    { provider: 'a', model: 'b/c', authorized: true, status: 'skipped', reason: 'awaiting-evidence' }]
-  const preview = { ...emptyBulk(), rows, total: 2, eligible: 1, skipped: 1, scopeCount: 2, counts: countsOf(rows), expiresAt: Date.now()+60_000, ticket: 'private-preview-ticket' }
-  const written = [{ ...rows[0], status: 'written' }, rows[1]]
-  const receipt = { enabled: true, running: false, rows: written, counts: countsOf(written), scopeCount: 2 }
+test('bulk switch posts only the action to the same-origin Host and preserves complete per-route results', async t => {
+  const rows = [{ provider: 'a/b', model: 'c', status: 'written', writtenInput: ['text', 'image'], writtenEfforts: ['high'] },
+    { provider: 'a', model: 'b/c', status: 'skipped', reason: 'awaiting-evidence' }]
+  const receipt = { enabled: true, running: false, rows, counts: countsOf(rows) }
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     calls.push({ url, init }); const action = init.body && JSON.parse(init.body).action
-    return json(action === 'preview' ? preview : action === 'enable' ? receipt : emptyBulk())
+    return json(action === 'enable' ? receipt : emptyBulk())
   })
   const s = createBulkEffortsApi({ canEnableBulk: () => true }); t.after(() => s.dispose()); await s.load()
-  const plan = await s.preview(); assert.equal(s.getSnapshot().snapshot.enabled, false)
-  assert.equal(JSON.stringify(s.getSnapshot()).includes(plan.ticket), false)
-  await assert.rejects(s.enable(''), /ticket/); await s.enable(plan.ticket); assert.deepEqual(s.getSnapshot().snapshot.rows, written); await s.disable()
-  assert.deepEqual(calls.map(c => c.init.body ? JSON.parse(c.init.body) : 'GET'), ['GET', { action: 'preview' }, { action: 'enable', ticket: plan.ticket }, { action: 'disable' }])
+  assert.equal(s.preview, undefined)
+  await s.enable(); assert.deepEqual(s.getSnapshot().snapshot.rows, rows); await s.disable()
+  assert.deepEqual(calls.map(c => c.init.body ? JSON.parse(c.init.body) : 'GET'), ['GET', { action: 'enable' }, { action: 'disable' }])
   assert.ok(calls.every(c => c.url === '/api/dsh-the-model-list/bulk-efforts' && c.init.credentials === 'same-origin' && c.init.signal instanceof AbortSignal))
-  const pristine = [...rows]
-  for (const patch of [{ scopeCount: 0 }, { eligible: 2, skipped: 0 }, { rows: [rows[0], rows[0]] }, { rows: [null, rows[1]] },
-    { rows: [{ ...rows[0], status: 'new-status' }, rows[1]] }, { rows: [{ ...rows[0], authorized: false }, rows[1]] }, { expiresAt: undefined }]) {
-    Object.assign(preview, { scopeCount: 2, eligible: 1, skipped: 1, rows: pristine, expiresAt: Date.now()+60_000 }, patch)
-    await assert.rejects(s.preview(), /Incomplete/)
+  for (const corrupt of [[rows[0], rows[0]], [null, rows[1]], [{ ...rows[0], status: 'new-status' }, rows[1]]]) {
+    receipt.rows = corrupt
+    await assert.rejects(s.enable(), /Incomplete bulk capability receipt/)
+    assert.equal(s.getSnapshot().status, 'error'); assert.equal(s.getSnapshot().pending, false)
+    assert.equal(s.getSnapshot().mayBeEnabled, true)
+    await s.disable()
   }
-  assert.equal(calls.filter(({ init }) => init.body?.includes('"action":"enable"')).length, 1, 'a corrupt preview never writes')
-  receipt.rows = [null]; await assert.rejects(s.enable('reviewed-ticket'), /Incomplete bulk-effort receipt/)
-  assert.equal(s.getSnapshot().status, 'error'); assert.equal(s.getSnapshot().pending, false)
 })
 
-test('resetting while bulk enable is in flight clears authority, preserves only an uncertainty notice and ignores the delayed Host', async t => {
+test('resetting while bulk enable is in flight clears the old Host state, preserves only an uncertainty notice and ignores the delayed Host', async t => {
   const deferred = Promise.withResolvers()
   const posts = []
   t.mock.method(globalThis, 'fetch', async (_url, init) => { if (init.method === 'POST') { posts.push(init); return deferred.promise }; return json(emptyBulk()) })
   const s = createBulkEffortsApi({ canEnableBulk: () => true }); t.after(() => s.dispose()); const off = s.subscribe(() => {}); await s.load()
-  const submitting = assert.rejects(s.enable('ticket'), { name: 'AbortError' })
+  const submitting = assert.rejects(s.enable(), { name: 'AbortError' })
   await s.invalidate({ reset: true }); await submitting
   assert.equal(s.getSnapshot().lostReply, true); assert.equal(s.getSnapshot().snapshot.enabled, false)
   assert.equal(posts.length, 1); assert.ok(posts[0].signal.aborted)
@@ -367,7 +362,7 @@ test('resetting while bulk enable is in flight clears authority, preserves only 
   s.clearLostReply(); assert.equal(s.getSnapshot().lostReply, false); off()
 })
 
-test('fresh bulk authorization requires live Host catalog advertisement; known active state still permits disable', async t => {
+test('a new bulk enable requires live Host catalog advertisement; known active state still permits disable', async t => {
   const active = { ...emptyBulk(), enabled: true, running: true }
   let mode = 'active'
   const posts = []
@@ -383,14 +378,13 @@ test('fresh bulk authorization requires live Host catalog advertisement; known a
   assert.equal(s.getSnapshot().status, 'error'); assert.equal(s.getSnapshot().snapshot.enabled, true)
   await s.disable(); assert.equal(s.getSnapshot().snapshot.enabled, false)
   for (catalog of [{ ...advertised, source: 'catalog' }, { ...advertised, status: 'error' }, { ...advertised, learned: { features: [] } }]) {
-    await assert.rejects(s.preview(), /not available/)
-    await assert.rejects(s.enable('stale-ticket'), /not available/)
-    await assert.rejects(s.disable(), /No known/)
+    await assert.rejects(s.enable(), /not available/)
+    await assert.rejects(s.disable(), /not known to be on/)
   }
   assert.deepEqual(posts, [{ action: 'disable' }])
 })
 
-test('a lost same-Host enable receipt can stop future fills, but connection reset clears that authority', async t => {
+test('a lost same-Host enable receipt can stop future fills, but connection reset clears the old Host state', async t => {
   const posts = []
   let old = false
   t.mock.method(globalThis, 'fetch', async (_url, init) => {
@@ -401,32 +395,32 @@ test('a lost same-Host enable receipt can stop future fills, but connection rese
   })
   let advertised = true
   const s = createBulkEffortsApi({ canEnableBulk: () => advertised }); t.after(() => s.dispose()); await s.load()
-  await assert.rejects(s.enable('one'), /lost transport/)
+  await assert.rejects(s.enable(), /lost transport/)
   assert.equal(s.getSnapshot().snapshot.enabled, false, 'a missing reply does not confirm enable')
   assert.equal(s.getSnapshot().mayBeEnabled, true)
   advertised = false; old = true; await s.load()
   assert.equal(s.getSnapshot().mayBeEnabled, true, 'an endpoint disappearing after good status is not a successful disable')
   await s.disable(); assert.equal(s.getSnapshot().mayBeEnabled, false)
-  advertised = true; await assert.rejects(s.enable('two'), /lost transport/)
+  advertised = true; await assert.rejects(s.enable(), /lost transport/)
   await s.invalidate({ reset: true }); await s.load()
   assert.equal(s.getSnapshot().available, false, 'a first 404 is an unsupported Host, not an action failure')
   assert.equal(s.getSnapshot().error, null)
   assert.equal(s.getSnapshot().mayBeEnabled, false)
-  await assert.rejects(s.disable(), /No known/)
-  assert.deepEqual(posts, [{ action: 'enable', ticket: 'one' }, { action: 'disable' }, { action: 'enable', ticket: 'two' }])
+  await assert.rejects(s.disable(), /not known to be on/)
+  assert.deepEqual(posts, [{ action: 'enable' }, { action: 'disable' }, { action: 'enable' }])
 })
 
-test('the dedicated checker dictionary covers disclosure, outcome statuses and row-level reasons in both languages', () => {
+test('the checker dictionary explains both capabilities, persisted changes and individual outcomes in both languages', () => {
   assert.deepEqual(Object.keys(CHECKER_ZH).sort(), Object.keys(CHECKER_EN).sort())
   for (const language of [CHECKER_ZH, CHECKER_EN]) {
-    for (const section of ['target','evidence','routes','cost','undo','privacy','limit']) {
-      assert.ok(language['bulk.terms.' + section + '.title']); assert.ok(language['bulk.terms.' + section + '.body'])
+    for (const key of ['offHint', 'onHint', 'stop', 'receiptList', 'writtenInput', 'writtenLevels', 'inputReason', 'effortReason']) {
+      assert.ok(language['bulk.' + key])
     }
     for (const status of ['pending','written','skipped','failed']) assert.ok(language['bulk.status.' + status])
   }
-  assert.match(CHECKER_ZH['bulk.terms.privacy.body'], /不对外联网.*不计费/)
-  assert.match(CHECKER_ZH['bulk.terms.limit.title'], /免死金牌/)
-  assert.match(CHECKER_EN['bulk.terms.undo.body'], /already written persist/)
+  assert.match(CHECKER_ZH['bulk.title'], /图片输入和思考档位/)
+  assert.match(CHECKER_EN['bulk.title'], /image input and reasoning levels/)
+  assert.match(CHECKER_EN['bulk.onHint'], /saved settings stay in place/)
 })
 
 test('patchDirectoryStore rewrites snapshots in place and restores', () => {

@@ -381,10 +381,8 @@ window.__ModuleLoader__.load({
         Array.isArray(state.learned?.features) && state.learned.features.includes('bulkEfforts')
     }
 
-    /** The preview ticket lives only in the open confirmation, never in preferences, traces, or a cached GET. */
     function createBulkEffortsApi(options) {
       const outcomes = ['pending', 'written', 'skipped', 'failed']
-      const count = (n) => Number.isSafeInteger(n) && n >= 0
       const scanRows = (rows) => {
         if (!Array.isArray(rows)) return null
         const keys = new Set(), counts = { pending: 0, written: 0, skipped: 0, failed: 0 }
@@ -400,16 +398,17 @@ window.__ModuleLoader__.load({
       const valueOf = (value) => {
         if (typeof value?.enabled !== 'boolean' || typeof value.running !== 'boolean') throw new Error('Malformed bulk-effort status.')
         const counts = scanRows(value.rows)
-        if (!counts || !record(value.counts) || !outcomes.every(k => value.counts[k] === counts[k]) ||
-            (value.enabled && !count(value.scopeCount))) throw Object.assign(new Error('Incomplete bulk-effort receipt.'), { code: 'bulk/receipt' })
+        if (!counts || !record(value.counts) || !outcomes.every(k => value.counts[k] === counts[k])) {
+          throw Object.assign(new Error('Incomplete bulk capability receipt.'), { code: 'bulk/receipt' })
+        }
         return { ...snapshotOf(value), available: true, mayBeEnabled: false }
       }
       const store = mirror({ name: 'bulk-efforts', initial: { ...emptySnapshot(), available: null, mayBeEnabled: false },
-        timeoutMs: options?.timeoutMs, warnOnLost: (action) => action !== 'preview',
+        timeoutMs: options?.timeoutMs, warnOnLost: () => true,
         read: async (signal) => {
           try { return valueOf(await request('/bulk-efforts', signal)) } catch (error) {
-            // Older Hosts lack this endpoint. A lost endpoint after a good read is
-            // not proof that this Host's authorization was revoked.
+            // Older Hosts lack this endpoint. Keep the last known switch state if
+            // the same Host's endpoint disappears after a successful read.
             if (error.status === 404 && store.getSnapshot().available !== true) return { available: false }
             throw error
           }
@@ -419,39 +418,24 @@ window.__ModuleLoader__.load({
       const requireEnable = () => {
         const { status, snapshot, mayBeEnabled } = store.getSnapshot()
         if (!options?.canEnableBulk?.() || status !== 'ready' || snapshot?.enabled !== false || snapshot.running || mayBeEnabled) {
-          throw new Error('Bulk-effort authorization is not available.')
+          throw new Error('Bulk capability filling is not available.')
         }
       }
-      const change = (action, ticket) => store.mutate(action, (signal) => request('/bulk-efforts', signal, ticket ? { action, ticket } : { action }),
+      const change = (action) => store.mutate(action, (signal) => request('/bulk-efforts', signal, { action }),
         valueOf, (error) => {
           const state = store.getSnapshot()
-          // A refused ticket does not grant anything. Timeout, transport, or a
-          // damaged receipt cannot prove the enable never took effect.
+          // Transport failures and incomplete receipts leave the enable outcome unknown.
           const mayBeEnabled = state.mayBeEnabled || (action === 'enable' && ![400, 404, 409].includes(error.status))
           return { ...state, status: 'error', error: failureText(error), mayBeEnabled }
         })
       return { ...store,
-        async preview(signal) {
+        async enable() {
           requireEnable()
-          const value = await store.mutate('preview', (requestSignal) => request('/bulk-efforts', requestSignal, { action: 'preview' }), null, null, signal)
-          const { rows, scopeCount, total, eligible, skipped, expiresAt } = value
-          const counts = scanRows(rows)
-          if (typeof value.ticket !== 'string' || !value.ticket || !Number.isFinite(expiresAt) ||
-              ![total, eligible, skipped, scopeCount].every(count) || eligible + skipped !== total || !counts || rows.length !== total ||
-              rows.some(row => typeof row.authorized !== 'boolean' || row.status === 'written' || (row.status === 'pending' && !row.authorized)) ||
-              counts.pending !== eligible || rows.filter(row => row.authorized).length !== scopeCount) {
-            throw new Error('Incomplete bulk-effort preview; nothing was authorized.')
-          }
-          return value
-        },
-        async enable(ticket) {
-          if (typeof ticket !== 'string' || !ticket) throw new Error('A confirmed preview ticket is required.')
-          requireEnable()
-          return change('enable', ticket)
+          return change('enable')
         },
         async disable() {
           const state = store.getSnapshot()
-          if (state.snapshot?.enabled !== true && !state.mayBeEnabled) throw new Error('No known bulk-effort authorization to turn off.')
+          if (state.snapshot?.enabled !== true && !state.mayBeEnabled) throw new Error('Bulk capability filling is not known to be on.')
           return change('disable')
         },
       }
@@ -474,13 +458,9 @@ window.__ModuleLoader__.load({
 
     const React = require('react')
     const h = React.createElement
-    const terms = ['target', 'evidence', 'routes', 'cost', 'undo', 'privacy', 'limit']
     const outcomes = ['pending', 'written', 'skipped', 'failed']
     const PAGE = 40
     const failText = (e) => String(e?.message ?? e)
-    // A settled-but-unverified dispatch is a subset of the Host's `failed` bucket.
-    // A pending dispatch and a pre-dispatch refusal are different outcomes. The
-    // specific read-back code is also usable with older Hosts lacking the flag.
     const unverifiedWrite = (row) => row.status === 'failed' && (row.outcomeUnknown === true || row.reason === 'settings-unverified')
 
     function reasonText(code, t) {
@@ -493,29 +473,42 @@ window.__ModuleLoader__.load({
       return other !== shared ? other : t('bulk.reason.other', { code: String(code) })
     }
 
-    /** Full authorization scope is inspectable (including identical IDs on different routes) without a giant initial DOM. */
-    function BulkRows({ rows, preview = false, t }) {
+    function labels(values, key, param, t, prefix) {
+      if (!Array.isArray(values)) return null
+      const names = values.filter(value => typeof value === 'string' && value).map(value => {
+        if (!prefix) return value
+        const translation = t(prefix + value)
+        return translation === prefix + value ? value : translation
+      })
+      return names.length ? t(key, { [param]: names.join(' / ') }) : null
+    }
+
+    /** Keep per-route receipts inspectable without mounting every row at once. */
+    function BulkRows({ rows, t }) {
       const [limit, setLimit] = React.useState(PAGE)
       const [open, setOpen] = React.useState(false)
       if (!Array.isArray(rows) || !rows.length) return null
-      const label = t(preview ? 'bulk.previewList' : 'bulk.receiptList', { count: rows.length })
+      const label = t('bulk.receiptList', { count: rows.length })
       return h('details', { className: 'mvp_checkerDetails mvp_bulkItems', open,
         onToggle: (event) => setOpen(event.currentTarget.open) },
         h('summary', null, label),
-        open ? h('ol', { tabIndex: 0, 'aria-label': label }, rows.slice(0, limit).map((row, i) => {
-          const levels = (ids, key) => Array.isArray(ids) && ids.some(id => typeof id === 'string')
-            ? t(key, { levels: ids.filter(id => typeof id === 'string').join(' / ') }) : null
-          const unknown = !preview && unverifiedWrite(row)
-          const stoppedBecause = !preview && row.authorized === false && typeof row.authorizationReason === 'string' && row.authorizationReason
-          const detail = [typeof row.authorized === 'boolean' && !stoppedBecause ? t(row.authorized ? 'bulk.inScope' : 'bulk.outScope') : null,
-            t('bulk.status.' + (unknown ? 'unverified' : outcomes.includes(row.status) ? row.status : 'unknown')),
+        open ? h('ol', { tabIndex: 0, 'aria-label': label }, rows.slice(0, limit).map((row) => {
+          const unknown = unverifiedWrite(row)
+          const written = row.status === 'written', pending = row.status === 'pending'
+          const detail = [t('bulk.status.' + (unknown ? 'unverified' : outcomes.includes(row.status) ? row.status : 'unknown')),
             unknown ? t(row.reason === 'settings-unverified' ? 'bulk.reason.settings-unverified' : 'bulk.reason.dispatch-unconfirmed') : reasonText(row.reason, t),
-            levels(row.efforts, 'bulk.levels'), row.status === 'pending' ? levels(row.additions, 'bulk.toFill') : null,
-            row.status === 'written' ? levels(row.writtenEfforts, 'bulk.writtenLevels') : null, levels(row.unresolvedEfforts, 'bulk.unresolved'),
+            labels(row.efforts, 'bulk.levels', 'levels', t),
+            pending ? labels(row.additions, 'bulk.toFill', 'levels', t) : null,
+            pending ? labels(row.input, 'bulk.plannedInput', 'input', t, 'modality.') : null,
+            written ? labels(row.writtenFields, 'bulk.writtenFields', 'fields', t, 'override.field.') : null,
+            written ? labels(row.writtenEfforts, 'bulk.writtenLevels', 'levels', t) : null,
+            written ? labels(row.writtenInput, 'bulk.writtenInput', 'input', t, 'modality.') : null,
+            labels(row.unresolvedEfforts, 'bulk.unresolved', 'levels', t),
+            row.inputReason && row.inputReason !== row.reason ? t('bulk.inputReason', { reason: reasonText(row.inputReason, t) }) : null,
+            row.effortReason && row.effortReason !== row.reason ? t('bulk.effortReason', { reason: reasonText(row.effortReason, t) }) : null,
             typeof row.source === 'string' && row.source ? t('bulk.source', { source: row.source }) : null,
-            row.alias === true && typeof row.matchedId === 'string' && row.matchedId ? t('bulk.aliasMatch', { id: row.matchedId }) : null,
-            stoppedBecause ? t('bulk.authorizationStopped', { reason: reasonText(stoppedBecause, t) }) : null]
-          return h('li', { key: JSON.stringify([row.provider, row.model, i]) },
+            row.alias === true && typeof row.matchedId === 'string' && row.matchedId ? t('bulk.aliasMatch', { id: row.matchedId }) : null]
+          return h('li', { key: JSON.stringify([row.provider, row.model]) },
             h('div', { className: 'mvp_bulkKey' }, t('bulk.provider', { id: row.provider }), ' · ', t('bulk.model', { id: row.model })),
             h('div', { className: 'mvp_bulkMeta' }, detail.filter(Boolean).join(' · ')))
         })) : null,
@@ -526,154 +519,68 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function termsView(t) {
-      return h('dl', { className: 'mvp_bulkTerms' }, terms.map((key) => h(React.Fragment, { key },
-        h('dt', null, t('bulk.terms.' + key + '.title')), h('dd', null, t('bulk.terms.' + key + '.body')))))
-    }
-
-    /** Native showModal confines focus/inerts the page; no CSS-only dialog or fallback that could bypass confirmation. */
-    function BulkConfirmDialog({ review, t, close, agree, expired, trigger, onUnavailable }) {
-      const ref = React.useRef(null), cancel = React.useRef(null)
-      const title = React.useId(), intro = React.useId()
-      React.useLayoutEffect(() => {
-        const node = ref.current
-        const original = trigger.current
-        try { node.showModal(); cancel.current.focus({ preventScroll: true }); node.scrollTop = 0 } catch { onUnavailable(); return }
-        return () => { node.close(); if (original?.isConnected) original.focus({ preventScroll: true }) }
-      }, [])
-      const keyDown = (event) => {
-        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return }
-        // Native dialogs keep pointer/assistive input outside inert. Wrap Tab as well (some browsers otherwise reach the chrome).
-        if (event.key !== 'Tab') return
-        const focusable = Array.from(ref.current.querySelectorAll('button:not(:disabled),summary,[tabindex="0"]'))
-          .filter(node => node.getClientRects().length > 0)
-        const first = focusable[0], last = focusable.at(-1), focused = ref.current.ownerDocument.activeElement
-        if (first && event.shiftKey && focused === first) { event.preventDefault(); last.focus() }
-        else if (last && !event.shiftKey && focused === last) { event.preventDefault(); first.focus() }
-      }
-      const data = review.data
-      return h('dialog', { ref, className: 'mvp_bulkDialog', 'aria-labelledby': title, 'aria-describedby': intro, 'aria-modal': true,
-        onCancel: (event) => { event.preventDefault(); close() }, onKeyDown: keyDown },
-        h('div', { className: 'mvp_bulkContent' },
-          h('h3', { id: title }, t('bulk.review')), h('p', { id: intro }, t('bulk.intro')),
-          data ? h('div', null, h('strong', null, t('bulk.previewCounts', data)),
-            h('p', null, t('bulk.scopeCount', { count: data.scopeCount })), h(BulkRows, { rows: data.rows, preview: true, t })) : null,
-          review.error ? h('p', { role: 'alert' }, t('bulk.previewError', { message: review.error })) : !data ? h('p', { role: 'status' }, t('bulk.previewLoading')) : null,
-          termsView(t),
-          data && (expired || data.scopeCount === 0) ? h('p', { role: 'status' }, t(expired ? 'bulk.expired' : 'bulk.noScope')) : null,
-        ),
-        h('div', { className: 'mvp_bulkActions' },
-          h('button', { type: 'button', ref: cancel, autoFocus: true, className: 'mvp_button', onClick: close }, t('bulk.cancel')),
-          h('button', { type: 'button', className: 'mvp_button mvp_button--accent', disabled: !data?.scopeCount || expired,
-            onClick: () => { if (data?.scopeCount && !expired) agree() } }, t('bulk.agree')),
-        ),
-      )
-    }
-
-    function BulkEffortsControl({ api, t, canUse }) {
+    function BulkEffortsControl({ api, t, canEnable }) {
       const state = useSource(api)
-      const [review, setReview] = React.useState(null)
       const [error, setError] = React.useState(null)
-      const [expired, setExpired] = React.useState(false)
       const [submitting, setSubmitting] = React.useState(null)
-      const opener = React.useRef(null), previewing = React.useRef(null), action = React.useRef(null)
+      const action = React.useRef(null)
       const hint = React.useId()
       const value = state.snapshot, enabled = value?.enabled === true
       const mayBeEnabled = state.mayBeEnabled === true && !enabled
-      const close = () => {
-        previewing.current?.abort(); previewing.current = null
-        setReview(null); setExpired(false)
-      }
-      React.useEffect(() => () => { previewing.current?.abort(); previewing.current = null; action.current = null }, [api])
-      React.useEffect(() => {
-        if (!review?.data || review.epoch !== state.epoch) return
-        const remaining = review.data.expiresAt - Date.now()
-        if (remaining <= 0) { setExpired(true); return }
-        const timer = setTimeout(() => setExpired(true), Math.min(remaining, 2_147_483_647))
-        return () => clearTimeout(timer)
-      }, [review, state.epoch])
-      React.useEffect(() => { if (review && (review.epoch !== state.epoch || enabled || mayBeEnabled || !canUse)) close() }, [review, state.epoch, enabled, mayBeEnabled, canUse])
+      React.useEffect(() => () => { action.current = null }, [api])
 
-      const open = async () => {
+      const epoch = state.epoch
+      const send = async (kind) => {
         const current = api.getSnapshot()
-        if (previewing.current || action.current || review || !canUse || current.epoch !== state.epoch ||
-            current.pending || current.status !== 'ready' || current.snapshot?.enabled !== false || current.mayBeEnabled) return
-        const ctl = new AbortController(), epoch = state.epoch
-        previewing.current = ctl
-        setError(null); setExpired(false); setReview({ epoch, controller: ctl })
-        try {
-          const data = await api.preview(ctl.signal)
-          if (previewing.current === ctl && api.getSnapshot().epoch === epoch) setReview({ epoch, data, controller: ctl })
-        } catch (e) {
-          if (previewing.current === ctl && !ctl.signal.aborted) setReview({ epoch, error: failText(e) })
-        }
-      }
-      const send = async (kind, ticket) => {
-        const current = api.getSnapshot(), epoch = state.epoch
         if (current.epoch !== epoch || action.current?.epoch === epoch || current.pending) return
+        if (kind === 'enable' && (!canEnable || current.status !== 'ready' || current.snapshot?.enabled !== false ||
+            current.snapshot.running || current.mayBeEnabled)) return
+        if (kind === 'disable' && current.snapshot?.enabled !== true && !current.mayBeEnabled) return
         const marker = { epoch }; action.current = marker
         setError(null); setSubmitting(marker)
-        try { if (kind === 'enable') await api.enable(ticket); else await api.disable() } catch (e) {
+        try { if (kind === 'enable') await api.enable(); else await api.disable() } catch (e) {
           if (action.current === marker && api.getSnapshot().epoch === epoch) {
             setError({ epoch, message: t('bulk.actionError', { message: failText(e) }) })
-            // A timed-out POST may still have been dispatched. Read status, never retry the write or silently obtain another ticket.
+            // A timed-out POST may have taken effect. Read status without repeating the write.
             void api.load()
           }
         } finally {
           if (action.current === marker) { action.current = null; setSubmitting(null) }
         }
       }
-      const agree = () => {
-        const current = api.getSnapshot(), data = review?.data
-        // A detached confirmation must never authorize a ticket from an earlier dialog on this same Host.
-        if (!data || previewing.current !== review.controller) return
-        if (expired || data.expiresAt <= Date.now() || data.scopeCount < 1 || !previewing.current || previewing.current.signal.aborted ||
-            action.current?.epoch === current.epoch || !canUse || current.epoch !== review.epoch || current.pending ||
-            current.status !== 'ready' || current.snapshot?.enabled !== false || current.mayBeEnabled) {
-          setExpired(true); return
-        }
-        close(); void send('enable', data.ticket)
-      }
-      // Disabling only stops future dispatches. Keep it reachable even if refreshing the catalog or a receipt failed.
-      const pending = submitting?.epoch === state.epoch || action.current?.epoch === state.epoch || state.pending
-      const locked = pending || !value || (!enabled && (!canUse || mayBeEnabled || value.running || state.status !== 'ready'))
+      // Keep stop reachable if the catalog or a status refresh failed.
+      const pending = Boolean(submitting?.epoch === state.epoch || state.pending)
+      const locked = pending || !value || (!enabled && (!canEnable || mayBeEnabled || value.running || state.status !== 'ready'))
       const ownError = error?.epoch === state.epoch ? error.message : null
       const counts = value?.counts
       const unverified = value?.rows?.filter(unverifiedWrite).length ?? 0
       return h('section', { className: 'mvp_bulkSection', 'aria-label': t('bulk.title') },
         h('div', { className: 'mvp_applyRow' },
-          h('button', { type: 'button', role: 'switch', ref: opener, className: 'mvp_switch', 'aria-checked': enabled,
-            'aria-label': t('bulk.title'), 'aria-describedby': hint, 'aria-disabled': locked, onClick: () => {
-              if (locked) return
-              if (enabled) { close(); void send('disable') } else void open()
-            } }, h('span', { className: 'mvp_thumb' })),
-          h('div', { className: 'mvp_applyText' }, h('span', { className: 'mvp_applyTitle' }, t('bulk.title')),
-            h('span', { className: 'mvp_applyHint', id: hint, role: 'status' }, t(pending ? 'bulk.submitting' : state.error || mayBeEnabled ? 'bulk.unconfirmed' :
-              !value ? 'bulk.unknown' : enabled ? 'bulk.onHint' : 'bulk.offHint')))),
-        mayBeEnabled ? h('button', { type: 'button', className: 'mvp_button', disabled: pending, onClick: () => { close(); void send('disable') } },
-          t('bulk.stop')) : null,
+          value && !mayBeEnabled ? h('button', { type: 'button', role: 'switch', className: 'mvp_bulkToggle', 'aria-checked': enabled,
+            'aria-describedby': hint, 'aria-disabled': locked, onClick: () => {
+              if (!locked) void send(enabled ? 'disable' : 'enable')
+            } }, h('span', { className: 'mvp_switch', 'aria-hidden': true, 'aria-checked': enabled }, h('span', { className: 'mvp_thumb' })),
+            h('span', { className: 'mvp_applyTitle' }, t('bulk.title'))) : h('span', { className: 'mvp_applyTitle' }, t('bulk.title')),
+          h('span', { className: 'mvp_applyHint', id: hint, role: 'status' }, t(pending ? 'bulk.submitting' : state.error || mayBeEnabled ? 'bulk.unconfirmed' :
+            !value ? 'bulk.unknown' : enabled ? 'bulk.onHint' : value.running ? 'bulk.draining' : !canEnable ? 'bulk.unavailable' : 'bulk.offHint'))),
+        mayBeEnabled ? h('button', { type: 'button', className: 'mvp_button', disabled: pending, onClick: () => void send('disable') }, t('bulk.stop')) : null,
         state.lostReply ? h('div', { className: 'mvp_banner mvp_banner--warn', role: 'alert' }, t('bulk.previousHost'), ' ',
           h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', onClick: api.clearLostReply }, t('bulk.dismiss'))) : null,
-        enabled ? h('details', { className: 'mvp_checkerDetails' }, h('summary', null, t('bulk.scopeDetails')),
-          h('p', null, t('bulk.scopeCount', { count: value.scopeCount })), termsView(t)) : null,
         ownError || state.error ? h('div', { className: 'mvp_usageHint mvp_usageHint--warn', role: 'alert' },
           ownError ?? t('bulk.readError', { message: state.error }), ' ',
-          h('button', { className: 'mvp_button mvp_button--quiet', type: 'button', disabled: state.pending || state.refreshing,
+          h('button', { className: 'mvp_button mvp_button--quiet', type: 'button', disabled: pending || state.refreshing,
             onClick: () => { setError(null); void api.load() } }, t('bulk.retry'))) : null,
-        value?.running ? h('div', { className: 'mvp_usageHint', role: 'status' }, t('bulk.running')) : null,
-        counts && state.status === 'ready' && (enabled || value.rows?.length || outcomes.some(k => counts[k] > 0)) ? h('div', null,
+        enabled && value.running ? h('div', { className: 'mvp_usageHint', role: 'status' }, t('bulk.running')) : null,
+        counts && (enabled || value.rows?.length || outcomes.some(k => counts[k] > 0)) ? h('div', null,
           h('div', { className: 'mvp_checkerProgressText', role: 'status' }, unverified ? t('bulk.receiptUnverified',
             { ...counts, failed: counts.failed - unverified, unverified }) : t('bulk.receipt', counts)),
           unverified ? h('div', { className: 'mvp_checkerOptionNote', role: 'status' }, t('bulk.verifyManually')) : null,
-          h(BulkRows, { rows: value.rows, t })) : null,
-        review && review.epoch === state.epoch && !enabled && !mayBeEnabled && canUse ? h(BulkConfirmDialog, { review, t, close, agree, expired, trigger: opener,
-          onUnavailable: () => { close(); setError({ epoch: state.epoch, message: t('bulk.dialogUnavailable') }) } }) : null,
+          h(BulkRows, { key: state.epoch, rows: value.rows, t })) : null,
       )
     }
 
 
     exports.BulkRows = BulkRows
-    exports.BulkConfirmDialog = BulkConfirmDialog
     exports.BulkEffortsControl = BulkEffortsControl
   })
 
@@ -687,55 +594,34 @@ window.__ModuleLoader__.load({
       'checker.writeWarning': '已开启写回：本轮可能持久修改提供商的空白输入或上下文配置。',
       'checker.fullWarning': '本轮会重查已有记录。使用校验员时可能增加用量。',
       'checker.stopNoId': '尚未取得本轮标识，暂不能安全取消。',
-      'bulk.title': '一键填入已查到的思考档位',
-      'bulk.offHint': '先看本机预览；不同意就不写入。',
-      'bulk.onHint': '已授权本次宿主运行；关闭只停止后续补填，不撤销已写设置。',
+      'bulk.title': '批量补填图片输入和思考档位',
+      'bulk.offHint': '开启即按已有证据补填当前提供商模型中缺失的设置，不受页面筛选限制。开启期间，后续核验也可触发补填。',
+      'bulk.onHint': '关闭后停止新的写入。已提交的写入仍可能完成，已写入的设置会保留。',
       'bulk.unknown': '正在读取总开关状态…', 'bulk.unconfirmed': '当前状态未知，请重新读取。',
-      'bulk.submitting': '正在提交，请等待宿主回执…', 'bulk.scopeDetails': '查看本次授权说明',
+      'bulk.submitting': '正在提交，请等待宿主回执…',
       'bulk.previousHost': '与原宿主的连接在提交后重置，结果未知。请回原宿主核对回执，不要重复提交。',
-      'bulk.dismiss': '知道了', 'bulk.stop': '停止后续补填', 'bulk.receiptDamaged': '回执不完整，不能确认逐项结果。',
+      'bulk.dismiss': '知道了', 'bulk.stop': '停止后续补填',
       'bulk.retry': '重新读取状态',
       'bulk.readError': '无法确认总开关状态：{message}',
       'bulk.actionError': '未能确认操作结果：{message}。请先核对状态和回执，不要重复提交。',
-      'bulk.previewError': '未能取得完整预览，没有授权写入：{message}',
-      'bulk.previewLoading': '正在读取本机路由与已有证据；还没有写入任何设置。',
-      'bulk.noScope': '没有可以授权的目标。关闭此窗口不会更改设置。',
-      'bulk.expired': '预览已过期或状态已变化。请取消，重新打开总开关核对新预览。',
-      'bulk.dialogUnavailable': '当前浏览器不能安全打开确认窗口，没有授权写入。',
-      'bulk.review': '写入前，先核对这份清单',
-      'bulk.intro': '这是菜单，不是试吃报告。只有点「同意并开启」才会写入，并允许下述范围内的后续补填。',
-      'bulk.previewCounts': '本机预览：共 {total} 条路由模型；本次可立即补填 {eligible}，本次跳过 {skipped}。',
-      'bulk.scopeCount': '授权范围：{count} 条路由模型（含等待证据的目标）。未列入授权的目标不会随开关自动加入。',
-      'bulk.terms.target.title': '会改哪里，什么时候改？',
-      'bulk.terms.target.body': '确认后，将已有可靠档位填入清单中的提供商模型配置，而不只是改本页标签。本次宿主运行期间，你后来主动核验出新档位时，也可在同一授权范围内补缺；不会因此自动发起核验。',
-      'bulk.terms.evidence.title': '资料不是实测',
-      'bulk.terms.evidence.body': '档位来自已有的目录声明或有依据的核验记录。清单会标出匹配的目录别名；确认只允许用该别名补填有安全协议映射的缺失档位，不写输入或上下文。这里不向目标模型发测试请求，不能证明档位有效。缺证据、协议不兼容或归属不明时跳过。',
-      'bulk.terms.routes.title': '同名模型不等于同一路由',
-      'bulk.terms.routes.body': '按「提供商＋模型 ID」逐项核对，不按同名复制。已有手工映射、明确禁用和受保护设置保留；新增路由或关键配置变化需重新预览并同意。仍可手工编辑。',
-      'bulk.terms.cost.title': '要付的是哪一笔？',
-      'bulk.terms.cost.body': '预览和填设置本身不产生模型费用。以后在对话里选用档位时，中转可能拒绝或忽略参数；更多思考可能更慢、消耗更多 Token 并增加费用。',
-      'bulk.terms.undo.title': '开关能关，墨水不会自己消失',
-      'bulk.terms.undo.body': '关闭或重载插件会停止后续派发。已派发的写入仍可能完成；已写配置会保留。需要还原时，请在提供商设置中按原值手动恢复；重要配置请先留存。',
-      'bulk.terms.privacy.title': '数据会去哪里？',
-      'bulk.terms.privacy.body': '预览只从当前宿主读取本机清单，不对外联网、不调用校验员、不计费，不会把对话或密钥发给目录站点。另行启动联网核验时，所选校验员和搜索服务可能收到待查模型 ID。',
-      'bulk.terms.limit.title': '不发「免死金牌」',
-      'bulk.terms.limit.body': '回执确认的是设置写入，不是上游能力或费用保证；不能绕过提供商规则、限额或故障。请按回执核对，关键任务先保留可用配置。',
-      'bulk.cancel': '取消，不写入', 'bulk.agree': '同意并开启',
-      'bulk.previewList': '核对逐项预览（{count}）', 'bulk.receiptList': '逐项回执（{count}）',
+      'bulk.receiptList': '逐项回执（{count}）',
+      'bulk.draining': '已停止新的写入，正在等待已提交的写入完成。', 'bulk.unavailable': '当前目录无法开启批量补填。',
+      'bulk.plannedInput': '待补填输入：{input}', 'bulk.writtenInput': '已写入输入：{input}', 'bulk.writtenFields': '已写入字段：{fields}',
+      'bulk.inputReason': '图片输入：{reason}', 'bulk.effortReason': '思考档位：{reason}',
+      'bulk.reason.already-image': '已有图片输入支持', 'bulk.reason.input-unmapped': '无法保留已有输入类型',
       'bulk.listMore': '再显示 {count} 条', 'bulk.listPosition': '显示 {shown}/{total}',
       'bulk.provider': '提供商：{id}', 'bulk.model': '模型：{id}', 'bulk.levels': '档位：{levels}', 'bulk.source': '证据：{source}',
-      'bulk.inScope': '在授权范围内', 'bulk.outScope': '不在授权范围', 'bulk.authorizationStopped': '后续补填已停止：{reason}',
-      'bulk.toFill': '将补填：{levels}', 'bulk.writtenLevels': '已回读：{levels}', 'bulk.unresolved': '未填入：{levels}',
+      'bulk.toFill': '将补填：{levels}', 'bulk.writtenLevels': '已写入档位：{levels}', 'bulk.unresolved': '未填入：{levels}',
       'bulk.reason.already-mapped': '已有映射，无需补填', 'bulk.reason.unmapped-efforts': '没有安全的档位参数映射',
       'bulk.reason.protocol-unmapped': '当前协议没有可确认的参数映射', 'bulk.reason.non-chat': '不是对话模型',
       'bulk.reason.manual-protected': '已有手工配置，保留原值', 'bulk.reason.reasoning-disabled': '已明确禁用思考',
       'bulk.aliasMatch': '目录别名：{id}',
-      'bulk.reason.reference-alias': '缺少可用于补填的当前别名档位证据', 'bulk.reason.reference-mismatch': '证据与目标身份不符',
-      'bulk.reason.match-not-reviewed': '别名匹配未获确认，请重新预览', 'bulk.reason.provider-excluded': '此提供商不在批量写入范围内',
+      'bulk.reason.reference-alias': '缺少可用于补填的目录别名证据', 'bulk.reason.reference-mismatch': '证据与目标身份不符',
+      'bulk.reason.provider-excluded': '此提供商不在批量写入范围内',
       'bulk.reason.model-ambiguous': '不能唯一确定模型条目', 'bulk.reason.route-default': '保留现有路由默认值',
       'bulk.reason.dispatched': '设置请求已派发，等待确认', 'bulk.reason.verified': '已写入并回读核对',
-      'bulk.reason.partial': '仅部分档位已写入并回读', 'bulk.reason.evidence-changed': '证据已变化',
-      'bulk.reason.target-changed': '目标配置已变化，需重新授权', 'bulk.reason.read-unavailable': '无法读取当前配置或证据',
+      'bulk.reason.partial': '部分设置已写入并回读', 'bulk.reason.evidence-changed': '证据已变化',
+      'bulk.reason.target-changed': '目标配置已变化，本次跳过', 'bulk.reason.read-unavailable': '无法读取当前配置或证据',
       'bulk.reason.disabled': '总开关已关闭', 'bulk.reason.disposed': '插件已重载或停止', 'bulk.reason.write-failed': '写入未获确认',
       'bulk.reason.inherited-ladder': '保留继承的档位映射', 'bulk.reason.reference-nonchat': '非对话目标不写入参考档位',
       'bulk.receipt': '批量回执：已写 {written} · 跳过 {skipped} · 失败 {failed} · 待确认 {pending}',
@@ -746,7 +632,7 @@ window.__ModuleLoader__.load({
       'bulk.reason.prior-write-unverified': '此前派发的写入结果未知，本次不再派发。请到提供商设置核对，勿重试。',
       'bulk.running': '正在处理，以逐项回执为准。', 'bulk.status.pending': '待处理', 'bulk.status.written': '已写',
       'bulk.status.skipped': '跳过', 'bulk.status.failed': '失败', 'bulk.status.unknown': '状态待核对',
-      'bulk.reason.awaiting-evidence': '等待可靠档位证据', 'bulk.reason.ready': '已有可填档位', 'bulk.reason.other': '原因：{code}',
+      'bulk.reason.awaiting-evidence': '等待可靠能力证据', 'bulk.reason.ready': '已有可补填能力', 'bulk.reason.other': '原因：{code}',
     }
 
     const CHECKER_EN = {
@@ -756,55 +642,34 @@ window.__ModuleLoader__.load({
       'checker.writeWarning': 'Provider write-back on: this run may persist missing input or context settings.',
       'checker.fullWarning': 'This run rechecks existing records. Checker usage may increase.',
       'checker.stopNoId': 'The current run ID is not available yet; cancellation is not safe.',
-      'bulk.title': 'Fill in discovered reasoning levels',
-      'bulk.offHint': 'Review a local preview first. Nothing is written without your consent.',
-      'bulk.onHint': 'Authorized for this Host run. Turning this off stops future fills; it does not undo settings already written.',
+      'bulk.title': 'Bulk fill image input and reasoning levels',
+      'bulk.offHint': 'Turning this on fills gaps in current provider model settings using existing evidence, regardless of page filters. Later verification can trigger more fills while the switch is on.',
+      'bulk.onHint': 'Turning this off stops new writes. Writes already sent may still finish, and saved settings stay in place.',
       'bulk.unknown': 'Reading the switch state…', 'bulk.unconfirmed': 'The current state is unknown. Read it again.',
-      'bulk.submitting': 'Submitting; waiting for the Host receipt…', 'bulk.scopeDetails': 'Review this authorization',
+      'bulk.submitting': 'Waiting for the Host to respond…',
       'bulk.previousHost': 'The connection to the previous Host reset after dispatch. Its outcome is unknown. Check the receipt on that Host; do not submit again.',
-      'bulk.dismiss': 'Dismiss', 'bulk.stop': 'Stop future fills', 'bulk.receiptDamaged': 'The receipt is incomplete. Individual outcomes could not be confirmed.',
+      'bulk.dismiss': 'Dismiss', 'bulk.stop': 'Stop future fills',
       'bulk.retry': 'Read status again',
       'bulk.readError': 'Could not confirm the switch state: {message}',
       'bulk.actionError': 'The result was not confirmed: {message}. Check the state and receipt before submitting again.',
-      'bulk.previewError': 'Could not obtain a complete preview. No write was authorized: {message}',
-      'bulk.previewLoading': 'Reading local routes and existing evidence. No settings have been written.',
-      'bulk.noScope': 'There are no targets to authorize. Closing this window changes nothing.',
-      'bulk.expired': 'The preview expired or the state changed. Cancel and reopen the switch to review a new preview.',
-      'bulk.dialogUnavailable': 'This browser cannot safely open the confirmation dialog. No write was authorized.',
-      'bulk.review': 'Review the list before writing',
-      'bulk.intro': 'This is a menu, not a taste test. Only “Agree and enable” writes settings and authorizes later fills within the scope below.',
-      'bulk.previewCounts': 'Local preview: {total} route/model entries; {eligible} can be filled now, {skipped} skipped this time.',
-      'bulk.scopeCount': 'Authorization covers {count} route/model entries, including those waiting for evidence. New targets are never enrolled automatically.',
-      'bulk.terms.target.title': 'What changes, and when?',
-      'bulk.terms.target.body': 'Confirmation fills supported gaps in the listed provider model settings, not just labels on this page. During this Host run, later verification that you start can fill newly supported gaps in the same scope. This switch does not start a verification run.',
-      'bulk.terms.evidence.title': 'References are not live tests',
-      'bulk.terms.evidence.body': 'Levels come from catalog declarations or supported verification records. The list identifies matched catalog aliases. Confirmation lets the matched alias fill only missing levels with a safe protocol mapping, not input or context settings. No test request proves these levels work on your endpoint. Missing evidence, incompatible protocols and unclear ownership are skipped.',
-      'bulk.terms.routes.title': 'One name can lead to different routes',
-      'bulk.terms.routes.body': 'Review each provider and exact model ID as a pair. Existing manual mappings, explicit opt-outs and protected settings are kept. New routes or changes to critical settings require another preview and confirmation. You can still edit manually.',
-      'bulk.terms.cost.title': 'What could it cost?',
-      'bulk.terms.cost.body': 'Previewing and filling settings incur no model fees. In a later conversation, a relay might reject or ignore the parameter. More reasoning may increase latency, token use and cost.',
-      'bulk.terms.undo.title': 'The switch turns off; the ink stays',
-      'bulk.terms.undo.body': 'Turning this off or reloading the plugin stops new writes. Already dispatched writes may still finish, and settings already written persist. To undo them, restore their original values manually in provider settings. Keep a copy of important settings first.',
-      'bulk.terms.privacy.title': 'Where does the data go?',
-      'bulk.terms.privacy.body': 'The preview reads a local inventory from this Host only. No external network, checker call or bill; it does not send conversations or credentials to catalog sites. A separate online verification you start may send model IDs to your checker and search service.',
-      'bulk.terms.limit.title': 'Not a free pass',
-      'bulk.terms.limit.body': 'A receipt confirms settings writes, not upstream support or pricing. This does not bypass provider rules, quotas or outages. Check the receipt and retain a working configuration for critical tasks.',
-      'bulk.cancel': 'Cancel, write nothing', 'bulk.agree': 'Agree and enable',
-      'bulk.previewList': 'Inspect preview entries ({count})', 'bulk.receiptList': 'Inspect receipt entries ({count})',
+      'bulk.receiptList': 'View individual results ({count})',
+      'bulk.draining': 'New writes have stopped. Waiting for writes already sent to finish.', 'bulk.unavailable': 'Bulk fill cannot be turned on with the current catalog.',
+      'bulk.plannedInput': 'Input to fill: {input}', 'bulk.writtenInput': 'Input written: {input}', 'bulk.writtenFields': 'Fields written: {fields}',
+      'bulk.inputReason': 'Image input: {reason}', 'bulk.effortReason': 'Reasoning levels: {reason}',
+      'bulk.reason.already-image': 'Image input is already enabled', 'bulk.reason.input-unmapped': 'The existing input types cannot be preserved',
       'bulk.listMore': 'Show {count} more', 'bulk.listPosition': 'Showing {shown}/{total}',
       'bulk.provider': 'Provider: {id}', 'bulk.model': 'Model: {id}', 'bulk.levels': 'Levels: {levels}', 'bulk.source': 'Evidence: {source}',
-      'bulk.inScope': 'Within scope', 'bulk.outScope': 'Outside scope', 'bulk.authorizationStopped': 'Future fills stopped: {reason}',
-      'bulk.toFill': 'To fill: {levels}', 'bulk.writtenLevels': 'Confirmed by read-back: {levels}', 'bulk.unresolved': 'Not filled: {levels}',
+      'bulk.toFill': 'To fill: {levels}', 'bulk.writtenLevels': 'Levels written: {levels}', 'bulk.unresolved': 'Not filled: {levels}',
       'bulk.reason.already-mapped': 'Already mapped; nothing to fill', 'bulk.reason.unmapped-efforts': 'No safe mapping for these levels',
       'bulk.reason.protocol-unmapped': 'No confirmed parameter mapping for this protocol', 'bulk.reason.non-chat': 'Not a chat model',
       'bulk.reason.manual-protected': 'Existing manual settings retained', 'bulk.reason.reasoning-disabled': 'Reasoning explicitly disabled',
       'bulk.aliasMatch': 'Catalog alias: {id}',
-      'bulk.reason.reference-alias': 'No current alias evidence for filling levels', 'bulk.reason.reference-mismatch': 'Evidence does not identify this target',
-      'bulk.reason.match-not-reviewed': 'Alias match not approved; review again', 'bulk.reason.provider-excluded': 'Provider is outside bulk write scope',
+      'bulk.reason.reference-alias': 'No usable catalog evidence for this alias', 'bulk.reason.reference-mismatch': 'Evidence does not identify this target',
+      'bulk.reason.provider-excluded': 'Provider is outside bulk write scope',
       'bulk.reason.model-ambiguous': 'Model entry is not unique', 'bulk.reason.route-default': 'Existing route default retained',
       'bulk.reason.dispatched': 'Settings write dispatched; awaiting confirmation', 'bulk.reason.verified': 'Written and confirmed by read-back',
-      'bulk.reason.partial': 'Only some levels were written and confirmed', 'bulk.reason.evidence-changed': 'Evidence changed',
-      'bulk.reason.target-changed': 'Target settings changed; review again', 'bulk.reason.read-unavailable': 'Current settings or evidence could not be read',
+      'bulk.reason.partial': 'Some settings were written and confirmed', 'bulk.reason.evidence-changed': 'Evidence changed',
+      'bulk.reason.target-changed': 'Target settings changed and were skipped', 'bulk.reason.read-unavailable': 'Current settings or evidence could not be read',
       'bulk.reason.disabled': 'Switch turned off', 'bulk.reason.disposed': 'Plugin stopped or reloaded', 'bulk.reason.write-failed': 'Write not confirmed',
       'bulk.reason.inherited-ladder': 'Inherited level mappings retained', 'bulk.reason.reference-nonchat': 'No reference levels written to a non-chat target',
       'bulk.receipt': 'Batch receipt: {written} written · {skipped} skipped · {failed} failed · {pending} pending',
@@ -815,7 +680,7 @@ window.__ModuleLoader__.load({
       'bulk.reason.prior-write-unverified': 'An earlier dispatched write has an unknown outcome. Not sent again. Check provider settings; do not retry.',
       'bulk.running': 'Processing. Check the individual receipts for the outcome.', 'bulk.status.pending': 'Pending', 'bulk.status.written': 'Written',
       'bulk.status.skipped': 'Skipped', 'bulk.status.failed': 'Failed', 'bulk.status.unknown': 'Unconfirmed',
-      'bulk.reason.awaiting-evidence': 'Waiting for reliable level evidence', 'bulk.reason.ready': 'A supported level is available', 'bulk.reason.other': 'Reason: {code}',
+      'bulk.reason.awaiting-evidence': 'Waiting for reliable capability evidence', 'bulk.reason.ready': 'Ready to fill from supported evidence', 'bulk.reason.other': 'Reason: {code}',
     }
 
 
@@ -825,21 +690,14 @@ window.__ModuleLoader__.load({
 
   // -------------------------------------------------------- checker-style
   define("checker-style", function (require, module, exports) {
-    /** Modal stays inside the settings section; native top-layer placement avoids a portal or global DOM writes. */
+    /** Bulk capability switch and receipts. */
     const CHECKER_CSS = `
     .mvp_bulkSection{margin-top:12px;border-top:1px solid var(--dsw-alias-border-l2);padding-top:6px}
     .mvp_bulkSection .mvp_applyRow{border-bottom:0}
-    .mvp_bulkSection .mvp_switch[aria-disabled="true"]{opacity:.55;cursor:default}
-    .mvp_bulkDialog{box-sizing:border-box;width:min(38rem,calc(100% - 24px));max-height:calc(100% - 24px);max-height:min(82dvh,46rem);overflow:auto;overscroll-behavior:contain;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:0;font:inherit;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
-    .mvp_bulkDialog::backdrop{background:color-mix(in srgb,var(--dsw-alias-label-primary) 42%,transparent)}
-    .mvp_bulkContent{padding:16px 20px 4px}
-    .mvp_bulkContent h3{margin:0 0 4px;font-size:16px;line-height:1.45}
-    .mvp_bulkContent p{margin:0 0 10px;color:var(--dsw-alias-label-secondary)}
-    .mvp_bulkTerms{margin:8px 0 16px}
-    .mvp_bulkTerms dt{margin-top:8px;font-weight:600}
-    .mvp_bulkTerms dd{margin:0;color:var(--dsw-alias-label-secondary)}
-    .mvp_bulkActions{position:sticky;bottom:0;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:10px 16px;border-top:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base)}
-    .mvp_bulkActions .mvp_button{height:auto;min-height:30px;white-space:normal}
+    .mvp_bulkToggle{display:inline-flex;align-items:center;gap:10px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}
+    .mvp_bulkToggle[aria-disabled="true"]{opacity:.55;cursor:default}
+    .mvp_bulkToggle .mvp_switch{cursor:inherit}
+    .mvp_bulkToggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
     .mvp_bulkItems{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
     .mvp_bulkItems summary{cursor:pointer;max-width:100%;color:var(--dsw-alias-label-primary)}
     .mvp_bulkItems ol{margin:6px 0;padding-inline-start:2em;max-height:12rem;overflow:auto;scrollbar-gutter:stable}
@@ -946,10 +804,10 @@ window.__ModuleLoader__.load({
       const features = Array.isArray(catalog?.learned?.features) ? catalog.learned.features : []
       const hasFeatureList = catalog?.source === 'host' && Array.isArray(catalog.learned?.features)
       const canEnableBulk = catalogAdvertisesBulk(catalog)
-      const readBulk = open && (canEnableBulk || catalog?.status === 'error' || (!hasFeatureList && catalog?.status === 'ready'))
+      const readBulk = canEnableBulk || (open && (catalog?.status === 'error' || (!hasFeatureList && catalog?.status === 'ready')))
       const bulk = verify.bulk
-      // Observe an already-known operation even when catalog/verification is no
-      // longer usable, but don't probe unsupported Hosts or an unopened checker.
+      // Keep known operations reachable across catalog failures. Only probe Hosts
+      // without a known feature list when the checker is opened.
       const cachedBulk = bulk?.getSnapshot()
       const keepBulk = (next) => Boolean(next?.snapshot?.enabled || next?.snapshot?.running || next?.mayBeEnabled || next?.pending || next?.lostReply || next?.snapshot?.rows?.length)
       const bulkState = React.useSyncExternalStore(bulk && (readBulk || keepBulk(cachedBulk)) ? bulk.subscribe : noSubscription, bulk?.getSnapshot ?? noBulk)
@@ -1119,6 +977,7 @@ window.__ModuleLoader__.load({
           running ? h('button', { type: 'button', className: 'mvp_button', disabled: cancelLocked,
             title: t(requiresRunId && !runId ? 'checker.stopNoId' : 'checker.cancelTitle'), onClick: cancel }, t(stopping ? 'checker.stopping' : 'checker.cancel')) : null,
         ),
+        showBulk ? h(BulkEffortsControl, { api: bulk, t, canEnable: canEnableBulk }) : null,
         pendingWrite?.waitEnded != null ? h('div', { className: 'mvp_usageHint mvp_usageHint--warn mvp_checkerNotice', role: 'status' },
           t('checker.pendingWrite', { target: routeLabel(pendingWrite) })) : null,
         open ? h('div', { className: 'mvp_checkerBody' },
@@ -1223,7 +1082,6 @@ window.__ModuleLoader__.load({
           ) : null,
         ) : null,
         // Its own shallow child position survives collapsing verification and catalog fallback.
-        showBulk ? h(BulkEffortsControl, { api: bulk, t, canUse: open && canEnableBulk }) : null,
       )
     }
 
@@ -1489,7 +1347,7 @@ window.__ModuleLoader__.load({
     .mvp_filter:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
     .mvp_contextSelect{box-sizing:border-box;height:24px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-base);border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;padding:0 6px;font-family:inherit;font-size:11px}
 
-    /* ------------------------------------------------------- bulk authorization row */
+    /* ------------------------------------------------------- bulk capability row */
     .mvp_applyRow{flex:none;align-items:center;gap:10px;border-bottom:.5px solid var(--dsw-alias-border-l1);padding:8px 0;display:flex}
     .mvp_applyText{flex:1;min-width:0;align-items:baseline;gap:8px;display:flex;flex-wrap:wrap}
     .mvp_applyTitle{color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px}

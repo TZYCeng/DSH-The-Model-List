@@ -609,53 +609,52 @@ test('Host verify route forwards web access and defaults to read-only provider s
 })
 
 
-test('real HTTP wiring: reviewing/closing cannot mutate; confirming maps only previously previewed reasoning settings', {timeout:3000}, async () => {
+test('real HTTP wiring: GET only reads and the switch writes known capabilities directly', {timeout:3000}, async () => {
   resetShadowStore()
   const h = createHarness(), model = h.providers.relay.models.at(-1)
+  h.providers.relay.models = [model]
   h.providers.relay.api = 'openai-completions'
   h.learned.upsertEntries({id:model.id, type:'chat', origins:['public'], reasoningEfforts:['high'],
-    publicLookupId:model.id, reasoningCatalog:'models.dev', verifiedAt:1})
+    publicLookupId:model.id, reasoningCatalog:'models.dev', input:['text','image'], verifiedAt:1})
   apply(h.ctx,{ hidden:[], probe:false })
   const call = async body => (await h.route['bulk-efforts'].fetch(new Request('http://local/bulk-efforts', body ? {method:'POST',body:JSON.stringify(body)} : {}))).json()
   const original = structuredClone(h.providers.relay.models)
   assert.equal((await call()).value.enabled,false)
-  const declined = (await call({action:'preview'})).value
-  assert.ok(declined.rows.some(r => r.model === model.id && r.status === 'pending'))
+  assert.equal((await call({action:'preview'})).ok,false)
   await call({action:'disable'})
-  assert.equal((await call({action:'enable',ticket:declined.ticket})).ok,false)
   assert.deepEqual(h.providers.relay.models,original)
-  const fresh = (await call({action:'preview'})).value
-  assert.equal((await call({action:'enable',ticket:fresh.ticket})).ok,true)
+  assert.equal((await call({action:'enable'})).ok,true)
   let final = (await call()).value
   for(let i=0;final.running && i<50;i++) { await new Promise(r=>setImmediate(r)); final=(await call()).value }
   assert.equal(final.running,false); assert.equal(final.counts.written,1); assert.equal(h.settings.calls.length,1)
   assert.deepEqual(model.reasoningEfforts,{high:'high'}); assert.equal(model.compat.supportsReasoningEffort,true)
+  assert.deepEqual(model.input,['text','image']); assert.deepEqual(final.rows.find(r => r.model === model.id).writtenInput,['text','image'])
   assert.deepEqual(h.providers.relay.models.slice(0,-1),original.slice(0,-1))
   assert.equal((await call({action:'disable'})).value.enabled,false); assert.deepEqual(model.reasoningEfforts,{high:'high'})
 })
 
-test('confirmed empty slot + subsequent public verification fills its exact new levels without any checker call', {timeout:3000}, async () => {
+test('enabled switch + subsequent public verification fills an input-only fact without any checker call', {timeout:3000}, async () => {
   resetShadowStore()
   const h = createHarness(), id = 'vendor/waiting-route', held = { id }
-  const profile = h.providers.relay; profile.api='openai-completions';profile.models.push(held)
+  const profile = h.providers.relay; profile.api='openai-completions';profile.models = [held]
   h.llm.listModels = async () => [{ id,provider:'relay',name:id }]
   h.llm.prepareCall = () => { throw new Error('public mode must not call a model') }
   const previous = globalThis.fetch
   let reads=0
   try {
-    globalThis.fetch = async url => { reads++;return Response.json(String(url).endsWith('/models.json') ? { [id]: { type:'chat',reasoning:true,reasoningEfforts:['low','high'] } } : {}) }
+    globalThis.fetch = async url => { reads++;return Response.json(String(url).endsWith('/models.json') ? { [id]: { type:'chat',modalities:{input:['text','image']} } } : {}) }
     apply(h.ctx,{hidden:[],probe:false})
     const call = async (name, body) => (await h.route[name].fetch(new Request('http://local/'+name,body?{method:'POST',body:JSON.stringify(body)}:{}))).json()
-    const preview=(await call('bulk-efforts',{action:'preview'})).value
-    assert.equal(preview.rows.find(r=>r.model===id).reason,'awaiting-evidence')
-    assert.equal((await call('bulk-efforts',{action:'enable',ticket:preview.ticket})).ok,true)
+    const enabled = await call('bulk-efforts',{action:'enable'})
+    assert.equal(enabled.ok,true)
+    assert.equal(enabled.value.rows.find(r=>r.model===id).reason,'awaiting-evidence')
     assert.equal(reads,0);assert.equal(h.settings.calls.length,0)
     assert.equal((await call('verify',{mode:'public',fuzzyMatch:false})).ok,true)
     let s
     for(let i=0;i<80;i++) {s=(await call('verify')).value.state;const b=(await call('bulk-efforts')).value; if(!s.running&&!b.running&&h.settings.calls.length)break;await new Promise(r=>setImmediate(r))}
     assert.equal(s.phase,'done');assert.equal(s.checkerTargets,0);assert.equal(s.writeBack,false)
     const row=(await call('bulk-efforts')).value.rows.find(r=>r.model===id)
-    assert.equal(row.status,'written',JSON.stringify(row));assert.deepEqual(held.reasoningEfforts,{low:'low',high:'high'});assert.equal(h.settings.calls.length,1)
+    assert.equal(row.status,'written',JSON.stringify(row));assert.deepEqual(held.input,['text','image']);assert.equal(held.reasoningEfforts,undefined);assert.equal(h.settings.calls.length,1)
     await call('bulk-efforts',{action:'disable'})
   } finally {globalThis.fetch=previous}
 })

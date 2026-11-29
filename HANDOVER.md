@@ -45,7 +45,7 @@ npm pack --dry-run
 | `/models` | GET；普通读取或强制刷新。能力元数据可降级，不重置浏览器筛选。 |
 | `/overrides` | GET 列表与 revision；POST 写入或移除。实际写入 Provider 另需明确动作。 |
 | `/verify` | GET 只取进度；POST 开始或 `{cancel:true,runId}`。 |
-| `/bulk-efforts` | GET 只取状态；POST `preview` 只预览，`enable` 带确认票据才生效，`disable` 停止新派发。 |
+| `/bulk-efforts` | GET 读取状态。POST `enable` 直接开始写入已知图片输入和思考档位。`disable` 停止新派发。 |
 | `/usage`、`/export` | 用量读与 CSV；扫描受节流。导出只根据明确类型选择数据。 |
 | `/diagnostics`、`/version` | GET 不改变采集状态。调试 POST 支持 `toggle`、`clear` 和经 epoch 校验的 `append`。版本只读取当前包。 |
 

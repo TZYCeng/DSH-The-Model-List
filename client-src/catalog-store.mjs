@@ -355,10 +355,8 @@ export function catalogAdvertisesBulk(state) {
     Array.isArray(state.learned?.features) && state.learned.features.includes('bulkEfforts')
 }
 
-/** The preview ticket lives only in the open confirmation, never in preferences, traces, or a cached GET. */
 export function createBulkEffortsApi(options) {
   const outcomes = ['pending', 'written', 'skipped', 'failed']
-  const count = (n) => Number.isSafeInteger(n) && n >= 0
   const scanRows = (rows) => {
     if (!Array.isArray(rows)) return null
     const keys = new Set(), counts = { pending: 0, written: 0, skipped: 0, failed: 0 }
@@ -374,16 +372,17 @@ export function createBulkEffortsApi(options) {
   const valueOf = (value) => {
     if (typeof value?.enabled !== 'boolean' || typeof value.running !== 'boolean') throw new Error('Malformed bulk-effort status.')
     const counts = scanRows(value.rows)
-    if (!counts || !record(value.counts) || !outcomes.every(k => value.counts[k] === counts[k]) ||
-        (value.enabled && !count(value.scopeCount))) throw Object.assign(new Error('Incomplete bulk-effort receipt.'), { code: 'bulk/receipt' })
+    if (!counts || !record(value.counts) || !outcomes.every(k => value.counts[k] === counts[k])) {
+      throw Object.assign(new Error('Incomplete bulk capability receipt.'), { code: 'bulk/receipt' })
+    }
     return { ...snapshotOf(value), available: true, mayBeEnabled: false }
   }
   const store = mirror({ name: 'bulk-efforts', initial: { ...emptySnapshot(), available: null, mayBeEnabled: false },
-    timeoutMs: options?.timeoutMs, warnOnLost: (action) => action !== 'preview',
+    timeoutMs: options?.timeoutMs, warnOnLost: () => true,
     read: async (signal) => {
       try { return valueOf(await request('/bulk-efforts', signal)) } catch (error) {
-        // Older Hosts lack this endpoint. A lost endpoint after a good read is
-        // not proof that this Host's authorization was revoked.
+        // Older Hosts lack this endpoint. Keep the last known switch state if
+        // the same Host's endpoint disappears after a successful read.
         if (error.status === 404 && store.getSnapshot().available !== true) return { available: false }
         throw error
       }
@@ -393,39 +392,24 @@ export function createBulkEffortsApi(options) {
   const requireEnable = () => {
     const { status, snapshot, mayBeEnabled } = store.getSnapshot()
     if (!options?.canEnableBulk?.() || status !== 'ready' || snapshot?.enabled !== false || snapshot.running || mayBeEnabled) {
-      throw new Error('Bulk-effort authorization is not available.')
+      throw new Error('Bulk capability filling is not available.')
     }
   }
-  const change = (action, ticket) => store.mutate(action, (signal) => request('/bulk-efforts', signal, ticket ? { action, ticket } : { action }),
+  const change = (action) => store.mutate(action, (signal) => request('/bulk-efforts', signal, { action }),
     valueOf, (error) => {
       const state = store.getSnapshot()
-      // A refused ticket does not grant anything. Timeout, transport, or a
-      // damaged receipt cannot prove the enable never took effect.
+      // Transport failures and incomplete receipts leave the enable outcome unknown.
       const mayBeEnabled = state.mayBeEnabled || (action === 'enable' && ![400, 404, 409].includes(error.status))
       return { ...state, status: 'error', error: failureText(error), mayBeEnabled }
     })
   return { ...store,
-    async preview(signal) {
+    async enable() {
       requireEnable()
-      const value = await store.mutate('preview', (requestSignal) => request('/bulk-efforts', requestSignal, { action: 'preview' }), null, null, signal)
-      const { rows, scopeCount, total, eligible, skipped, expiresAt } = value
-      const counts = scanRows(rows)
-      if (typeof value.ticket !== 'string' || !value.ticket || !Number.isFinite(expiresAt) ||
-          ![total, eligible, skipped, scopeCount].every(count) || eligible + skipped !== total || !counts || rows.length !== total ||
-          rows.some(row => typeof row.authorized !== 'boolean' || row.status === 'written' || (row.status === 'pending' && !row.authorized)) ||
-          counts.pending !== eligible || rows.filter(row => row.authorized).length !== scopeCount) {
-        throw new Error('Incomplete bulk-effort preview; nothing was authorized.')
-      }
-      return value
-    },
-    async enable(ticket) {
-      if (typeof ticket !== 'string' || !ticket) throw new Error('A confirmed preview ticket is required.')
-      requireEnable()
-      return change('enable', ticket)
+      return change('enable')
     },
     async disable() {
       const state = store.getSnapshot()
-      if (state.snapshot?.enabled !== true && !state.mayBeEnabled) throw new Error('No known bulk-effort authorization to turn off.')
+      if (state.snapshot?.enabled !== true && !state.mayBeEnabled) throw new Error('Bulk capability filling is not known to be on.')
       return change('disable')
     },
   }

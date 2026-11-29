@@ -2,25 +2,54 @@
 
 [![CI](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml/badge.svg)](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/dsh-the-model-list)](https://www.npmjs.com/package/dsh-the-model-list) [![MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-DeepSeek Harness 的模型目录、能力核验、用量统计和响应兼容插件。新版使用独立包名 `dsh-the-model-list`，旧版「模型显示」仍可从其发布页获取。[旧版 v1.16.1](https://github.com/TZYCeng/dsh-model-visibility/releases/tag/v1.16.1)
-
-## 安装
-
-在 DSH「插件 → 添加插件」输入 `dsh-the-model-list@2.0.0`。也可以下载 GitHub Release 中的 `.tgz`，用插件管理器安装该文件。挂载后刷新网页，在「设置 → 模型目录」打开面板。[GitHub Release](https://github.com/TZYCeng/DSH-The-Model-List/releases/tag/v2.0.0)
-
-## 使用
-
-- **整理模型菜单**。按提供商、名称、上下文、图片输入和思考档位筛选模型，单项或批量决定模型是否出现在聊天选择器中。
-- **核验与写回**。选用公开目录或校验员补漏。批量思考档位会在预览中显示可写模型及其资料来源，确认后填入当前线路兼容的空缺档位，其中包含符合条件的别名。Our Free Model 管理的线路保留菜单展示，能力核验和下发由该插件负责。
-- **图片输入**。确认线路支持图片后，选择「文字」「图片」并点击「写入提供商」，或在 DSH 的模型设置中配置 `input: [text, image]`。人工标注优先用于目录展示，自动写回保留人工覆盖和已有提供商设置。[设置优先级](docs/SETTINGS-PRIORITY.md)
-- **Token 用量**。查看日、周、月统计，导出用量和模型清单。宿主提供兼容的用量接口时可复用其结果。当前 dsh-context 0.88.0 的统计口径不同，本版会继续从会话记录读取。[用量来源](docs/USAGE-SOURCE.md)
-- **Thinking 与协议**。「模型响应兼容」将识别出的 thinking 放入 DSH 思考区。外部包装中的工具请求以文本展示。可额外配置标准 Messages 线路和提示词缓存。[线路与缓存](docs/MESSAGES.md) · [上游许可](THIRD-PARTY-NOTICES.md)
+DeepSeek Harness（DSH）的模型目录、能力核验、Token 用量统计与响应兼容插件。新版独立发布为 `dsh-the-model-list`，旧版「模型显示」（`@tzyc/dsh-model-visibility`）归档于 [v1.16.1](https://github.com/TZYCeng/dsh-model-visibility/releases/tag/v1.16.1)。
 
 ![模型目录](docs/overview.png)
 
-## 开发
+## 安装与启用
 
-需要 Node.js 24。通过 DSH 插件管理器挂载开发目录。修改浏览器代码后重新构建 [client.js](client.js)。
+1. 在 DSH「插件 → 添加插件」中输入 `dsh-the-model-list@2.0.0`，或从 [GitHub Releases](https://github.com/TZYCeng/DSH-The-Model-List/releases) 下载 `.tgz` 离线安装。
+2. 启用后刷新页面，在「设置 → 模型目录」打开主面板。
+3. 扩展行（按需在插件列表中启用）：
+   - **模型响应兼容**（`dsh-the-model-list/response`）：将上游明确标记的 thinking 分离到 DSH 思考区，并识别支持的协议包装。
+   - **Messages 提供商线路**（`dsh-the-model-list/relay`）：挂载标准 Anthropic Messages API 线路，支持可选提示词缓存（默认线路列表为空）。
+
+## 核心功能
+
+### 1. 聊天模型菜单整理
+- 按提供商分组、搜索名称或模型 ID，按模型类型（对话 / 生图 / 生视频 / 其它）、菜单可见性、图像输入、思考推理与上下文窗口筛选。
+- 支持单项切换、分组批量显隐及确认式全量显隐；切换或筛选时保留当前会话选中模型与未保存的编辑草稿。
+- 支持折叠/展开分组；切分或重连 Host 后自动重新同步显隐状态与实例版本。
+
+### 2. 模型能力目录与人工标注
+- 展示模型类型、输入模态、上下文长度、输出上限与思考档位，区分**适配器实际档位**与**目录参考档位**。
+- 字段级溯源：清晰标注每项能力的来源（人工标注、提供商配置、适配器声明、厂商修正、公开目录、中转列表、学习快照、目录别名或名称推断），并附参考链接。
+- 支持手动编辑能力参数并区分「保存到本地（仅目录展示）」与「写入提供商（写回实际请求配置并回读校验）」；当详细目录接口不可用时自动降级回退到官方模型列表。
+
+### 3. 能力核验与批量补填
+- **三种核验模式**：仅使用公开目录（`models.dev`、OpenRouter、Hugging Face 及镜像）、公开目录 + 校验员补漏、仅校验员联网。
+- **精细化核验控制**：支持选择校验员模型、增量或全量核验、并发数、模糊匹配与安全取消；隔离冲突来源与路由歧义，分列有效、未知、模型失败与来源失败。
+- **批量补填图片输入和思考档位**：开启总开关后，自动按已验证的精确与别名证据补填当前提供商模型中缺失的图片输入与思考档位（不改写已有手工配置），开启期间持续响应后续核验结果；提供逐项写入回执与状态追踪，关闭开关即停止新写入。
+
+### 4. Token 用量统计与导出
+- 统计今天、本周、本月及保留期内的 Token 消耗，拆分输入、输出、缓存读取与缓存写入，并单独计入校验员消耗。
+- 支持一键导出**用量 CSV** 与**模型清单 CSV**（分列实际档位与参考档位），支持多 Profile 隔离及兼容宿主聚合数据源（参见 [用量来源说明](docs/USAGE-SOURCE.md)）。
+
+### 5. 响应兼容与 Messages 线路
+- **响应兼容层**：可独立启停，将明确思考标记与公开协议包装分离到思考区，外部工具活动按文本展示。
+- **Messages 线路**：在插件配置中填写你有权使用的标准 Messages 端点与凭据引用即可挂载，配置示例与缓存命中验证见 [Messages 线路与缓存](docs/MESSAGES.md)。
+
+## 规则与文档
+
+- [模型能力设置优先级](docs/SETTINGS-PRIORITY.md)：说明目录展示、真实请求准入、手动写入、自动写回与批量补填的决策顺序。
+- [Messages 线路与缓存验证](docs/MESSAGES.md)：标准 Messages 线路配置与 `cache_read_input_tokens` 命中计算。
+- [可选用量数据源](docs/USAGE-SOURCE.md)：宿主聚合用量接口契约与兼容性说明。
+- [开发与发布交接](HANDOVER.md)：模块地图、状态约束、Host 路由约定与发版流程。
+- [旧版发布记录（v1.16.1）](docs/RELEASE-1.16.1.md) · [第三方许可声明](THIRD-PARTY-NOTICES.md)
+
+## 本地开发与验证
+
+环境要求：**Node.js >= 24**、**DeepSeek Harness >= 0.2.2-rc.5 < 0.3.0**。
 
 ```powershell
 npm ci
@@ -28,7 +57,10 @@ npm run build
 npm test
 ```
 
-[开发与发布](HANDOVER.md) · [反馈问题](https://github.com/TZYCeng/DSH-The-Model-List/issues) · [给作者点一个 Star](https://github.com/TZYCeng/DSH-The-Model-List)
+- 浏览器端源码位于 `client-src/`，执行 `npm run build` 生成提交到仓库的 `client.js`（请勿手改生成物）。
+- 在 DSH 插件管理器中挂载本地目录进行调试；修改 Host 逻辑后需重载 Host 或重启 DSH 并刷新页面。
+
+[反馈问题](https://github.com/TZYCeng/DSH-The-Model-List/issues) · [GitHub 仓库](https://github.com/TZYCeng/DSH-The-Model-List)
 
 ## 能工智人相册
 

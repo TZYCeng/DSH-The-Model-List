@@ -5,7 +5,6 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { DICT as BASE } from '../client-src/dict.mjs'
 import { CHECKER_EN, CHECKER_ZH } from '../client-src/checker-dict.mjs'
-import { CHECKER_CSS } from '../client-src/checker-style.mjs'
 import { CSS } from '../client-src/css.mjs'
 import * as diagnosticEvents from '../client-src/diagnostic-events.mjs'
 
@@ -43,7 +42,6 @@ function renderPanel(progress = {}, options = {}) {
   const writes = []
   const starts = []
   const cancels = []
-  const layouts = []
   let cursor = 0
   let loads = 0
   let tree
@@ -64,7 +62,6 @@ function renderPanel(progress = {}, options = {}) {
     },
     useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
     useEffect: () => {},
-    useLayoutEffect: (fn) => { layouts.push(fn) },
   }
   const window = {
     localStorage: storage ?? {
@@ -99,9 +96,8 @@ function renderPanel(progress = {}, options = {}) {
   }
   const render = () => {
     cursor = 0
-    layouts.length = 0
     if (options.bulkPart) {
-      tree = modules['checker-bulk'][options.bulkPart]({ api: bulk, t, canUse: options.canUse ?? canUse, ...options.componentProps })
+      tree = modules['checker-bulk'][options.bulkPart]({ api: bulk, t, canEnable: options.canEnable ?? true, ...options.componentProps })
       return
     }
     tree = VerifyPanel({
@@ -132,7 +128,7 @@ function renderPanel(progress = {}, options = {}) {
   }
   render()
   return {
-    render, findAll, byClass, text, writes, starts, cancels, t, layouts,
+    render, findAll, byClass, text, writes, starts, cancels, t,
     open() { byClass('mvp_checkerHead')[0].props.onClick(); render() },
     checkbox(key) { return findAll((node) => node.type === 'input' && node.props['aria-label'] === t(key))[0] },
     field(key) { return findAll((node) => node.type === 'select' && node.props['aria-label'] === t(key))[0] },
@@ -568,28 +564,25 @@ test('modern cancellation uses the displayed run ID, and a missing promised ID c
   assert.equal(blocked.props.disabled, true); blocked.props.onClick(); assert.deepEqual(missing.cancels, [])
 })
 
-const PREVIEW = { ticket: 'opaque-one-use', expiresAt: Date.now() + 3600_000, scopeCount: 1,
-  total: 1, eligible: 1, skipped: 0, rows: [{ provider: 'relay', model: 'x', status: 'pending', authorized: true, reason: 'ready' }] }
 const bulkShape = () => ({ status: 'ready', epoch: 1, pending: false, snapshot: { enabled: false, running: false, rows: [],
-  counts: { pending: 0, written: 0, failed: 0, skipped: 0 }, scopeCount: 0 } })
-function bulkFixture(preview = Promise.resolve(PREVIEW), options = {}) {
+  counts: { pending: 0, written: 0, failed: 0, skipped: 0 } } })
+function bulkFixture(options = {}) {
   const state = bulkShape(), calls = []
   const api = { subscribe: () => () => {}, getSnapshot: () => state,
-    preview(signal) { calls.push({ action: 'preview', signal }); return preview },
-    async enable(ticket) { calls.push({ action: 'enable', ticket }); state.snapshot.enabled = true },
+    async enable(...args) { calls.push({ action: 'enable', args }); await options.enableReply; state.snapshot.enabled = true },
     async disable() { calls.push({ action: 'disable' }); state.snapshot.enabled = false },
     async load() { calls.push({ action: 'status' }) },
   }
   const p = renderPanel({}, { bulkPart: 'BulkEffortsControl', bulk: api, ...options })
-  return { state, calls, api, p, toggle: () => p.findAll(n => n.props.role === 'switch')[0].props.onClick(),
-    dialog: () => p.findAll(n => n.type?.name === 'BulkConfirmDialog')[0]?.props }
+  const switchNode = () => p.findAll(n => n.props.role === 'switch')[0]
+  return { state, calls, api, p, switchNode, toggle: () => switchNode().props.onClick() }
 }
 
-test('only the advertised/enabled panel mounts its bulk control, never an old Host or unopened panel', () => {
+test('an advertised Host exposes its bulk switch without opening the checker', () => {
   const ctrls = (p) => p.findAll(n => n.type?.name === 'BulkEffortsControl')
   const api = bulkFixture().api
   const old = renderPanel({}, { bulk: api }); old.open(); assert.equal(ctrls(old).length, 0)
-  const now = renderPanel({}, { bulk: api, features: ['bulkEfforts'] }); assert.equal(ctrls(now).length, 0)
+  const now = renderPanel({}, { bulk: api, features: ['bulkEfforts'] }); assert.equal(ctrls(now).length, 1)
   now.open(); assert.equal(ctrls(now).length, 1)
 })
 
@@ -597,10 +590,10 @@ test('bulk remains reachable across verification collapse and catalog loss; a co
   const f = bulkFixture(), controls = (p) => p.findAll(n => n.type?.name === 'BulkEffortsControl')
   const catalog = { groups: [], source: 'host', status: 'ready', learned: { features: ['bulkEfforts'] } }
   const options = { catalog, bulk: f.api, canUse: true }
-  const p = renderPanel(undefined, options); assert.equal(controls(p).length, 0)
-  p.open(); assert.equal(controls(p)[0].props.canUse, true)
+  const p = renderPanel(undefined, options); assert.equal(controls(p)[0].props.canEnable, true)
+  p.open()
   options.canUse = false; f.state.pending = true; catalog.source = 'catalog'; catalog.learned = null
-  p.render(); assert.equal(controls(p)[0].props.canUse, false, 'pending controls stay reachable when both sources degrade')
+  p.render(); assert.equal(controls(p)[0].props.canEnable, false, 'pending controls stay reachable when both sources degrade')
   p.open(); assert.equal(controls(p).length, 1, 'collapsing verification does not unmount pending actions')
   f.state.pending = false; f.state.snapshot.enabled = true; p.render(); assert.equal(controls(p).length, 1)
   catalog.source = 'host'; catalog.learned = { features: [] }; options.observeVerify = false
@@ -609,100 +602,72 @@ test('bulk remains reachable across verification collapse and catalog loss; a co
   const cold = bulkFixture(); cold.state.snapshot = null; cold.state.available = null
   const c = renderPanel(undefined, { bulk: cold.api, canUse: false, catalog: { groups: [], source: 'catalog', status: 'ready' } })
   assert.equal(controls(c).length, 0)
-  c.open(); assert.equal(controls(c)[0].props.canUse, false, 'read-only status discovery under fallback')
+  c.open(); assert.equal(controls(c)[0].props.canEnable, false, 'read-only status discovery under fallback')
   cold.state.available = false; c.render(); assert.equal(controls(c).length, 0, 'an old Host 404 does not expose an enable action')
 })
 
 test('under catalog fallback the confirmed switch can disable; an unconfirmed one gets an explicit stop action', async () => {
-  const f = bulkFixture(Promise.resolve(PREVIEW), { canUse: false })
-  f.toggle(); assert.deepEqual(f.calls, [], 'cannot preview or write with unknown catalog capability')
+  const f = bulkFixture({ canEnable: false })
+  f.toggle(); assert.deepEqual(f.calls, [], 'cannot write with unknown catalog capability')
   f.state.snapshot.enabled = true; f.state.status = 'error'; f.state.error = 'status polling failed'; f.p.render()
   const switchNode = () => f.p.findAll(n => n.props.role === 'switch')[0]
   assert.equal(switchNode().props['aria-disabled'], false)
   f.toggle(); await new Promise(setImmediate); assert.deepEqual(f.calls.map(c => c.action), ['disable'])
   f.state.mayBeEnabled = true; f.p.render()
-  assert.equal(switchNode().props['aria-checked'], false, 'do not show unconfirmed authorization as verified')
+  assert.equal(switchNode(), undefined, 'unknown state is not presented as a confirmed switch position')
   const [stop] = f.p.findAll(n => n.type === 'button' && f.p.text(n) === f.p.t('bulk.stop'))
   assert.ok(stop); stop.props.onClick(); await new Promise(setImmediate)
   assert.deepEqual(f.calls.map(c => c.action), ['disable', 'disable'])
 })
 
-test('opening the switch only previews; cancellation/Escape cannot authorize a late preview', async () => {
-  const d = Promise.withResolvers(), { calls, p, toggle, dialog } = bulkFixture(d.promise)
-  toggle(); toggle(); p.render()
-  assert.deepEqual(calls.map(x => x.action), ['preview'])
-  assert.equal(p.findAll(n => n.props.role === 'switch')[0].props['aria-checked'], false)
-  const modal = renderPanel({}, { bulkPart: 'BulkConfirmDialog', componentProps: dialog() })
-  const [agree] = modal.findAll(n => n.type === 'button' && modal.text(n) === modal.t('bulk.agree'))
-  assert.equal(agree.props.disabled, true); agree.props.onClick()
-  const root = modal.findAll(n => n.type === 'dialog')[0]
-  root.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
-  assert.equal(calls[0].signal.aborted, true)
-  d.resolve(PREVIEW); await new Promise(setImmediate); p.render()
-  assert.equal(dialog(), undefined); assert.deepEqual(calls.map(x => x.action), ['preview'])
+test('the switch directly enables and disables with duplicate clicks blocked during the request', async () => {
+  const reply = Promise.withResolvers(), f = bulkFixture({ enableReply: reply.promise })
+  assert.ok(f.p.text().includes(f.p.t('bulk.offHint')))
+  f.toggle(); f.toggle(); f.p.render()
+  assert.deepEqual(f.calls, [{ action: 'enable', args: [] }])
+  assert.equal(f.switchNode().props['aria-disabled'], true)
+  assert.equal(f.p.findAll(n => n.type === 'dialog').length, 0)
+  reply.resolve(); await new Promise(setImmediate); f.p.render()
+  assert.equal(f.switchNode().props['aria-checked'], true)
+  assert.ok(f.p.text().includes(f.p.t('bulk.onHint')))
+  f.toggle(); await new Promise(setImmediate); f.p.render()
+  assert.equal(f.switchNode().props['aria-checked'], false)
+  assert.deepEqual(f.calls.map(c => c.action), ['enable', 'disable'])
 })
 
-test('only explicit confirmation posts the reviewed ticket once; turning off never posts apply', async () => {
-  const { calls, p, toggle, dialog, state } = bulkFixture()
-  toggle(); await new Promise(setImmediate); p.render()
-  const opts = dialog(); assert.ok(opts)
-  const modal = renderPanel({}, { bulkPart: 'BulkConfirmDialog', componentProps: opts, language: 'zh' })
-  const d = modal.findAll(n => n.type === 'dialog')[0]
-  const [agree] = modal.findAll(n => n.type === 'button' && modal.text(n) === opts.t('bulk.agree'))
-  assert.equal(d.props['aria-modal'], true)
-  assert.ok(modal.text().includes('No external network')); assert.ok(modal.text().includes('Not a free pass'))
-  assert.equal(agree.props.disabled, false); agree.props.onClick(); agree.props.onClick()
-  await new Promise(setImmediate); p.render()
-  assert.deepEqual(calls.map(x => x.action), ['preview', 'enable']); assert.equal(calls[1].ticket, PREVIEW.ticket)
-  assert.equal(state.snapshot.enabled, true)
-  toggle(); await new Promise(setImmediate); p.render(); assert.equal(state.snapshot.enabled, false)
-  assert.deepEqual(calls.map(x => x.action), ['preview', 'enable', 'disable'])
-})
-
-test('a cancelled dialog cannot use its ticket after a new preview is opened on the same Host', async () => {
-  const f = bulkFixture(); f.toggle(); await new Promise(setImmediate); f.p.render(); const previous = f.dialog()
-  previous.close(); f.p.render(); f.toggle(); await new Promise(setImmediate); f.p.render()
-  previous.agree(); assert.deepEqual(f.calls.map(c => c.action), ['preview', 'preview']); assert.ok(f.dialog())
-})
-
-test('an expired, replaced Host or zero-scope preview cannot enable; waiting-only scope can', async () => {
-  for (const mode of ['expired', 'reset', 'empty', 'waiting']) {
-    const data = { ...PREVIEW, ...(mode === 'expired' ? { expiresAt: 1 } : mode === 'empty' ? { scopeCount: 0 } : { eligible: 0, skipped: 1 }) }
-    const f = bulkFixture(Promise.resolve(data)); f.toggle(); await new Promise(setImmediate); f.p.render()
-    const stale = f.dialog(); if (mode === 'reset') f.state.epoch++
-    stale.agree(); await new Promise(setImmediate)
-    assert.equal(f.calls.some(v => v.action === 'enable'), mode === 'waiting', mode)
-  }
+test('a stale switch cannot act on a replacement Host; a failed write only rereads status', async () => {
+  const d = Promise.withResolvers(), f = bulkFixture({ enableReply: d.promise })
+  f.state.epoch++
+  f.toggle(); assert.deepEqual(f.calls, [])
+  f.p.render(); f.toggle(); d.reject(new Error('lost reply')); await new Promise(setImmediate); f.p.render()
+  assert.deepEqual(f.calls.map(c => c.action), ['enable', 'status'])
+  assert.ok(f.p.text().includes(f.p.t('bulk.actionError', { message: 'lost reply' })))
 })
 
 for (const language of ['zh', 'en']) {
-  test(`${language}: reviewed alias matches show the exact target and the matched catalog ID`, () => {
-    for (const preview of [true, false]) {
-      const row = { provider: 'relay', model: 'model:free', alias: true, matchedId: 'example/model', authorized: true,
-        status: preview ? 'pending' : 'written', source: 'models.dev', additions: ['high'], writtenEfforts: ['high'] }
-      const list = renderPanel({}, { bulkPart: 'BulkRows', language, componentProps: { rows: [row], preview } })
-      list.findAll(n => n.type === 'details')[0].props.onToggle({ currentTarget: { open: true } }); list.render()
-      const text = list.text(list.findAll(n => n.type === 'li')[0])
-      assert.ok(text.includes(list.t('bulk.model', { id: row.model })))
-      assert.ok(text.includes(list.t('bulk.aliasMatch', { id: row.matchedId })))
-    }
-  })
-  test(`${language}: ending future authorization cannot erase or relabel an earlier confirmed write`, () => {
-    const rows = ['disabled', 'target-changed', 'manual-protected'].map((authorizationReason, i) => ({
-      provider: 'relay', model: `m${i}`, authorized: false, authorizationReason,
-      status: 'written', reason: i === 0 ? 'partial' : 'verified', writtenEfforts: ['high'],
-    }))
-    const state = { ...bulkShape(), snapshot: { ...bulkShape().snapshot, rows, counts: { written: 3, skipped: 0, failed: 0, pending: 0 } } }
+  test(`${language}: receipts show exact target, image input, levels, evidence and independent skips`, () => {
+    const rows = [
+      { provider: 'relay', model: 'model:free', alias: true, matchedId: 'example/model', status: 'written', source: 'models.dev',
+        reason: 'verified', writtenInput: ['text', 'image'], writtenFields: ['input', 'reasoningEfforts'], writtenEfforts: ['high'] },
+      { provider: 'relay', model: 'pending', status: 'pending', reason: 'ready', input: ['text', 'image'], additions: ['high'] },
+      { provider: 'relay', model: 'partial', status: 'written', reason: 'partial', effortReason: 'protocol-unmapped', writtenInput: ['text', 'image'] },
+    ]
+    const state = { ...bulkShape(), status: 'error', error: 'refresh failed', snapshot: { ...bulkShape().snapshot, rows,
+      counts: { written: 2, skipped: 0, failed: 0, pending: 1 } } }
     const receipt = renderPanel({}, { bulkPart: 'BulkEffortsControl', language, bulk: { getSnapshot: () => state } })
-    assert.ok(receipt.text().includes(receipt.t('bulk.receipt', state.snapshot.counts)))
+    assert.ok(receipt.text().includes(receipt.t('bulk.receipt', state.snapshot.counts)), 'retain verified results after a refresh error')
     const list = renderPanel({}, { bulkPart: 'BulkRows', language, componentProps: { rows } })
     list.findAll(n => n.type === 'details')[0].props.onToggle({ currentTarget: { open: true } }); list.render()
-    for (const [i,item] of list.findAll(n => n.type === 'li').entries()) {
-      const text = list.text(item)
-      assert.ok(text.includes(list.t('bulk.reason.' + rows[i].reason)))
-      assert.ok(text.includes(list.t('bulk.writtenLevels', { levels: 'high' })))
-      assert.ok(text.includes(list.t('bulk.authorizationStopped', { reason: list.t('bulk.reason.' + rows[i].authorizationReason) })))
-    }
+    const [written, pending, partial] = list.findAll(n => n.type === 'li').map(n => list.text(n))
+    const input = `${list.t('modality.text')} / ${list.t('modality.image')}`
+    for (const label of [list.t('bulk.provider', { id: rows[0].provider }), list.t('bulk.model', { id: rows[0].model }),
+      list.t('bulk.aliasMatch', { id: rows[0].matchedId }), list.t('bulk.source', { source: rows[0].source }),
+      list.t('bulk.writtenLevels', { levels: 'high' }), list.t('bulk.writtenInput', { input }),
+      list.t('bulk.writtenFields', { fields: `${list.t('override.field.input')} / ${list.t('override.field.reasoningEfforts')}` }),
+    ]) assert.ok(written.includes(label), label)
+    assert.ok(pending.includes(list.t('bulk.plannedInput', { input })))
+    assert.ok(!pending.includes(list.t('bulk.writtenInput', { input })))
+    assert.ok(partial.includes(list.t('bulk.effortReason', { reason: list.t('bulk.reason.protocol-unmapped') })))
   })
   test(`${language}: unverified dispatched writes are separate from confirmed failures, pending writes and protected skips`, () => {
     const rows = [
@@ -710,9 +675,9 @@ for (const language of ['zh', 'en']) {
       { provider: 'p', model: 'b', status: 'failed', reason: 'settings-failed', dispatched: true, outcomeUnknown: true },
       { provider: 'p', model: 'c', status: 'failed', reason: 'read-unavailable' }, // failed before dispatch
       { provider: 'p', model: 'd', status: 'pending', reason: 'dispatched', dispatched: true },
-      { provider: 'p', model: 'e', status: 'skipped', reason: 'prior-write-unverified', authorized: false },
+      { provider: 'p', model: 'e', status: 'skipped', reason: 'prior-write-unverified' },
     ]
-    const state = { ...bulkShape(), snapshot: { enabled: false, running: false, scopeCount: 0, rows,
+    const state = { ...bulkShape(), snapshot: { enabled: false, running: false, rows,
       unverified: 2, counts: { written: 0, skipped: 1, failed: 3, pending: 1 } } }
     const p = renderPanel({}, { bulkPart: 'BulkEffortsControl', language, bulk: { getSnapshot: () => state } })
     // Count each model once; the Host's failed=3 includes the two unknown dispatches, but pending and skipped do not.
@@ -732,31 +697,13 @@ for (const language of ['zh', 'en']) {
   })
 }
 
-test('native modal uses safe initial focus, Tab wrapping, Escape and restoration to the initiator', () => {
-  const calls = []
-  const button = (name) => ({ name, focus() { calls.push(name) }, getClientRects() { return [{}] } })
-  const trigger = { current: { ...button('trigger'), isConnected: true } }
-  const p = renderPanel({}, { bulkPart: 'BulkConfirmDialog', componentProps: { review: { data: PREVIEW }, trigger, close() { calls.push('cancel') }, agree() {} } })
-  const d = p.findAll(n => n.type === 'dialog')[0]
-  const [cancel] = p.findAll(n => n.type === 'button' && n.props.autoFocus)
-  const a = button('first'), b = button('last')
-  d.props.ref.current = { showModal() { calls.push('modal') }, close() { calls.push('closed') },
-    querySelectorAll: () => [a, b], ownerDocument: { activeElement: b } }
-  cancel.props.ref.current = button('safe')
-  const cleanup = p.layouts[0]()
-  const key = (key, shiftKey) => d.props.onKeyDown({ key, shiftKey, preventDefault() {}, stopPropagation() {} })
-  key('Tab'); d.props.ref.current.ownerDocument.activeElement = a; key('Tab', true); key('Escape'); cleanup()
-  assert.deepEqual(calls, ['modal', 'safe', 'first', 'last', 'cancel', 'closed', 'trigger'])
-  assert.match(CHECKER_CSS, /max-height:[^;]+;overflow:auto/); assert.match(CHECKER_CSS, /::backdrop/)
-})
-
-test('full scope and receipts are inspectable in bounded pages without conflating same-name models', () => {
-  const rows = Array.from({ length: 43 }, (_, i) => ({ model: 'same', provider: `p${i}`, authorized: i === 0,
+test('receipts are inspectable in bounded pages without conflating same-name models', () => {
+  const rows = Array.from({ length: 43 }, (_, i) => ({ model: 'same', provider: `p${i}`,
     status: i ? 'skipped' : 'written', reason: i ? 'awaiting-evidence' : '', source: 'catalog' }))
   const p = renderPanel({}, { bulkPart: 'BulkRows', componentProps: { rows } })
   assert.equal(p.findAll(n => n.type === 'li').length, 0)
   p.findAll(n => n.type === 'details')[0].props.onToggle({ currentTarget: { open: true } }); p.render()
-  assert.equal(p.findAll(n => n.type === 'li').length, 40); assert.match(p.text(), /Within scope.*Written.*Outside scope.*Skipped/)
+  assert.equal(p.findAll(n => n.type === 'li').length, 40); assert.match(p.text(), /Written.*Skipped/)
   p.findAll(n => n.type === 'button')[0].props.onClick(); p.render()
   assert.equal(p.findAll(n => n.type === 'li').length, 43); assert.match(p.text(), /Provider: p42.*Model: same/)
 })
