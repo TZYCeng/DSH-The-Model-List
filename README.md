@@ -73,3 +73,7 @@ npm test
 | GPT-6.1 Sol | GPT-6.2 Astra | GPT-6.2 Sol | Kimi K3 |
 | :---: | :---: | :---: | :---: |
 | ![GPT-6.1 Sol](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-1sol.jpg) | ![GPT-6.2 Astra](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-2astra.png) | ![GPT-6.2 Sol](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-2sol.png) | ![Kimi K3](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/kimi-k3.jpg) |
+
+| Gemini 4 Hydrogen | | | |
+| :---: | :---: | :---: | :---: |
+| ![Gemini 4 Hydrogen](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gemini-4-hydrogen.jpg) | | | |
