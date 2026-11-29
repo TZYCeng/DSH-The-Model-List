@@ -62,9 +62,7 @@ npm test
 
 [反馈问题](https://github.com/TZYCeng/DSH-The-Model-List/issues) · [GitHub 仓库](https://github.com/TZYCeng/DSH-The-Model-List)
 
-## 能工智人相册
-
-插画保存在 GitHub 仓库 `code_engineer` 目录。[浏览全部照片](https://github.com/TZYCeng/DSH-The-Model-List/tree/main/code_engineer)
+## Core Engineer
 
 | 能工智人一号 | 能工智人二号 | Claude Opus 5.5 | DeepSeek V4.1 Flash |
 | :---: | :---: | :---: | :---: |
