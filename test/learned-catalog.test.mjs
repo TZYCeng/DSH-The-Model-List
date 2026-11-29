@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { createLearnedCatalog } from '../lib/learned-catalog.js'
+import { createLearnedCatalog, learnedFile } from '../lib/learned-catalog.js'
 
 function tempHome() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'mv-learned-'))
@@ -16,7 +16,7 @@ function tempHome() {
 
 test('learned facts round-trip through the shadow file with provenance', () => {
   const home = tempHome()
-  const file = path.join(home, 'dsh-model-visibility', 'learned.json')
+  const file = path.join(home, 'dsh-the-model-list', 'learned.json')
   const store = createLearnedCatalog({ file })
   store.upsertEntries(
     [
@@ -57,7 +57,7 @@ test('exact scope cannot be inherited by or promoted from a different learned sn
 })
 
 test('upsert merges field by field and keeps the freshest timestamp', () => {
-  const store = createLearnedCatalog({ file: path.join(tempHome(), 'dsh-model-visibility', 'learned.json') })
+  const store = createLearnedCatalog({ file: path.join(tempHome(), 'dsh-the-model-list', 'learned.json') })
   store.upsertEntries(
     [{ id: 'model-a', type: 'chat', contextWindow: 100000 }],
     { origins: ['checker'], verifiedAt: 10 },
@@ -75,7 +75,7 @@ test('upsert merges field by field and keeps the freshest timestamp', () => {
 })
 
 test('an older verification fills gaps without replacing newer facts', () => {
-  const file = path.join(tempHome(), 'dsh-model-visibility', 'learned.json')
+  const file = path.join(tempHome(), 'dsh-the-model-list', 'learned.json')
   const store = createLearnedCatalog({ file })
   store.upsertEntries(
     [{ id: 'model-a', contextWindow: 200000, input: ['text', 'image'] }],
@@ -91,6 +91,9 @@ test('an older verification fills gaps without replacing newer facts', () => {
     contextWindow: 200000,
     input: ['text', 'image'],
     reasoning: true,
+    checkerFields: ['input', 'contextWindow'],
+    advisoryFields: ['reasoning'],
+    fieldVerifiedAt: { input: 200, contextWindow: 200, reasoning: 100 },
     verifiedAt: 200,
     origins: ['checker', 'public'],
   })
@@ -104,7 +107,7 @@ test('an entry-level origin wins over the call-level stamp', () => {
   // default for entries that do not name their own. Before this, the batch
   // stamp overwrote the public/checker distinction the caller had just worked
   // out, and every public-only fact was recorded as a checker answer.
-  const store = createLearnedCatalog({ file: path.join(tempHome(), 'dsh-model-visibility', 'learned.json') })
+  const store = createLearnedCatalog({ file: path.join(tempHome(), 'dsh-the-model-list', 'learned.json') })
   store.upsertEntries([{ id: 'from-public', contextWindow: 1000, origins: ['public'] }], {
     verifiedAt: 1,
     origins: ['checker'],
@@ -118,7 +121,7 @@ test('an entry-level origin wins over the call-level stamp', () => {
 })
 
 test('an entry with no usable field is ignored', () => {
-  const store = createLearnedCatalog({ file: path.join(tempHome(), 'dsh-model-visibility', 'learned.json') })
+  const store = createLearnedCatalog({ file: path.join(tempHome(), 'dsh-the-model-list', 'learned.json') })
   store.upsertEntries([
     { id: 'empty-entry' },
     { model: 'no-kind-here' },
@@ -138,7 +141,7 @@ test('degenerate facts default to zero-model metadata', () => {
 })
 
 test('hand-edited files are picked up by invalidation and mtimes', () => {
-  const file = path.join(tempHome(), 'dsh-model-visibility', 'learned.json')
+  const file = path.join(tempHome(), 'dsh-the-model-list', 'learned.json')
   const store = createLearnedCatalog({ file })
   fs.mkdirSync(path.dirname(file), { recursive: true })
   // give the initial memoization a stable mtime baseline
@@ -310,4 +313,29 @@ test('legacy public matches require a fresh exact result instead of being displa
   store.upsertEntries({ id: 'vendorB/shared', input: ['text'] }, { origins: ['public'] })
   assert.deepEqual(store.get('vendorB/shared').input, ['text'])
   assert.equal(store.get('vendorB/shared').legacyPublic, undefined)
+})
+
+test('a v2 public field without a lookup ID stays advisory after a checker-only update', t => {
+  const home = tempHome(), id = 'vendor/model'
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  const file = learnedFile(home)
+  assert.equal(file, path.join(home, 'dsh-the-model-list', 'learned.json'))
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, JSON.stringify({ version: 2, models: {
+    [id]: { id, input: ['text', 'image'], verifiedAt: 10, origins: ['public'] },
+    ambiguous: { id: 'ambiguous', input: ['text', 'image'], verifiedAt: 15, origins: ['public', 'checker'] },
+  } }))
+  createLearnedCatalog({ home }).upsertEntries({ id, contextWindow: 2048, origins: ['checker'] }, { verifiedAt: 20 })
+  const reopened = createLearnedCatalog({ home }), fact = reopened.getExact(id)
+  assert.deepEqual(fact.fieldVerifiedAt, { input: 10, contextWindow: 20 })
+  assert.deepEqual(fact.checkerFields, ['contextWindow'])
+  assert.deepEqual(fact.advisoryFields, ['input'])
+  assert.equal(fact.publicFacts, undefined)
+  assert.deepEqual(reopened.getExact('ambiguous').advisoryFields, ['input'])
+  reopened.upsertEntries({ id, input: ['text'], origins: ['checker'] }, { verifiedAt: 15 })
+  const backfilled = createLearnedCatalog({ home }).getExact(id)
+  assert.deepEqual(backfilled.input, ['text'])
+  assert.deepEqual(backfilled.fieldVerifiedAt, { input: 15, contextWindow: 20 })
+  assert.deepEqual(backfilled.checkerFields, ['input', 'contextWindow'])
+  assert.equal(backfilled.advisoryFields, undefined)
 })

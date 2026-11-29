@@ -1,0 +1,103 @@
+name: Publish release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (for example v2.0.0)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.repository == 'TZYCeng/DSH-The-Model-List'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - id: metadata
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          node --input-type=module -e 'import fs from "node:fs"; const p=JSON.parse(fs.readFileSync("package.json")); if (p.name!=="dsh-the-model-list" || !/^\d+\.\d+\.\d+$/.test(p.version) || process.env.RELEASE_TAG!==`v${p.version}`) process.exit(1); fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${p.version}\n`);'
+          test "$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: git diff --exit-code -- client.js
+      - run: |
+          mkdir dist
+          npm pack --json --ignore-scripts --pack-destination dist > "$RUNNER_TEMP/package.json"
+          node scripts/check-package.mjs "$RUNNER_TEMP/package.json"
+          cd dist
+          sha256sum ./*.tgz > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-package
+          path: dist/*
+          if-no-files-found: error
+  github-release:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-package
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v${{ needs.package.outputs.version }}
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" ./*.tgz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" ./*.tgz SHA256SUMS.txt --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi
+  npm:
+    needs: [package, github-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-package
+      - env:
+          RELEASE_VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          if remote=$(npm view "dsh-the-model-list@$RELEASE_VERSION" dist.integrity --registry=https://registry.npmjs.org); then
+            local="sha512-$(openssl dgst -sha512 -binary "dsh-the-model-list-$RELEASE_VERSION.tgz" | openssl base64 -A)"
+            test "$local" = "$remote" || { echo 'This npm version has different contents.'; exit 1; }
+            echo 'The exact package is already published.'
+          else
+            npm publish "./dsh-the-model-list-$RELEASE_VERSION.tgz" --access public --registry=https://registry.npmjs.org
+          fi

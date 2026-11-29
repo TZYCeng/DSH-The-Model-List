@@ -11,7 +11,7 @@ export function providerLabel(group, t) {
   return group.id === 'deepseek-account' ? t('provider.account') : group.name
 }
 
-export const COLLAPSE_KEY = 'dsh-model-visibility:collapsed-groups:v1'
+export const COLLAPSE_KEY = 'dsh-the-model-list:collapsed-groups:v1'
 
 /** Group ids whose model lists the page keeps collapsed. */
 export function readCollapsedGroups() {

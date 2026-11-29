@@ -43,6 +43,75 @@ test('a provider that hangs during prepareCall cannot hold the sweep forever', a
   assert.deepEqual(writes, [])
 })
 
+test('checker slots survive prepareCall timeouts across four batches and a new sweep', { timeout: 3000 }, async () => {
+  const prepare = Promise.withResolvers()
+  const calls = []
+  const { verifier, writes } = setup(async function* () {}, {
+    batchSize: 1, concurrency: 1, timeoutMs: 100,
+    llm: {
+      listModels: async () => ['a', 'b', 'c', 'd'].map(id => ({ id })),
+      prepareCall: async (config, signal) => {
+        calls.push(signal)
+        if (calls.length === 1) {
+          await prepare.promise
+          return { config, stream: () => assert.fail('timed-out preparation cannot start a stream') }
+        }
+        return { config, async *stream(request) {
+          const ids = JSON.parse(request.messages[0].content[0].text.split('\n')[1])
+          yield { type: 'text-delta', text: JSON.stringify(ids.map(id => ({ id, kind: 'chat' }))) }
+        } }
+      },
+    },
+  })
+  try {
+    const first = await start(verifier)
+    assert.deepEqual([first.processed, first.failed], [4, 4])
+    assert.match(first.errors.join(), /timed out/)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].aborted, true)
+    const second = await start(verifier)
+    assert.deepEqual([second.processed, second.failed, calls.length], [4, 4, 1])
+    assert.match(second.errors.join(), /capacity unavailable/)
+    assert.deepEqual(writes, [])
+  } finally { prepare.resolve() }
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal((await start(verifier)).done, 4)
+  assert.equal(calls.length, 5)
+  await verifier.dispose()
+})
+
+test('checker slots survive cancellation until both iterator next and return settle', { timeout: 3000 }, async () => {
+  const entered = Promise.withResolvers(), next = Promise.withResolvers(), close = Promise.withResolvers(), closed = Promise.withResolvers()
+  let prepares = 0, returns = 0
+  const stream = () => {
+    if (prepares > 1) return (async function* () { yield { type: 'text-delta', text: '[{"id":"a","kind":"chat"}]' } })()
+    return {
+      [Symbol.asyncIterator]() { return this },
+      next() { entered.resolve(); return next.promise },
+      return() { returns++; closed.resolve(); return close.promise },
+    }
+  }
+  const { verifier } = setup(stream, { batchSize: 1, concurrency: 1, timeoutMs: 1000, llm: {
+    listModels: async () => [{ id: 'a' }],
+    prepareCall: async (config) => { prepares++; return { config, stream } },
+  } })
+  const run = start(verifier)
+  try {
+    await entered.promise
+    verifier.cancel()
+    assert.equal((await run).phase, 'cancelled')
+    await closed.promise
+    assert.match((await start(verifier)).errors.join(), /capacity unavailable/)
+    next.resolve({ done: true })
+    assert.match((await start(verifier)).errors.join(), /capacity unavailable/)
+    assert.deepEqual([prepares, returns], [1, 1])
+  } finally { next.resolve({ done: true }); close.resolve({ done: true }) }
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal((await start(verifier)).done, 1)
+  assert.deepEqual([prepares, returns], [2, 1])
+  await verifier.dispose()
+})
+
 test('cancel and dispose stop a stalled stream without waiting for next()', async () => {
   let entered
   const begun = new Promise(resolve => { entered = resolve })

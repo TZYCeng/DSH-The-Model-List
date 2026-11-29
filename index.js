@@ -1,10 +1,10 @@
 /**
- * Host half of the model-visibility plugin.
+ * Host half of the the-model-list plugin.
  *
  * Wires the directory, verifier, guarded reasoning operations, diagnostics and
  * usage ledger. Visibility preferences have two additional lifecycle rules:
  *
- * 1. Own the `model-visibility` settings namespace: `hidden` is a volatile
+ * 1. Own the `the-model-list` settings namespace: `hidden` is a volatile
  *    Config field, so the Host settings document persists the browser's choices
  *    and `settings.describe` projects them back to the Client. The generated
  *    configuration page is disabled because the plugin's own settings section
@@ -34,16 +34,16 @@ import { createCheckerSearchBridge } from './lib/checker-search-bridge.js'
 import { createUsageLedger } from './lib/usage-ledger.js'
 import { createProviderProbe, readProviderProfiles } from './lib/provider-probe.js'
 import { registerCoreRoutes } from './lib/host-routes.js'
-import { API, registerSupportRoutes, wrapConnection } from './lib/host-http.js'
+import { registerSupportRoutes, wrapConnection } from './lib/host-http.js'
 import { createDebugTrace } from './lib/debug-trace.js'
 import { createVersionInfo } from './lib/version-info.js'
 import { createBulkEffortService } from './lib/bulk-efforts.js'
 import { profileDataFile, storageRoot } from './lib/profile-store.js'
 import { withStoreLock } from './lib/store-lock.js'
-import { installImageInputGate } from './lib/image-input-gate.js'
+import { registerVisibilityRoute } from './lib/visibility-route.js'
 
 /** Settings namespace this entry owns; also the loader row id. */
-const ENTRY = 'model-visibility'
+const ENTRY = 'the-model-list'
 /** Config field carrying the hidden model keys. */
 const FIELD = 'hidden'
 /** Shadow store location below `$DSH_HOME`. */
@@ -96,16 +96,8 @@ const RESTORED = readStored()
 /** Model keys the composer must stop offering, in the order they were hidden. */
 export const Config = z.object({
   hidden: z.array(z.string()).default(RESTORED).volatile(),
-  /** Probe relay endpoints for capability metadata (set MODEL_VISIBILITY_PROBE=0 to disable). */
+  /** Probe relay endpoints for capability metadata (set THE_MODEL_LIST_PROBE=0 to disable). */
   probe: z.boolean().default(true),
-  /**
-   * Admit image input on relay models the page displays as multimodal. DSH
-   * builds the adapter model from the provider's `defaultInput` (usually
-   * text) when the route leaves `input` empty, so a relay model that really
-   * accepts images is rejected by both the session check and the serializer.
-   * Volatile so flipping the switch reaches the running Host without a reload.
-   */
-  applyInput: z.boolean().default(true).volatile(),
 })
 
 /**
@@ -121,11 +113,10 @@ export function apply(ctx, config) {
   const logger = ctx.logger ?? console
 
   // Manual capability overrides live in their own file: they are structured,
-  // change independently of the hidden list, and the request-side image gate
-  // needs a synchronous read. See `lib/model-overrides.js`.
+  // change independently of the hidden list, and never patch a model. See `lib/model-overrides.js`.
   const diagnostics = createDebugTrace()
   const { trace } = diagnostics
-  ctx.effect(() => () => diagnostics.dispose(), 'model-visibility: debug journal')
+  ctx.effect(() => () => diagnostics.dispose(), 'the-model-list: debug journal')
   const overrides = createOverrideStore({ file: profileDataFile('overrides.json'), logger, trace })
 
   // The learned capability snapshot replaces the abandoned static catalog:
@@ -147,15 +138,6 @@ export function apply(ctx, config) {
     return asKeyList(current)
   }
 
-  /** Read one config field, tolerating both a volatile reference and a value. */
-  const liveConfig = (field, fallback) => {
-    const value = config?.[field]
-    const current = value !== null && typeof value === 'object' && typeof value.get === 'function'
-      ? value.get()
-      : value
-    return current === undefined ? fallback : current
-  }
-
   let written
   const persist = () => {
     const list = liveList()
@@ -168,7 +150,7 @@ export function apply(ctx, config) {
     } catch (error) {
       if (typeof logger.warn === 'function') {
         trace('visibility', 'shadow.failed', { ok: false })
-        logger.warn('model-visibility: could not write the shadow copy')
+        logger.warn('the-model-list: could not write the shadow copy')
         logger.warn(error)
       }
     }
@@ -184,7 +166,7 @@ export function apply(ctx, config) {
     const onConfigChanged = (paths) => {
       if (
         Array.isArray(paths) &&
-        !paths.some((item) => Array.isArray(item) && (item[0] === FIELD || item[0] === 'applyInput'))
+        !paths.some((item) => Array.isArray(item) && item[0] === FIELD)
       ) {
         return
       }
@@ -211,12 +193,12 @@ export function apply(ctx, config) {
         }
       }
     }
-  }, 'model-visibility: shadow copy')
+  }, 'the-model-list: shadow copy')
 
   ctx.effect(() => {
     persist()
     return () => persist()
-  }, 'model-visibility: shadow baseline')
+  }, 'the-model-list: shadow baseline')
 
   // The capability catalog is a read-only projection of the live LLM registry,
   // enriched with the provider profile (settings) and the relay's own model
@@ -227,13 +209,13 @@ export function apply(ctx, config) {
     const connection = scope.connection
     if (scope.llm === undefined) {
       if (typeof logger.warn === 'function') {
-        logger.warn('model-visibility: llm service unavailable; capability route not registered')
+        logger.warn('the-model-list: llm service unavailable; capability route not registered')
       }
       return
     }
     if (connection === undefined || typeof connection.fetch?.register !== 'function') {
       if (typeof logger.warn === 'function') {
-        logger.warn('model-visibility: connection.fetch unavailable; capability route not registered')
+        logger.warn('the-model-list: connection.fetch unavailable; capability route not registered')
       }
       return
     }
@@ -243,17 +225,15 @@ export function apply(ctx, config) {
     const settings = scope.get?.('settings')
     const credentials = scope.get?.('credentials')
     const configEditor = scope.get?.('configEditor')
-    const probeEnabled = config?.probe !== false && process.env.MODEL_VISIBILITY_PROBE !== '0'
+    const probeEnabled = config?.probe !== false && process.env.THE_MODEL_LIST_PROBE !== '0'
     const probe =
       probeEnabled && settings !== undefined
         ? createProviderProbe({ settings, llm: scope.llm, configEditor, credentials, logger, trace })
         : null
 
-    // Even with the relay probe disabled, the request-side gate still needs the
-    // provider declarations. Reading them is local and synchronous; cache the
-    // map per settings generation because the gate asks once per model.
+    // Reads and guarded writes both need local declarations, even without network probes.
     let fallbackProfiles = null
-    const profilesForGate = () => {
+    const readLocalProfiles = () => {
       if (fallbackProfiles !== null) return fallbackProfiles
       if (typeof settings?.describe !== 'function') return new Map()
       try {
@@ -271,11 +251,11 @@ export function apply(ctx, config) {
       (typeof scope.get === 'function' ? scope.get('learned') : undefined) ?? learnedFor()
 
     // Use the same exact declarations for the catalog's degradation path and
-    // the synchronous request-side gate. Do not wait for network enrichment to
+    // guarded provider writes. Do not wait for network enrichment to
     // see a Provider's explicit configuration.
     const localEnrichment = () => ({
       ...probe?.peek(),
-      profiles: probe === null ? profilesForGate() : probe.profiles(),
+      profiles: probe === null ? readLocalProfiles() : probe.profiles(),
     })
     const service = createModelInfoService(scope.llm, {
       settings,
@@ -287,26 +267,11 @@ export function apply(ctx, config) {
       context: () => ({ ...localEnrichment(), overrides, learned: learnedService }),
     })
 
-    // Make the relay adapter admit images for models the page displays as
-    // multimodal. The patch is read-only: an explicit provider declaration
-    // still wins, and the settings switch can turn the behaviour off.
-    const imageInput = installImageInputGate(scope.llm, {
-      trace,
-      allow: (provider, model, name, snapshotRoute) =>
-        liveConfig('applyInput', true) !== false && service.imageInputAllowed(provider, model, name, snapshotRoute),
-      warn: (error) => {
-        if (typeof logger.warn === 'function') {
-          logger.warn('model-visibility: image input gate failed')
-          logger.warn(error)
-        }
-      },
-    })
-    scope.effect(() => () => imageInput.dispose(), 'model-visibility: image input gate')
-
     // Token-usage ledger behind the page's stats strip: session logs are read
     // incrementally in a background pass, the check sweep records its own
     // spend into the same buckets.
     const usageLedger = createUsageLedger({ logger, trace, sessionPersistence: scope.get?.('sessionPersistence'),
+      getPreferredUsageSource: () => scope.get?.('modelListUsageSource'),
       file: profileDataFile('usage-ledger.json', { importLegacy: false }), legacyFile: path.join(storageRoot().legacy, 'usage-ledger.json') })
     let lastRescanAt = -Infinity
     const nowMs = () => Date.now()
@@ -321,20 +286,20 @@ export function apply(ctx, config) {
       clearFallbackProfiles()
       probe?.noteSettingsChanged()
       service.invalidate()
-      imageInput.refresh()
     }
     const versions = createVersionInfo({ trace })
     const bulk = createBulkEffortService({ settings, llm: scope.llm, configEditor, learned: learnedService,
       overrides, readCatalog: service.peek, onApplied: refreshAfterWrite, trace })
     const traced = wrapConnection(connection, trace)
+    registerVisibilityRoute(scope, { connection: traced, settings, namespace: ENTRY })
     registerSupportRoutes(scope, { connection: traced, diagnostics, versions, bulk })
     // The online capability verifier: the user's chosen checker model plus
-    // two public catalogs fill the learned snapshot and (optionally) write
+    // public directories fill the learned snapshot and (optionally) write
     // back into the provider settings documents.
     const verifier = createCapabilityVerifier({
       llm: scope.llm,
       settings,
-      configEditor, trace,
+      configEditor, overrides, trace,
       automaticWriteFact: service.automaticWriteFact,
       onLearned: ({ effortIds, startedAt }) => {
         if (effortIds?.length && bulk.inspect().enabled) void Promise.resolve().then(() => bulk.reconcile({ modelIds: effortIds, startedAt })).catch(() => trace('bulk', 'reconcile.failed', { ok: false }))
@@ -358,10 +323,10 @@ export function apply(ctx, config) {
         const stopping = [probe?.dispose?.(), service.dispose?.(), verifier.dispose()]
         try { await Promise.allSettled(stopping) } finally { await usageLedger.dispose() }
       },
-      'model-visibility: verifier and usage ledger',
+      'the-model-list: verifier and usage ledger',
     )
     registerCoreRoutes(scope, { connection: traced, service, probe, clearFallbackProfiles, overrides, learnedService,
-      imageInput, usageLedger, maybeRescan, resetRescan: () => { lastRescanAt = -Infinity }, verifier,
+      usageLedger, maybeRescan, resetRescan: () => { lastRescanAt = -Infinity }, verifier,
       settings, configEditor, logger, liveList, trace })
 
     // A route/credential change invalidates both the capability cache and (when
@@ -374,7 +339,6 @@ export function apply(ctx, config) {
         service.invalidate()
         probe?.invalidate()
         clearFallbackProfiles()
-        imageInput.refresh()
       }
       const noteSettings = () => {
         service.invalidate()
@@ -402,6 +366,6 @@ export function apply(ctx, config) {
           }
         }
       }
-    }, 'model-visibility: capability cache')
+    }, 'the-model-list: capability cache')
   })
 }

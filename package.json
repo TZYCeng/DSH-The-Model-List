@@ -1,17 +1,23 @@
 {
-  "name": "@tzyc/dsh-model-visibility",
-  "version": "1.16.1",
-  "private": true,
+  "name": "dsh-the-model-list",
+  "version": "2.0.0",
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=24",
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
   },
-  "description": "Private development baseline for DSH-The-Model-List, based on Model Visibility v1.16.1.",
+  "description": "Model directory, capability evidence and optional Messages compatibility for DeepSeek Harness.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./relay": "./relay-host.js",
+    "./response": "./response-host.js",
+    "./relay/locale/*.json": "./locale/relay/*.json",
+    "./response/locale/*.json": "./locale/response/*.json",
+    "./relay/icon": "./icon.svg",
+    "./response/icon": "./icon.svg"
   },
   "files": [
     "index.js",
@@ -24,7 +30,13 @@
     "screenshots.json",
     "HANDOVER.md",
     "docs",
-    "!code_engineer"
+    "!code_engineer",
+    "relay-host.js",
+    "response-host.js",
+    "locale/relay/*.json",
+    "locale/response/*.json",
+    "THIRD-PARTY-NOTICES.md",
+    "licenses"
   ],
   "scripts": {
     "test": "node --import ./test/setup.mjs --test test/*.test.mjs",
@@ -56,10 +68,28 @@
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
-    "dsh",
+    "model-catalog",
+    "model-selector",
     "model-visibility",
-    "model-selector"
+    "anthropic-messages",
+    "token-usage",
+    "llm"
   ],
   "author": "TZYCeng",
-  "license": "MIT"
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.5"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    }
+  },
+  "bugs": {
+    "url": "https://github.com/TZYCeng/DSH-The-Model-List/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
 }

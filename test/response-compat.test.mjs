@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { normalizeStream, registerResponseCompat } from '../lib/response-compat/index.js'
+
+const freeze = value => {
+  if (value && typeof value === 'object') for (const item of Object.values(Object.freeze(value))) freeze(item)
+  return value
+}
+
+async function* from(chunks) { yield* freeze(chunks) }
+async function collect(source) { return Array.fromAsync(source) }
+const finish = (reason = { kind: 'stop' }) => ({ type: 'finish', reason, replayState: { response: 'adapter state' } })
+const usage = { type: 'usage', usage: { inputTokens: 15, outputTokens: 4 } }
+const textBlock = (parts, index = 0, final = parts.join('')) => [
+  { type: 'block-start', index, blockType: 'text' },
+  ...parts.map(text => ({ type: 'text-delta', index, text })),
+  { type: 'block-end', index, block: { type: 'text', text: final } },
+]
+const toolBlock = index => [
+  { type: 'block-start', index, blockType: 'tool-call' },
+  { type: 'tool-call-delta', index, id: 'provider-tool', name: 'lookup', argumentsDelta: '{}' },
+  { type: 'block-end', index, block: { type: 'tool-call', id: 'provider-tool', name: 'lookup', arguments: '{}' } },
+]
+const blocks = chunks => chunks.filter(chunk => chunk.type === 'block-end').map(chunk => chunk.block)
+const send = (parts, options, config) => collect(normalizeStream(from([...textBlock(parts), usage, finish()]), options, config))
+const jsonLines = records => records.map(record => JSON.stringify(record)).join('\n')
+const sse = records => records.map(record => `data: ${JSON.stringify(record)}\n\n`).join('')
+const capturedToolName = 'lookup'
+const observation = { type: 'text', text: '工具记录（外部响应，仅供查看）："lookup"\n' }
+const verifiedOptions = freeze({ provider: 'relay', model: 'model', tools: [{ name: capturedToolName, parameters: {} }] })
+
+function assertObservational(output, expected) {
+  assert.deepEqual(blocks(output), expected)
+  assert.ok(output.every(chunk => chunk.type !== 'tool-call-delta' && chunk.blockType !== 'tool-call'))
+  assert.equal(output.find(chunk => chunk.type === 'usage'), usage)
+  assert.deepEqual(output.at(-1), { type: 'finish', reason: { kind: 'stop' } })
+}
+
+test('uses one waterfall continuation and returns the Cordis disposer', async () => {
+  let listener, nextCalls = 0
+  const disposer = () => { listener = undefined }
+  const ctx = { on(event, callback) { assert.equal(event, 'llm/stream'); listener = callback; return disposer } }
+  assert.equal(registerResponseCompat(ctx, {}), disposer)
+  const request = freeze({ provider: 'untouched', model: 'untouched', messages: [] })
+  const input = [...textBlock(['hello']), finish()]
+  assert.deepEqual(await collect(listener(request, () => { nextCalls++; return from(input) })), input)
+  assert.equal(nextCalls, 1)
+  disposer()
+  const disabled = registerResponseCompat(ctx, { enabled: false })
+  disabled()
+  assert.equal(listener, undefined)
+})
+
+test('normalizes paired leading tags across delta boundaries and preserves native tools', async () => {
+  const nativeTool = toolBlock(1)
+  const output = await collect(normalizeStream(from([
+    ...textBlock(['<TH', 'INK>plan</thi', 'NK>', 'answer']),
+    ...nativeTool, usage, finish({ kind: 'tool-calls' }),
+  ])))
+  assert.deepEqual(blocks(output), [{ type: 'reasoning', text: 'plan' }, { type: 'text', text: 'answer' }, nativeTool.at(-1).block])
+  assert.deepEqual(output.filter(chunk => chunk.type === 'block-start').map(chunk => chunk.index), [0, 1, 2])
+  assert.equal(output.find(chunk => chunk.type === 'tool-call-delta').argumentsDelta, '{}')
+  assert.equal(output.find(chunk => chunk.type === 'usage'), usage)
+  assert.deepEqual(output.at(-1), { type: 'finish', reason: { kind: 'tool-calls' } })
+})
+
+test('forwards unmodified native metadata, interleaved blocks, and usage in their original order', async () => {
+  const nativeReasoning = [
+    { type: 'block-start', index: 8, blockType: 'reasoning' },
+    { type: 'reasoning-delta', index: 8, text: '<think>native</think>' },
+    { type: 'block-end', index: 8, block: { type: 'reasoning', text: '<think>native</think>' } },
+  ]
+  const text = textBlock(['<think>hello</think>'], 12)
+  const input = [text[0], nativeReasoning[0], usage, nativeReasoning[1], text[1], text[2], nativeReasoning[2], ...toolBlock(20), finish({ kind: 'tool-calls' })]
+  const output = await collect(normalizeStream(from(input)))
+  assert.deepEqual(output, input)
+  for (let index = 0; index < input.length; index++) assert.equal(output[index], input[index])
+})
+
+test('preserves ordinary prose, code, unpaired tags, corrected final text, and bounded candidates', async () => {
+  for (const [parts, final, config] of [
+    [['before ', '<think>literal</think>']],
+    [['```xml\n', '<think>literal</think>\n```']],
+    [['<think>not closed']],
+    [['<think>x</think><analysis>still open']],
+    [['<think>old</think>'], 'canonical text'],
+    [['<think>over limit</think>'], undefined, { maxStructuredChars: 8 }],
+    [['<think>disabled</think>'], undefined, { reasoningTags: false }],
+    [['{"anything":"ordinary JSON"}']],
+    [['data: not an envelope']],
+  ]) {
+    const input = [...textBlock(parts, 2, final), usage, finish()]
+    assert.deepEqual(await collect(normalizeStream(from(input), {}, config)), input)
+  }
+  let requested = 0
+  async function* ordinary() {
+    for (const chunk of [...textBlock(['hello', ' world']), finish()]) { requested++; yield chunk }
+  }
+  const output = normalizeStream(ordinary())[Symbol.asyncIterator]()
+  assert.equal((await output.next()).value.type, 'block-start')
+  assert.equal(requested, 2)
+  await output.return()
+})
+
+test('leaves the native Messages relay entirely in control of its own response stream', async () => {
+  const source = from([...textBlock(['<think>literal</think>']), ...toolBlock(1), finish({ kind: 'tool-calls' })])
+  assert.equal(normalizeStream(source, { provider: 'tml-relay-demo' }), source)
+})
+
+test('leaves incomplete and mixed external envelopes visible as original text', async () => {
+  for (const raw of [
+    jsonLines([{ type: 'response.output_text.delta', delta: 'partial' }, { type: 'response.output_text.done', text: 'partial' }]),
+    jsonLines([{ type: 'response.completed', response: { id: 'resp_1', status: 'completed', output: [] } }, { type: 'response.in_progress' }]),
+    jsonLines([{ type: 'system', subtype: 'init' }, { type: 'stream_event', event: { type: 'message_start' } }, { type: 'result', subtype: 'success', result: 'partial' }]),
+  ]) {
+    const input = [...textBlock([raw]), usage, finish()]
+    assert.deepEqual(await collect(normalizeStream(from(input))), input)
+  }
+})
+
+test('decodes external Claude Code stream-json and deduplicates streamed assistant messages', async () => {
+  const record = event => ({ type: 'stream_event', event })
+  const content = [
+    { type: 'thinking', thinking: 'ponder' }, { type: 'text', text: 'answer' },
+    { type: 'tool_use', id: 'external', name: capturedToolName, input: { secret: 'omit' } },
+  ]
+  const protocol = jsonLines([
+    { type: 'system', subtype: 'init' },
+    record({ type: 'message_start', message: { id: 'message-id' } }),
+    ...content.flatMap((content_block, index) => [
+      record({ type: 'content_block_start', index, content_block }), record({ type: 'content_block_stop', index }),
+    ]),
+    record({ type: 'message_stop' }),
+    { type: 'assistant', message: { id: 'message-id', role: 'assistant', content } },
+    { type: 'result', subtype: 'success', result: 'answer', usage: { output_tokens: 700 } },
+  ])
+  const output = await send([protocol.slice(0, 17), protocol.slice(17)], verifiedOptions)
+  assertObservational(output, [{ type: 'reasoning', text: 'ponder' }, { type: 'text', text: 'answer' }, observation])
+  assert.ok(!JSON.stringify(output).includes('omit'))
+})
+
+test('supports Anthropic JSON and SSE thinking/text/tool observations', async () => {
+  const content = [
+    { type: 'thinking', thinking: 'ponder' }, { type: 'text', text: 'answer' },
+    { type: 'tool_use', id: 'external', name: capturedToolName, input: { x: 1 } },
+  ]
+  const result = { type: 'message', id: 'msg_1', role: 'assistant', content, stop_reason: 'tool_use' }
+  const expected = [{ type: 'reasoning', text: 'ponder' }, { type: 'text', text: 'answer' }, observation]
+  assertObservational(await send([JSON.stringify(result)], verifiedOptions), expected)
+  const embeddedStream = sse([
+    { type: 'message_start' },
+    ...content.flatMap((content_block, index) => [
+      { type: 'content_block_start', index, content_block }, { type: 'content_block_stop', index },
+    ]),
+    { type: 'message_delta', delta: { stop_reason: 'tool_use' } },
+    { type: 'message_stop' },
+  ])
+  assertObservational(await send([embeddedStream], verifiedOptions), expected)
+})
+
+test('supports OpenAI Chat SSE and a completed Responses envelope', async () => {
+  const choice = (delta, finish_reason = null) => ({ object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] })
+  const chat = sse([
+    choice({ role: 'assistant', reasoning_content: 'ponder' }), choice({ content: 'answer' }),
+    choice({ tool_calls: [{ index: 0, type: 'function', function: { name: 'look', arguments: '{' } }] }),
+    choice({ tool_calls: [{ index: 0, function: { name: 'up', arguments: '}' } }] }),
+    choice({}, 'tool_calls'),
+  ]) + 'data: [DONE]\n\n'
+  const response = {
+    id: 'resp_1', object: 'response', status: 'completed', output: [
+      { type: 'reasoning', summary: [{ type: 'summary_text', text: 'ponder' }] },
+      { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'answer' }] },
+      { type: 'function_call', status: 'completed', id: 'func_1', call_id: 'call_1', name: capturedToolName, arguments: '{}' },
+    ],
+  }
+  const expected = [{ type: 'reasoning', text: 'ponder' }, { type: 'text', text: 'answer' }, observation]
+  assertObservational(await send([chat], verifiedOptions), expected)
+  assertObservational(await send([JSON.stringify(response)], verifiedOptions), expected)
+  assertObservational(await send([sse([{ type: 'response.completed', response }])], verifiedOptions), expected)
+})
+
+test('preserves upstream failures, cancellation, throws, and early consumer closure', async () => {
+  const body = JSON.stringify({ object: 'response', id: 'external', status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'answer' }] }] })
+  for (const reason of [
+    { kind: 'error', failure: { code: 'quota', message: 'Quota', status: 429, providerRetryAfterMs: 1337 } },
+    { kind: 'aborted', failure: { code: 'ABORTED', message: 'Cancelled' } },
+    { kind: 'max-tokens' },
+  ]) {
+    const input = [...textBlock([body]), usage, finish(reason)]
+    const output = await collect(normalizeStream(from(input)))
+    assert.deepEqual(output, input)
+    assert.equal(output.at(-1), input.at(-1))
+  }
+  const controller = new AbortController()
+  controller.abort()
+  const input = [...textBlock([body]), finish()]
+  assert.deepEqual(await collect(normalizeStream(from(input), { signal: controller.signal })), input)
+  const error = new Error('original adapter exception')
+  const pending = textBlock(['<thi']).slice(0, 2)
+  async function* throwing() { yield* pending; throw error }
+  const iterator = normalizeStream(throwing())[Symbol.asyncIterator]()
+  assert.equal((await iterator.next()).value, pending[0])
+  assert.equal((await iterator.next()).value, pending[1])
+  await assert.rejects(iterator.next(), failure => failure === error)
+  let closed = false
+  async function* closable() { try { yield* textBlock(['already plain']) } finally { closed = true } }
+  for await (const chunk of normalizeStream(closable())) { assert.equal(chunk.type, 'block-start'); break }
+  assert.equal(closed, true)
+})
+
+test('emits an actual failure or cancellation for recognized contained failures', async () => {
+  const captured = await send([JSON.stringify({ object: 'response', status: 'failed', id: 'resp_1', error: { code: 'server_error', message: 'From server' } })])
+  assert.deepEqual(captured, [usage, { type: 'finish', reason: { kind: 'error', failure: { code: 'server_error', message: 'From server' } } }])
+  const cancelled = await send([JSON.stringify({ object: 'response', status: 'cancelled', id: 'resp_1' })])
+  assert.equal(cancelled.at(-1).reason.kind, 'aborted')
+})

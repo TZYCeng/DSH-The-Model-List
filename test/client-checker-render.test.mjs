@@ -676,6 +676,17 @@ test('an expired, replaced Host or zero-scope preview cannot enable; waiting-onl
 })
 
 for (const language of ['zh', 'en']) {
+  test(`${language}: reviewed alias matches show the exact target and the matched catalog ID`, () => {
+    for (const preview of [true, false]) {
+      const row = { provider: 'relay', model: 'model:free', alias: true, matchedId: 'example/model', authorized: true,
+        status: preview ? 'pending' : 'written', source: 'models.dev', additions: ['high'], writtenEfforts: ['high'] }
+      const list = renderPanel({}, { bulkPart: 'BulkRows', language, componentProps: { rows: [row], preview } })
+      list.findAll(n => n.type === 'details')[0].props.onToggle({ currentTarget: { open: true } }); list.render()
+      const text = list.text(list.findAll(n => n.type === 'li')[0])
+      assert.ok(text.includes(list.t('bulk.model', { id: row.model })))
+      assert.ok(text.includes(list.t('bulk.aliasMatch', { id: row.matchedId })))
+    }
+  })
   test(`${language}: ending future authorization cannot erase or relabel an earlier confirmed write`, () => {
     const rows = ['disabled', 'target-changed', 'manual-protected'].map((authorizationReason, i) => ({
       provider: 'relay', model: `m${i}`, authorized: false, authorizationReason,
@@ -768,7 +779,7 @@ function renderUsage(state, fetch) {
   const t = (key, params) => DICT.en[key].replace(/\{(\w+)\}/g, (_, name) => params[name])
   return () => {
     cursor = 0
-    const tree = UsageToolbar({ usage: {}, t, features: ['usage'] })
+    const tree = UsageToolbar({ usage: { getSnapshot: () => state, subscribe: () => () => {} }, t, features: ['usage'] })
     const elements = []
     const visit = (node) => {
       if (node && typeof node === 'object' && node.props) {
@@ -835,7 +846,7 @@ test('override editor saves the captured revision and preserves untouched fields
   const render = (stale = false) => {
     cursor = 0
     const tree = ModelOverrideEditor({ entry, name: 'Model', revision: 'r1', stale, hasOverride: true,
-      t: (key) => key, overrides: { save: async (payload, revision) => saves.push({ payload, revision }) } })
+      t: (key) => key, overrides: { getSnapshot: () => ({}), save: async (payload, revision) => saves.push({ payload, revision }) } })
     const elements = []
     const visit = (node) => {
       if (node && typeof node === 'object' && node.props) {

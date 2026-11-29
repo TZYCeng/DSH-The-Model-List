@@ -1,3 +1,4 @@
+import { editHiddenRoutes } from '../client-src/visibility-codec.mjs'
 /**
  * Rendering smoke test for the shipped bundle.
  *
@@ -90,6 +91,7 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
   const editorState = []
   const usageFrame = []
   let slots
+  let sectionEpoch
   const elements = []
   const effects = []
   const state = []
@@ -133,23 +135,6 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
 
   const formState = { value: { ...formValue }, writable, status: 'ready', revision }
   const writes = []
-  const form = {
-    getSnapshot: () => formState,
-    subscribe: () => () => {},
-    mutate(ops, expectedRevision) {
-      assert.equal(ops.length, 1); assert.equal(ops[0].op, 'set'); assert.deepEqual(plain(ops[0].path), ['hidden'])
-      if (!formState.writable || expectedRevision !== formState.revision) return Promise.resolve(false)
-      const field = 'hidden', value = plain(ops[0].value)
-      writes.push({ field, value, expectedRevision }); formState.value = { ...formState.value, [field]: value }; formState.revision++
-      return Promise.resolve(true)
-    },
-    set(field, value) {
-      assert.notEqual(field, 'hidden', 'visibility must never replace the whole form through unrevisioned set')
-      writes.push({ field, value }); formState.value = { ...formState.value, [field]: value }; formState.revision++
-      return Promise.resolve(true)
-    },
-  }
-
   const registrations = { section: null }
   const remoteEvents = new Map()
   const lifecycleEvents = new Map()
@@ -173,7 +158,6 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
     inject: (_deps, callback) =>
       callback({ modelDirectories: { directoryFor: (id) => id }, effect: effectScope.effect }),
     locale: { register: () => () => {}, bind: () => (key) => key },
-    configForms: { get: () => form },
     remote: {
       $on: (name, handler) => { remoteEvents.set(name, handler); return () => remoteEvents.delete(name) },
       session: { modelCatalog: async () => ({ ok: true, value: { groups: [] } }) },
@@ -214,6 +198,18 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
     clearInterval: () => {},
     fetch: async (url, init) => {
       fetches.push(String(url))
+      if (String(url).endsWith('/visibility')) {
+        if (init?.method === 'POST') {
+          const { instance, expectedRevision, visible, routes } = JSON.parse(init.body)
+          assert.equal(instance, 'host-a')
+          assert.ok(formState.writable && expectedRevision === formState.revision)
+          const value = editHiddenRoutes(formState.value.hidden, routes, visible)
+          writes.push({ field: 'hidden', value, expectedRevision })
+          formState.value = { ...formState.value, hidden: value }; formState.revision++
+        }
+        return Response.json({ ok: true, value: { instance: 'host-a', revision: formState.revision, writable: formState.writable, hidden: formState.value.hidden } })
+      }
+      if (String(url).endsWith('/version')) return Response.json({ ok: true, value: { current: '2.0.0-dev.1', latest: null, error: null } })
       if (String(url).endsWith('/overrides') && init?.method === 'POST') {
         const body = JSON.parse(init.body)
         postedOverrides.push(body)
@@ -258,7 +254,13 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
     elements.length = 0
     slots = state
     cursor = 0
-    return Section({ t })
+    const section = Section({ t })
+    if (section.props.key !== sectionEpoch) {
+      sectionEpoch = section.props.key
+      state.splice(1).forEach(slot => { if (typeof slot === 'function') slot() })
+      editorState.length = 0
+    }
+    return section.type(section.props)
   }
   const aboutFrame = []
   const renderAbout = () => {
@@ -384,6 +386,7 @@ test('when the confirmed targets change identity but not count, confirmation is 
   const ui = await loaded()
   byText(ui, 'page.showAll').props.onClick(); ui.render()
   ui.formState.value = { hidden: ['relay/glm-5.3'] }; ui.formState.revision++
+  ui.remoteEvents.get('settings/document-updated')(); await pause()
   ui.render(); const { props } = byRole(ui, 'SettingsConfirm'); assert.ok(props.changed)
   props.onConfirm(); await pause(); assert.deepEqual(ui.writes, [])
 })
@@ -415,21 +418,10 @@ test('cold, scanning, failed and settled usage share the same reserved status ro
   assert.match(CSS, /\.mvp_usageStatus\s*\{[^}]*overflow:auto/)
 })
 
-test('the applyInput switch writes its own field', async () => {
-  const harness = createHarness()
-  harness.render()
-  await settle(harness)
-  harness.render()
-  const toggle = harness.elements.find(
-    (element) =>
-      element.type === 'button' &&
-      element.props.role === 'switch' &&
-      element.props['aria-label'] === 'page.applyInput',
-  )
-  assert.ok(toggle !== undefined)
-  toggle.props.onClick()
-  await pause()
-  assert.deepEqual(plain(harness.writes), [{ field: 'applyInput', value: false }])
+test('the catalog has no image-admission switch even when an older Host advertises one', async () => {
+  const ui = await loaded()
+  assert.equal(settingField(ui, 'page.applyInput'), undefined)
+  assert.deepEqual(ui.writes, [])
 })
 
 test('a verified (snapshot) source renders a dashed tag, not a declaration', async () => {
@@ -458,7 +450,7 @@ test('every referenced mvp_ class has a CSS rule and every rule is used', async 
   const files = readdirSync(dir).filter(name => name.endsWith('.mjs'))
   const styleFiles = files.filter(name => name === 'css.mjs' || name.endsWith('-style.mjs') || name.endsWith('-styles.mjs') || name.endsWith('-css.mjs'))
   const moduleSources = files.filter(name => !styleFiles.includes(name)).map(name => readFileSync(path.join(dir, name), 'utf8'))
-  const localStyles = moduleSources.flatMap(source => [...source.matchAll(/const css = `([^`]+)`/g)].map(match => match[1]))
+  const localStyles = moduleSources.flatMap(source => [...source.matchAll(/const (?:css|\w+Css) = `([^`]+)`/g)].map(match => match[1]))
   const CSS = [...styleFiles.map(name => readFileSync(path.join(dir, name), 'utf8')), ...localStyles].join('\n')
   const used = new Set()
   for (const source of moduleSources) {
@@ -566,7 +558,6 @@ async function renderVerifyPanel(verifyValue, { pick, extraFeatures = [] } = {})
     on: () => () => {},
     inject: (_deps, callback) => callback({ modelDirectories: { directoryFor: (id) => id }, effect }),
     locale: { register: () => () => {}, bind: () => (key) => key },
-    configForms: { get: () => form },
     remote: { $on: () => () => {}, session: { modelCatalog: async () => ({ ok: true, value: { groups: [] } }) } },
     slots: { inject: (_n, cb) => cb(), register: (_o, component) => { Section = component; return () => {} } },
   }
@@ -925,11 +916,12 @@ test('the same keyed editor stays mounted through collapse, search and visibilit
   byRole(ui, 'SettingsConfirm').props.onCancel(); check(false); assert.deepEqual(ui.writes, []); assert.deepEqual(ui.postedOverrides, [])
 })
 
-test('a reconnect preserves a draft but fences the old Host even when the model and revision are identical', async () => {
+test('a reconnect discards the draft and fences its old handler even when model and revision match', async () => {
   const ui = await referenceEditor({ blank: true }); ui.field('override.context').props.onInput({ target: { value: '54321' } })
-  ui.harness.lifecycleEvents.get('connection/reset')(); await pause(); ui.render()
-  assert.equal(ui.field('override.context').props.value, '54321'); assert.ok(ui.text('override.conflict'))
-  assert.equal(ui.button('override.saveProvider').props.disabled, true); ui.button('override.saveProvider').props.onClick(); await pause(); assert.deepEqual(ui.harness.postedOverrides, [])
+  const oldSave = ui.button('override.saveProvider').props.onClick
+  ui.harness.lifecycleEvents.get('connection/reset')(); oldSave(); await pause(); ui.harness.render()
+  assert.equal(byRole(ui.harness, 'ModelOverrideEditor'), undefined)
+  assert.deepEqual(ui.harness.postedOverrides, [])
 })
 
 test('field-level aliases remain advisory and do not contaminate an adapter ladder', async () => {
@@ -959,20 +951,33 @@ test('Debug is above the catalog and About follows verification as the very last
   assert.equal(children.at(-2).type.name, 'VerifyPanel')
 })
 
-test('About explains the maintenance release and links only to the successor', async () => {
-  const ui = await loaded()
+test('About reads the installed version locally and links safely to home, Star and Issues', async () => {
+  const catalog = structuredClone(CATALOG); catalog.value.learned.features.push('versionInfo')
+  const ui = await loaded({ catalog })
   ui.renderAbout().props.onToggle({ currentTarget: { open: true } })
   ui.renderAbout()
+  const repo = 'https://github.com/TZYCeng/DSH-The-Model-List'
   const links = ui.elements.filter(node => node.type === 'a')
-  assert.deepEqual(links.map(node => node.props.href), ['https://github.com/TZYCeng/DSH-The-Model-List'])
-  assert.equal(links[0].props.rel, 'noopener noreferrer')
-  assert.ok(byText(ui, 'support.frozen'))
-  assert.ok(byText(ui, 'support.roadmap'))
+  assert.deepEqual(links.map(node => [node.props.children[0], node.props.href]), [
+    ['support.successor', repo], ['support.star', repo], ['support.issues', repo + '/issues'],
+  ])
+  for (const { props } of links) {
+    assert.equal(props.target, '_blank')
+    assert.equal(props.rel, 'noopener noreferrer')
+    assert.equal(props.onClick, undefined)
+  }
+  assert.ok(ui.elements.some(node => node.type === 'style' && node.props.children[0].includes('.mvp_supportAbout a')), 'About supplies its own styles even without diagnostics')
+  await settle(ui); ui.renderAbout()
+  assert.ok(ui.elements.some(node => node.props.children.includes('support.current: 2.0.0-dev.1')))
+  assert.equal(byText(ui, 'support.check'), undefined)
+  const versionReads = ui.fetches.filter(url => url.includes('/version'))
+  assert.ok(versionReads.length > 0)
+  assert.equal(versionReads.every(url => url.endsWith('/version')), true)
 })
 
 test('model updates are observed lazily and refresh only an active settings catalog', async () => {
   const ui = createHarness(); const notify = ui.remoteEvents.get('llm/models-updated'); assert.equal(typeof notify, 'function')
-  notify(); await pause(); assert.deepEqual(ui.fetches, [], 'no requests while the page is not observing')
+  notify(); await pause(); assert.deepEqual(ui.fetches.map(url => url.slice(url.lastIndexOf('/'))), ['/visibility'], 'only the composer mirror is observed before opening settings')
   ui.render(); await settle(ui); const urls = () => ui.fetches.map((url) => url.slice(url.lastIndexOf('/')))
   assert.equal(urls().filter(x => x === '/models?fresh=1').length, 1)
   notify(); await pause(); assert.equal(urls().filter(x => x === '/models?fresh=1').length, 2)

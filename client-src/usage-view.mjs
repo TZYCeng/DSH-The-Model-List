@@ -45,7 +45,7 @@ async function download(type, signal) {
   try {
     anchor.href = href
     anchor.rel = 'noopener'
-    anchor.download = filename ?? 'model-visibility-' + type + '.csv'
+    anchor.download = filename ?? 'the-model-list-' + type + '.csv'
     document.body.appendChild(anchor)
     anchor.click()
   } finally {
@@ -84,22 +84,33 @@ export function UsageToolbar({ usage, t, features }) {
   const [exportError, setExportError] = React.useState(null)
   const activeExport = React.useRef(null)
   React.useEffect(() => () => {
-    const controller = activeExport.current
-    activeExport.current = null
-    controller?.abort()
+    activeExport.current?.cancel()
   }, [])
 
   const startExport = (type) => {
-    if (activeExport.current !== null) return
+    if (activeExport.current !== null || usage.getSnapshot().epoch !== state.epoch) return
     const controller = new AbortController()
-    activeExport.current = controller
+    let unsubscribe
+    const job = { cancel() {
+      activeExport.current = null
+      unsubscribe?.()
+      controller.abort()
+    } }
+    activeExport.current = job
+    unsubscribe = usage.subscribe(() => {
+      if (usage.getSnapshot().epoch === state.epoch) return
+      job.cancel()
+      setExporting(null)
+      setExportError(null)
+    })
     setExporting(type)
     setExportError(null)
     void boundedDownload(type, controller).catch(error => {
-      if (activeExport.current === controller) setExportError(String(error?.message ?? error))
+      if (activeExport.current === job) setExportError(String(error?.message ?? error))
     }).finally(() => {
-      if (activeExport.current !== controller) return
+      if (activeExport.current !== job) return
       activeExport.current = null
+      unsubscribe?.()
       setExporting(null)
     })
   }

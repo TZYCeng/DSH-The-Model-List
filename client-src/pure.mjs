@@ -102,7 +102,7 @@ export function countKinds(models) {
 
 /** Trust the enriched Host's task classification. Do not guess from names (a vision-chat model can contain “image”). */
 export function checkerModelsOf(group) {
-  return Array.isArray(group?.models) ? group.models.filter((model) =>
+  return group?.verificationExcluded !== true && Array.isArray(group?.models) ? group.models.filter((model) =>
     typeof model?.id === 'string' && model.id.trim() !== '' && kindOf(model) === 'chat') : []
 }
 
@@ -114,7 +114,7 @@ export function checkerRoutesOf(groups) {
 
 /** Listing deduplicates exact IDs across providers and excludes the chosen checker ID on every route. */
 export function checkerScopeOf(groups, excludedModel) {
-  const routes = Array.isArray(groups) ? groups : []
+  const routes = Array.isArray(groups) ? groups.filter(group => group?.verificationExcluded !== true) : []
   const ids = new Set()
   for (const route of routes) for (const model of Array.isArray(route?.models) ? route.models : []) {
     if (typeof model?.id === 'string' && model.id !== '' && model.id !== excludedModel) ids.add(model.id)

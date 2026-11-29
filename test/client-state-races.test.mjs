@@ -57,7 +57,7 @@ test('the official catalog fallback uses only the official adapter effort declar
   const reasoning = { efforts: [{ id: 'high', name: 'Adapter high' }], defaultEffort: 'high' }
   const groups = [{ id: 'relay', models: [{ id: 'thinking', reasoning }, { id: 'unknown' }] }]
   const catalog = createCatalog({ remote: { session: { modelCatalog: async () => ({ ok: true, value: { groups } }) } } })
-  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 502 }))
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }))
   await catalog.load()
   assert.equal(catalog.getSnapshot().source, 'catalog')
   const normalized = catalog.getSnapshot().groups
@@ -69,6 +69,23 @@ test('the official catalog fallback uses only the official adapter effort declar
   await catalog.load()
   assert.equal(catalog.getSnapshot().source, 'host')
   assert.equal(Object.hasOwn(catalog.getSnapshot().groups[0].models[0], 'requestReasoning'), false)
+})
+
+test('a stalled enhanced catalog leaves time for the official fallback', async t => {
+  const body = Promise.withResolvers()
+  let fallback = 0
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: () => body.promise }))
+  const catalog = createCatalog({ remote: { session: { modelCatalog() {
+    fallback++
+    return { ok: true, value: { groups: [{ id: 'official', models: [] }] } }
+  } } } }, { timeoutMs: 60 })
+  await catalog.load()
+  assert.equal(catalog.getSnapshot().status, 'ready')
+  assert.match(catalog.getSnapshot().detailsError, /timed out/)
+  body.resolve({ ok: true, value: { groups: [] } })
+  await new Promise(setImmediate)
+  assert.equal(catalog.getSnapshot().groups[0].id, 'official')
+  assert.equal(fallback, 1)
 })
 
 const row = { provider: 'relay', model: 'namespace/model', contextWindow: 12_000, input: ['text', 'image'] }

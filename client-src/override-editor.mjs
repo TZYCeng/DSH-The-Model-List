@@ -12,7 +12,7 @@ function toggleItem(set, item) {
 }
 
 function ModelOverrideEditor({
-  id, entry, revision, hasOverride, blocked, stale, detached, missing, name, t, overrides, onClose, onSaved, onDirty,
+  id, entry, revision, epoch, hasOverride, blocked, stale, detached, missing, name, t, overrides, onClose, onSaved, onDirty,
   canDirect = false, canMap = false, canReferencePrefill = false, routeKind, referenceEfforts = [], referenceSource = '', referenceAlias = false,
 }) {
   const [kind, setKind] = React.useState(entry.kind ?? '')
@@ -94,7 +94,7 @@ function ModelOverrideEditor({
     clientTrace('editor', 'save', { status: failure?.status === 409 ? 'conflict' : 'failed' })
   }
   const submit = (mode) => {
-    if (editingLocked || saving.current || (mode === 'reset' && !hasOverride)) return
+    if (editingLocked || saving.current || overrides.getSnapshot().epoch !== epoch || (mode === 'reset' && !hasOverride)) return
     const direct = mode === 'provider'
     if (direct && (!directAllowed || (!hasFields && !directReference))) return
     const value = context.trim() ? Number(context) : undefined
@@ -191,6 +191,7 @@ function ModelOverrideEditor({
         onInput: (event) => { dirty(); setContext(event.target.value) },
       })),
       h('fieldset', { className: 'mvp_field mvp_field--wide' }, h('legend', { className: 'mvp_fieldLabel' }, t('override.input')),
+        h('span', { className: 'mvp_editorNote' }, t('override.inputHelp')),
         h('div', { className: 'mvp_chips' }, OVERRIDE_MODALITIES.map((id) => chip(id, modalityLabel(id, t), input.has(id), editingLocked, () => setInput(toggleItem(input, id))))),
       ),
     ),

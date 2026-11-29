@@ -3,7 +3,7 @@
  * are the readable place; this file must not be edited by hand.
  */
 window.__ModuleLoader__.load({
-  id: "@tzyc/dsh-model-visibility",
+  id: "dsh-the-model-list",
   factory(require) {
     const cache = new Map()
     const definitions = new Map()
@@ -25,6 +25,7 @@ window.__ModuleLoader__.load({
   // -------------------------------------------------------- catalog-store
   define("catalog-store", function (require, module, exports) {
     const { API } = require("constants")
+    const { hiddenIndex } = require("visibility-codec")
     const { clientTrace, tracedFetch } = require("diagnostic-events")
 
     /** A separate key space from the composer visibility keys. */
@@ -164,7 +165,7 @@ window.__ModuleLoader__.load({
           const value = await bounded(job.controller, timeoutMs, operation)
           if (writer !== job || disposed) throw abortReason()
           const next = accept?.(value) ?? state
-          publish({ ...next, pending: false, refreshing: false, error: null })
+          publish({ error: null, ...next, pending: false, refreshing: false })
           clientTrace(name, action + '.settled', { enabled: value?.enabled, written: value?.counts?.written, runId: value?.state?.runId })
           return value
         } catch (error) {
@@ -209,19 +210,67 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** The Host is the sole authority for both settings and composer visibility. */
+    function createVisibility(options) {
+      const initial = { status: 'idle', value: null, instance: null, revision: null, writable: false,
+        pending: false, refreshing: false, error: null }
+      const decode = (value) => {
+        if (typeof value.instance !== 'string' || !value.instance || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+            typeof value.writable !== 'boolean' || !Array.isArray(value.hidden) || !value.hidden.every(k => typeof k === 'string')) {
+          throw new Error('Malformed visibility snapshot.')
+        }
+        return { status: 'ready', instance: value.instance, revision: value.revision, writable: value.writable,
+          value: { hidden: [...value.hidden] } }
+      }
+      const store = mirror({ name: 'visibility', initial, timeoutMs: options?.timeoutMs,
+        read: async (signal) => decode(await request('/visibility', signal)) })
+      return { ...store, async writeRoutes(routes, visible, displayed = store.getSnapshot()) {
+        const current = store.getSnapshot()
+        if (current.status !== 'ready' || !current.writable || current.pending || current.refreshing ||
+            current.epoch !== displayed.epoch || current.instance !== displayed.instance || current.revision !== displayed.revision || !routes.length) return false
+        const { instance, revision: expectedRevision } = current
+        const owned = routes.map(({ provider, model }) => ({ provider, model }))
+        try {
+          await store.mutate('save', (signal) => request('/visibility', signal, { instance, expectedRevision, visible, routes: owned }), (value) => {
+            const next = decode(value)
+            const index = hiddenIndex(next.value.hidden)
+            if (next.instance !== instance || next.revision < expectedRevision || owned.some(r => index.hasRoute(r.provider, r.model) !== !visible)) {
+              throw new Error('Unconfirmed visibility receipt.')
+            }
+            return next
+          }, (error) => ({ ...store.getSnapshot(), status: 'error', writable: false, error: failureText(error) }))
+          return true
+        } catch (error) {
+          if (store.getSnapshot().epoch === current.epoch) {
+            // Reconcile the authoritative state, without replaying an intent on any host.
+            void store.invalidate({ reset: error.status === 409 && error.code === 'visibility/instance' })
+          }
+          return false
+        }
+      } }
+    }
+
     function createCatalog(ctx, options) {
       const initial = { status: 'idle', groups: [], failures: [], providers: [], learned: null, error: null, detailsError: null, source: null, generatedAt: 0 }
-      const store = mirror({ name: 'catalog', initial, timeoutMs: options?.timeoutMs ?? 90_000,
+      const timeoutMs = options?.timeoutMs ?? 90_000
+      const primaryBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.8))
+      const store = mirror({ name: 'catalog', initial, timeoutMs,
         read: async (signal, priority) => {
+          const primary = new AbortController()
+          const cancelPrimary = () => primary.abort(signal.reason)
+          signal.addEventListener('abort', cancelPrimary, { once: true })
           try {
+            signal.throwIfAborted()
             const query = priority === 2 ? '?fresh=1&reload=1' : priority === 1 ? '?fresh=1' : ''
-            const value = await request('/models' + query, signal)
+            const value = await bounded(primary, primaryBudgetMs, local => request('/models' + query, local))
             if (!Array.isArray(value.groups)) throw new Error('Malformed capability catalog.')
             return { groups: value.groups, failures: Array.isArray(value.failures) ? value.failures : [],
               providers: Array.isArray(value.providers) ? value.providers : [], learned: record(value.learned) ? value.learned : null,
               source: 'host', generatedAt: Number.isFinite(value.generatedAt) ? value.generatedAt : 0 }
           } catch (error) {
             signal.throwIfAborted()
+            // Preserve the original failure as the detail while the official
+            // catalog fills the list, provided this connection is still current.
             const response = await ctx.remote.session.modelCatalog()
             if (response?.ok !== true) throw new Error(failureText(response?.error?.message ?? 'Catalog unavailable.'))
             const value = response.value ?? {}
@@ -230,6 +279,8 @@ window.__ModuleLoader__.load({
               models: Array.isArray(group.models) ? group.models.map((model) => Array.isArray(model.reasoning?.efforts) && model.reasoning.efforts.length > 0
                 ? { ...model, requestReasoning: model.reasoning } : model) : [] })) : []
             return { groups, failures: Array.isArray(value.failures) ? value.failures : [], source: 'catalog', detailsError: failureText(error) }
+          } finally {
+            signal.removeEventListener('abort', cancelPrimary)
           }
         },
       })
@@ -298,7 +349,16 @@ window.__ModuleLoader__.load({
         read: async (signal) => verifyValue(await request('/verify', signal)),
         cadence: ({ snapshot }) => snapshot?.state?.running || snapshot?.state?.pendingWrite ? 2_000 : 60_000,
       })
-      const post = (action, payload) => store.mutate(action, (signal) => request('/verify', signal, payload), verifyValue,
+      const post = (action, payload) => store.mutate(action, (signal) => request('/verify', signal, payload), (value) => {
+        const next = verifyValue(value)
+        const { runId, running, phase } = value.state
+        if (typeof running !== 'boolean' || typeof runId !== 'string' || !runId ||
+            (action === 'start' && value.accepted !== true) ||
+            (action === 'cancel' && (runId !== payload.runId || phase !== 'cancelled'))) {
+          throw new Error('Unconfirmed verification receipt.')
+        }
+        return next
+      },
         (error) => ({ ...store.getSnapshot(), status: 'error', error: failureText(error) })).catch((error) => {
         // Timeout does not mean the Host rejected the write. Refresh observed state; never replay a start/cancel.
         if (error?.name !== 'AbortError') void store.invalidate()
@@ -309,8 +369,8 @@ window.__ModuleLoader__.load({
         cancel(runId) {
           const current = store.getSnapshot().snapshot?.state?.runId
           // Do not silently substitute the latest ID: the user clicked *their* displayed run.
-          if ((current ?? undefined) !== runId) return Promise.reject(Object.assign(new Error('The verification run changed.'), { status: 409 }))
-          return post('cancel', runId === undefined ? { cancel: true } : { cancel: true, runId })
+          if (typeof runId !== 'string' || !runId || current !== runId) return Promise.reject(Object.assign(new Error('The verification run changed.'), { status: 409 }))
+          return post('cancel', { cancel: true, runId })
         },
         dispose() { store.dispose(); bulk.dispose() },
       }
@@ -399,6 +459,7 @@ window.__ModuleLoader__.load({
 
 
     exports.overrideIdentity = overrideIdentity
+    exports.createVisibility = createVisibility
     exports.createCatalog = createCatalog
     exports.createOverrides = createOverrides
     exports.createUsageApi = createUsageApi
@@ -452,6 +513,7 @@ window.__ModuleLoader__.load({
             levels(row.efforts, 'bulk.levels'), row.status === 'pending' ? levels(row.additions, 'bulk.toFill') : null,
             row.status === 'written' ? levels(row.writtenEfforts, 'bulk.writtenLevels') : null, levels(row.unresolvedEfforts, 'bulk.unresolved'),
             typeof row.source === 'string' && row.source ? t('bulk.source', { source: row.source }) : null,
+            row.alias === true && typeof row.matchedId === 'string' && row.matchedId ? t('bulk.aliasMatch', { id: row.matchedId }) : null,
             stoppedBecause ? t('bulk.authorizationStopped', { reason: reasonText(stoppedBecause, t) }) : null]
           return h('li', { key: JSON.stringify([row.provider, row.model, i]) },
             h('div', { className: 'mvp_bulkKey' }, t('bulk.provider', { id: row.provider }), ' · ', t('bulk.model', { id: row.model })),
@@ -647,7 +709,7 @@ window.__ModuleLoader__.load({
       'bulk.terms.target.title': '会改哪里，什么时候改？',
       'bulk.terms.target.body': '确认后，将已有可靠档位填入清单中的提供商模型配置，而不只是改本页标签。本次宿主运行期间，你后来主动核验出新档位时，也可在同一授权范围内补缺；不会因此自动发起核验。',
       'bulk.terms.evidence.title': '资料不是实测',
-      'bulk.terms.evidence.body': '档位来自已有的目录声明或有依据的核验记录。这里不向目标模型发测试请求，也不会验证每个档位真的有效。缺证据、协议不兼容或归属不明时跳过。',
+      'bulk.terms.evidence.body': '档位来自已有的目录声明或有依据的核验记录。清单会标出匹配的目录别名；确认只允许用该别名补填有安全协议映射的缺失档位，不写输入或上下文。这里不向目标模型发测试请求，不能证明档位有效。缺证据、协议不兼容或归属不明时跳过。',
       'bulk.terms.routes.title': '同名模型不等于同一路由',
       'bulk.terms.routes.body': '按「提供商＋模型 ID」逐项核对，不按同名复制。已有手工映射、明确禁用和受保护设置保留；新增路由或关键配置变化需重新预览并同意。仍可手工编辑。',
       'bulk.terms.cost.title': '要付的是哪一笔？',
@@ -667,7 +729,9 @@ window.__ModuleLoader__.load({
       'bulk.reason.already-mapped': '已有映射，无需补填', 'bulk.reason.unmapped-efforts': '没有安全的档位参数映射',
       'bulk.reason.protocol-unmapped': '当前协议没有可确认的参数映射', 'bulk.reason.non-chat': '不是对话模型',
       'bulk.reason.manual-protected': '已有手工配置，保留原值', 'bulk.reason.reasoning-disabled': '已明确禁用思考',
-      'bulk.reason.reference-alias': '别名只作参考', 'bulk.reason.reference-mismatch': '证据与目标身份不符',
+      'bulk.aliasMatch': '目录别名：{id}',
+      'bulk.reason.reference-alias': '缺少可用于补填的当前别名档位证据', 'bulk.reason.reference-mismatch': '证据与目标身份不符',
+      'bulk.reason.match-not-reviewed': '别名匹配未获确认，请重新预览', 'bulk.reason.provider-excluded': '此提供商不在批量写入范围内',
       'bulk.reason.model-ambiguous': '不能唯一确定模型条目', 'bulk.reason.route-default': '保留现有路由默认值',
       'bulk.reason.dispatched': '设置请求已派发，等待确认', 'bulk.reason.verified': '已写入并回读核对',
       'bulk.reason.partial': '仅部分档位已写入并回读', 'bulk.reason.evidence-changed': '证据已变化',
@@ -714,7 +778,7 @@ window.__ModuleLoader__.load({
       'bulk.terms.target.title': 'What changes, and when?',
       'bulk.terms.target.body': 'Confirmation fills supported gaps in the listed provider model settings, not just labels on this page. During this Host run, later verification that you start can fill newly supported gaps in the same scope. This switch does not start a verification run.',
       'bulk.terms.evidence.title': 'References are not live tests',
-      'bulk.terms.evidence.body': 'Levels come from catalog declarations or supported verification records. No test requests are sent to target models; the levels are not proven to work on your endpoint. Missing evidence, incompatible protocols and unclear ownership are skipped.',
+      'bulk.terms.evidence.body': 'Levels come from catalog declarations or supported verification records. The list identifies matched catalog aliases. Confirmation lets the matched alias fill only missing levels with a safe protocol mapping, not input or context settings. No test request proves these levels work on your endpoint. Missing evidence, incompatible protocols and unclear ownership are skipped.',
       'bulk.terms.routes.title': 'One name can lead to different routes',
       'bulk.terms.routes.body': 'Review each provider and exact model ID as a pair. Existing manual mappings, explicit opt-outs and protected settings are kept. New routes or changes to critical settings require another preview and confirmation. You can still edit manually.',
       'bulk.terms.cost.title': 'What could it cost?',
@@ -734,7 +798,9 @@ window.__ModuleLoader__.load({
       'bulk.reason.already-mapped': 'Already mapped; nothing to fill', 'bulk.reason.unmapped-efforts': 'No safe mapping for these levels',
       'bulk.reason.protocol-unmapped': 'No confirmed parameter mapping for this protocol', 'bulk.reason.non-chat': 'Not a chat model',
       'bulk.reason.manual-protected': 'Existing manual settings retained', 'bulk.reason.reasoning-disabled': 'Reasoning explicitly disabled',
-      'bulk.reason.reference-alias': 'Alias evidence is advisory only', 'bulk.reason.reference-mismatch': 'Evidence does not identify this target',
+      'bulk.aliasMatch': 'Catalog alias: {id}',
+      'bulk.reason.reference-alias': 'No current alias evidence for filling levels', 'bulk.reason.reference-mismatch': 'Evidence does not identify this target',
+      'bulk.reason.match-not-reviewed': 'Alias match not approved; review again', 'bulk.reason.provider-excluded': 'Provider is outside bulk write scope',
       'bulk.reason.model-ambiguous': 'Model entry is not unique', 'bulk.reason.route-default': 'Existing route default retained',
       'bulk.reason.dispatched': 'Settings write dispatched; awaiting confirmation', 'bulk.reason.verified': 'Written and confirmed by read-back',
       'bulk.reason.partial': 'Only some levels were written and confirmed', 'bulk.reason.evidence-changed': 'Evidence changed',
@@ -795,7 +861,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
 
-    const PICK_KEY = 'dsh-model-visibility:checker-pick:v1'
+    const PICK_KEY = 'dsh-the-model-list:checker-pick:v1'
     const SOURCE_MODES = ['public', 'supplement', 'checker']
     const MAX_ACTIVE_BATCH_LINES = 3
     const MAX_ERROR_LINES = 3
@@ -1326,7 +1392,7 @@ window.__ModuleLoader__.load({
           stopForm()
           for (const record of records.values()) record.stop(true)
         }
-      }, 'model-visibility: filtered model directory')
+      }, 'the-model-list: filtered model directory')
     }
 
 
@@ -1337,23 +1403,23 @@ window.__ModuleLoader__.load({
   // -------------------------------------------------------- constants
   define("constants", function (require, module, exports) {
     /** Dictionary namespace owned by this plugin. */
-    const NS = 'model-visibility'
+    const NS = 'the-model-list'
     /** Host entry id from cordis.patch.yml; also the settings namespace. */
-    const ENTRY = 'model-visibility'
+    const ENTRY = 'the-model-list'
     /** Config field persisted by the Host settings document. */
     const FIELD = 'hidden'
     /** Settings section id. */
-    const SECTION_ID = 'model-visibility'
+    const SECTION_ID = 'the-model-list'
     /**
      * Same-origin route the Host half registers through `connection.fetch`.
      * Resolved against the page base so a reverse-proxy prefix is preserved.
      */
     const API = (() => {
-      if (typeof document === 'undefined') return '/api/dsh-model-visibility'
+      if (typeof document === 'undefined') return '/api/dsh-the-model-list'
       try {
-        return new URL('api/dsh-model-visibility', document.baseURI).pathname
+        return new URL('api/dsh-the-model-list', document.baseURI).pathname
       } catch (_error) {
-        return '/api/dsh-model-visibility'
+        return '/api/dsh-the-model-list'
       }
     })()
 
@@ -1423,7 +1489,7 @@ window.__ModuleLoader__.load({
     .mvp_filter:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
     .mvp_contextSelect{box-sizing:border-box;height:24px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-base);border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;padding:0 6px;font-family:inherit;font-size:11px}
 
-    /* ------------------------------------------------------- applyInput row */
+    /* ------------------------------------------------------- bulk authorization row */
     .mvp_applyRow{flex:none;align-items:center;gap:10px;border-bottom:.5px solid var(--dsw-alias-border-l1);padding:8px 0;display:flex}
     .mvp_applyText{flex:1;min-width:0;align-items:baseline;gap:8px;display:flex;flex-wrap:wrap}
     .mvp_applyTitle{color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px}
@@ -1714,7 +1780,6 @@ window.__ModuleLoader__.load({
         'page.scopeCatalog': '当前模型目录（全部分组）',
         'page.visibilityFailed': '可见性未保存。配置可能已更改或只读，请核对最新状态后重试。',
         'page.visibilityReadOnly': '模型可见性只读：当前没有可安全更新的配置版本。',
-        'page.applyHelp': '适用范围',
         'page.dismissReceipt': '收起回执',
         'group.count': "菜单可见 {enabled} / {total}",
         'group.matchCount': "匹配 {matches} / {total} · 其中可见 {enabled}",
@@ -1783,8 +1848,6 @@ window.__ModuleLoader__.load({
           '「可选思考强度」来自当前适配器；「目录参考档位」来自公开目录，不影响对话请求。上下文指输入窗口；多模态表示已标注图像能力。',
         'page.metaFallback':
           '模型能力信息暂不可用：上下文与模态显示为未知，推理档位仍来自官方目录。',
-        'page.hostStale':
-          'Host 半仍是旧版本：颜色与开关已更新，但「放行图像」和官方校正要等 DSH 重启（或 profile 重组）后才会生效。',
         'page.providerFailures': '部分提供方读不到模型：{names}',
         'page.probeFailures': '中转站读取失败：{names}',
         'page.probeSummary': '探测：{ok} 个中转站可读',
@@ -1947,15 +2010,11 @@ window.__ModuleLoader__.load({
         'checker.source.cancelled': '已取消',
         'checker.sourceAttempts': '尝试 {count} 次',
         'source.snapshot': "学习快照",
-        'page.applyInput': '为符合条件的中转站模型补充图像输入',
-        'page.applyInputShort': '仅补有可靠图像能力证据、且未明确声明输入模态的中转站对话模型；列表标签不代表请求会放行。',
-        'page.applyInputHint':
-          '开启后，只为有可靠图像能力证据且未明确声明输入模态的中转站（pi-ai）对话模型补充图像输入。列表标注不保证请求会放行，也不保证上游接受图像。关闭后不补充；不修改提供商配置。',
         'page.kindLegend':
           '类型配色：生图 蓝 · 生视频 绿 · 嵌入 橙 · 音频 紫 · 重排 红 · 审核 玫红 · 翻译 灰。「官方校正」表示目录与厂商文档不一致时以文档为准。',
         'page.searchPlaceholder': '搜索名称或 ID',
         'page.capability.multimodal': "图像输入",
-        'page.capability.multimodalTitle': "筛选标有图像输入的模型；标签不是当前路由的实测结果。",
+        'page.capability.multimodalTitle': "筛选目录中标有图像输入的模型。实际发送图片取决于 DSH 供应商配置。",
         'page.capability.reasoning': '支持推理',
         'page.capability.reasoningTitle': '只看公布了推理能力的模型',
         'page.contextLabel': '上下文至少',
@@ -2022,7 +2081,7 @@ window.__ModuleLoader__.load({
         'tag.effortTitle': "当前对话可选：{levels}；默认：{fallback}（来源：{source}）。上游是否接受仍由实际接口决定。",
         'tag.effortTitleNoFallback': "当前对话可选：{levels}（来源：{source}）。上游是否接受仍由实际接口决定。",
         'tag.contextTitle': '上下文窗口 {tokens} tokens；来源：{source}',
-        'tag.modalityTitle': "输入类型：{modalities}；来源：{source}。这不是对当前路由的实测。",
+        'tag.modalityTitle': "目录输入类型：{modalities}；来源：{source}。实际发送图片取决于 DSH 供应商配置。",
         'tag.outputTitle': '输出模态：{modalities}；来源：{source}',
         'tag.unknownTitle': "没有足够资料判断。未知不等于不支持。",
         'tag.infoErrorTitle': '模型能力读取失败：{message}',
@@ -2053,6 +2112,7 @@ window.__ModuleLoader__.load({
         'override.contextPlaceholder': '留空 = 自动',
         'override.contextInvalid': '上下文窗口必须是大于 0 的整数。',
         'override.input': '输入模态',
+        'override.inputHelp': '本地标注优先用于目录展示。对话能否发送图片取决于该模型的提供商配置。',
         'override.efforts': '思考强度档位',
         'override.defaultEffort': '默认档位',
         'override.defaultEffortAuto': '不指定',
@@ -2146,7 +2206,6 @@ window.__ModuleLoader__.load({
         'page.scopeCatalog': 'current catalog (all groups)',
         'page.visibilityFailed': 'Visibility was not saved. The settings may have changed or become read-only. Review the latest state and try again.',
         'page.visibilityReadOnly': 'Model visibility is read-only: no safely writable settings revision is available.',
-        'page.applyHelp': 'When this applies',
         'page.dismissReceipt': 'Dismiss receipt',
         'group.count': "Shown {enabled} / {total}",
         'group.matchCount': "{matches} / {total} match · {enabled} shown",
@@ -2215,8 +2274,6 @@ window.__ModuleLoader__.load({
           'Selectable effort levels come from the current adapter. Public catalog reference levels do not change chat requests. Context is the input window; multimodal indicates reported image capability.',
         'page.metaFallback':
           'Model capability details are unavailable right now: context and modalities show as unknown, while effort levels still come from the shipped catalog.',
-        'page.hostStale':
-          'The Host half is still the previous version: the colours and switch are live, but image admission and vendor corrections take effect after DSH restarts (or the profile recomposes).',
         'page.providerFailures': 'Some providers could not be read: {names}',
         'page.probeFailures': 'Relay read failed: {names}',
         'page.probeSummary': 'Probe: {ok} relays readable',
@@ -2380,16 +2437,11 @@ window.__ModuleLoader__.load({
         'checker.source.cancelled': 'cancelled',
         'checker.sourceAttempts': '{count} attempts',
         'source.snapshot': "learned snapshot",
-        'page.applyInput': 'Supplement image input for eligible relay models',
-        'page.applyInputShort':
-          'Only applies to relay chat models with reliable vision evidence and no explicit input declaration. A label does not guarantee image admission.',
-        'page.applyInputHint':
-          'When on, the plugin can supply image input for eligible relay (pi-ai) chat models with reliable vision evidence and no explicit input declaration. Display labels do not guarantee request admission or upstream support. Turning this off stops supplementation; no provider settings are changed.',
         'page.kindLegend':
           'Kind colours: image blue · video green · embedding orange · audio purple · rerank red · moderation rose · translation grey. “Official correction” means vendor documentation overrides a wrong catalog row.',
         'page.searchPlaceholder': 'Search name or ID',
         'page.capability.multimodal': "Image input",
-        'page.capability.multimodalTitle': "Filter for models with image-input metadata; this is not a test of the current route.",
+        'page.capability.multimodalTitle': "Filter by image-input labels in the catalog. DSH provider configuration controls whether images are sent.",
         'page.capability.reasoning': 'Reasoning',
         'page.capability.reasoningTitle': 'Only models that publish reasoning support',
         'page.contextLabel': 'Context at least',
@@ -2456,7 +2508,7 @@ window.__ModuleLoader__.load({
         'tag.effortTitle': "Selectable in chat: {levels}; default: {fallback} (source: {source}). Acceptance still depends on the upstream endpoint.",
         'tag.effortTitleNoFallback': "Selectable in chat: {levels} (source: {source}). Acceptance still depends on the upstream endpoint.",
         'tag.contextTitle': 'Context window {tokens} tokens; source: {source}',
-        'tag.modalityTitle': "Input modalities: {modalities}; source: {source}. This does not test the current route.",
+        'tag.modalityTitle': "Catalog input modalities: {modalities}; source: {source}. DSH provider configuration controls whether images are sent.",
         'tag.outputTitle': 'Output modalities: {modalities}; source: {source}',
         'tag.unknownTitle': "There is not enough metadata to tell. Unknown does not mean unsupported.",
         'tag.infoErrorTitle': 'Could not read model capabilities: {message}',
@@ -2490,6 +2542,7 @@ window.__ModuleLoader__.load({
         'override.contextPlaceholder': 'Blank = automatic',
         'override.contextInvalid': 'The context window must be a whole number greater than 0.',
         'override.input': 'Input modalities',
+        'override.inputHelp': 'Local annotations take priority in this directory. Image sending uses the model’s provider configuration.',
         'override.efforts': 'Effort levels',
         'override.defaultEffort': 'Default level',
         'override.defaultEffortAuto': 'Unspecified',
@@ -2659,7 +2712,7 @@ window.__ModuleLoader__.load({
       return group.id === 'deepseek-account' ? t('provider.account') : group.name
     }
 
-    const COLLAPSE_KEY = 'dsh-model-visibility:collapsed-groups:v1'
+    const COLLAPSE_KEY = 'dsh-the-model-list:collapsed-groups:v1'
 
     /** Group ids whose model lists the page keeps collapsed. */
     function readCollapsedGroups() {
@@ -2874,7 +2927,7 @@ window.__ModuleLoader__.load({
     }
 
     function ModelOverrideEditor({
-      id, entry, revision, hasOverride, blocked, stale, detached, missing, name, t, overrides, onClose, onSaved, onDirty,
+      id, entry, revision, epoch, hasOverride, blocked, stale, detached, missing, name, t, overrides, onClose, onSaved, onDirty,
       canDirect = false, canMap = false, canReferencePrefill = false, routeKind, referenceEfforts = [], referenceSource = '', referenceAlias = false,
     }) {
       const [kind, setKind] = React.useState(entry.kind ?? '')
@@ -2956,7 +3009,7 @@ window.__ModuleLoader__.load({
         clientTrace('editor', 'save', { status: failure?.status === 409 ? 'conflict' : 'failed' })
       }
       const submit = (mode) => {
-        if (editingLocked || saving.current || (mode === 'reset' && !hasOverride)) return
+        if (editingLocked || saving.current || overrides.getSnapshot().epoch !== epoch || (mode === 'reset' && !hasOverride)) return
         const direct = mode === 'provider'
         if (direct && (!directAllowed || (!hasFields && !directReference))) return
         const value = context.trim() ? Number(context) : undefined
@@ -3053,6 +3106,7 @@ window.__ModuleLoader__.load({
             onInput: (event) => { dirty(); setContext(event.target.value) },
           })),
           h('fieldset', { className: 'mvp_field mvp_field--wide' }, h('legend', { className: 'mvp_fieldLabel' }, t('override.input')),
+            h('span', { className: 'mvp_editorNote' }, t('override.inputHelp')),
             h('div', { className: 'mvp_chips' }, OVERRIDE_MODALITIES.map((id) => chip(id, modalityLabel(id, t), input.has(id), editingLocked, () => setInput(toggleItem(input, id))))),
           ),
         ),
@@ -3209,7 +3263,7 @@ window.__ModuleLoader__.load({
 
     /** Trust the enriched Host's task classification. Do not guess from names (a vision-chat model can contain “image”). */
     function checkerModelsOf(group) {
-      return Array.isArray(group?.models) ? group.models.filter((model) =>
+      return group?.verificationExcluded !== true && Array.isArray(group?.models) ? group.models.filter((model) =>
         typeof model?.id === 'string' && model.id.trim() !== '' && kindOf(model) === 'chat') : []
     }
 
@@ -3221,7 +3275,7 @@ window.__ModuleLoader__.load({
 
     /** Listing deduplicates exact IDs across providers and excludes the chosen checker ID on every route. */
     function checkerScopeOf(groups, excludedModel) {
-      const routes = Array.isArray(groups) ? groups : []
+      const routes = Array.isArray(groups) ? groups.filter(group => group?.verificationExcluded !== true) : []
       const ids = new Set()
       for (const route of routes) for (const model of Array.isArray(route?.models) ? route.models : []) {
         if (typeof model?.id === 'string' && model.id !== '' && model.id !== excludedModel) ids.add(model.id)
@@ -3401,7 +3455,6 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const { keyOf, kindOf, providerLabel, countModels, sourceOf, sourceLabel, readCollapsedGroups, persistCollapsedGroups } = require("format")
-    const { canWriteHidden, queueVisibilityWrite, visibilityEpoch, writeHiddenRoutes } = require("visibility-identity")
     const { overrideIdentity } = require("catalog-store")
     const { computeFilteredGroups, countKinds } = require("pure")
     const { ModelOverrideEditor } = require("override-editor")
@@ -3424,14 +3477,14 @@ window.__ModuleLoader__.load({
       else fallback?.focus?.()
     }
 
-    function makeSection(form, catalog, overrides, usage, verify) {
-      return function ModelVisibilitySection({ t }) {
-        const { hidden, snapshot } = useHidden(form)
+    function makeSection(visibilityStore, catalog, overrides, usage, verify) {
+      function ModelVisibilitySection({ t }) {
+        const { hidden, snapshot } = useHidden(visibilityStore)
         const state = useSource(catalog)
         const overrideState = useSource(overrides)
         const [operation, setOperation] = React.useState(null)
         const [writeError, setError] = React.useState(null)
-        const writeEpoch = visibilityEpoch(form)
+        const writeEpoch = snapshot.epoch
         const busy = operation?.epoch === writeEpoch
         const error = writeError?.epoch === writeEpoch ? writeError.message : null
         const [refreshing, setRefreshing] = React.useState(false)
@@ -3453,7 +3506,6 @@ window.__ModuleLoader__.load({
         const searchInput = React.useRef(null)
         const writeLock = React.useRef(false)
         const editorId = React.useId()
-        const applyHintId = React.useId()
         const groupId = React.useId()
 
         React.useEffect(() => {
@@ -3504,15 +3556,13 @@ window.__ModuleLoader__.load({
           for (const group of filtered) { if (anyCollapsed) next.delete(group.id); else next.add(group.id) }
           setFolds(next)
         }
-        const hiddenWritable = canWriteHidden(form, snapshot)
+        const hiddenWritable = snapshot.status === 'ready' && snapshot.writable && !snapshot.refreshing && !snapshot.pending
         const disabled = busy || !hiddenWritable || state.status !== 'ready'
-        const applyInput = snapshot.value?.applyInput !== false
-        const applyDisabled = busy || snapshot.writable !== true || !features.includes('applyInput') || snapshot.status !== 'ready'
         const runWrite = (work, failText) => {
-          if (writeEpoch !== visibilityEpoch(form) || writeLock.current?.epoch === writeEpoch) return
+          if (writeEpoch !== visibilityStore.getSnapshot().epoch || writeLock.current?.epoch === writeEpoch) return
           const job = { epoch: writeEpoch }
           writeLock.current = job; setOperation(job); setError(null)
-          const report = () => { if (writeEpoch === visibilityEpoch(form)) setError({ epoch: writeEpoch, message: t(failText) }) }
+          const report = () => { if (writeEpoch === visibilityStore.getSnapshot().epoch) setError({ epoch: writeEpoch, message: t(failText) }) }
           const send = async () => {
             try { if (await work() !== true) report() }
             catch { report() }
@@ -3522,9 +3572,9 @@ window.__ModuleLoader__.load({
         }
         const changeVisibility = (routes, visible) => {
           if (disabled || !routes.length) return
-          runWrite(() => writeHiddenRoutes(form, routes, visible, writeEpoch), 'page.visibilityFailed')
+          runWrite(() => visibilityStore.writeRoutes(routes, visible, snapshot), 'page.visibilityFailed')
         }
-        const startConfirm = (spec, event) => { setConfirm({ ...spec, epoch: state.epoch, trigger: event?.currentTarget ?? null }) }
+        const startConfirm = (spec, event) => { setConfirm({ ...spec, epoch: state.epoch, visibilityInstance: snapshot.instance, visibilityRevision: snapshot.revision, trigger: event?.currentTarget ?? null }) }
         const cancelConfirm = () => { pendingFocus.current = confirm?.trigger || searchInput.current; setConfirm(null) }
         const openEditor = (group, model, trigger) => {
           if (!canOpenEditor) return
@@ -3563,7 +3613,7 @@ window.__ModuleLoader__.load({
         const editor = editing ? h(ModelOverrideEditor, {
           // Never nest this element inside a group or a row: React tracks this key among the SAME siblings,
           // even when the row is filtered out, folded, removed or re-ordered by a background catalog read.
-          key: 'draft:' + editing.id, id: editorId, entry: editing.entry, revision: editing.revision, hasOverride: editing.revision !== null,
+          key: 'draft:' + editing.id, id: editorId, entry: editing.entry, revision: editing.revision, epoch: editing.epoch, hasOverride: editing.revision !== null,
           stale: editing.epoch !== overrideState.epoch || (overridesReady && currentRevision !== editing.revision), blocked: !canOpenEditor,
           detached: !editedShown, missing: state.status === 'ready' && !currentModel, name: editorModel.name || editorModel.id,
           routeKind: kindOf(editorModel), t, overrides, canMap: features.includes('reasoningMappings'),
@@ -3621,7 +3671,6 @@ window.__ModuleLoader__.load({
         const loading = state.status === 'loading' || state.status === 'idle'
         const options = [['all', total], ['chat', allKinds.chat], ['image', allKinds.image], ['video', allKinds.video], ['other', allKinds.other]]
         const failed = (state.providers ?? []).filter((provider) => provider && (provider.status === 'failed' || provider.status === 'unauthorized'))
-        const applyCap = featuresKnown && features.includes('applyInput')
         const filterButton = (key, label, pressed, action, tooltip) => h('button', { key, type: 'button', className: 'mvp_filter', 'aria-pressed': pressed, title: tooltip,
           onClick: () => { action(); clientTrace('filters', 'change', { status: key }) } }, label)
         const actionButton = (label, title, action, off, accent = false) => h('button', { type: 'button', className: 'mvp_button' + (accent ? ' mvp_button--accent' : ''),
@@ -3631,7 +3680,7 @@ window.__ModuleLoader__.load({
         if (confirm?.kind === 'visibility') {
           const current = affectedRoutes(confirm.group === undefined ? filtered : filtered.filter((group) => group.id === confirm.group), hidden, confirm.visible)
           const currentIds = new Set(current.map((r) => overrideIdentity(r.provider, r.model)))
-          const changed = confirm.epoch !== state.epoch || currentIds.size !== confirm.routes.length || confirm.routes.some((r) => !currentIds.has(overrideIdentity(r.provider, r.model)))
+          const changed = confirm.epoch !== state.epoch || confirm.visibilityInstance !== snapshot.instance || confirm.visibilityRevision !== snapshot.revision || currentIds.size !== confirm.routes.length || confirm.routes.some((r) => !currentIds.has(overrideIdentity(r.provider, r.model)))
           const count = confirm.routes.length
           confirmation = h(SettingsConfirm, { title: t(confirm.visible ? 'page.confirmEnable' : 'page.confirmDisable', { count }),
             description: t('page.confirmScope', { scope: confirm.scope, count }), targets: confirm.routes, targetLabel: t('page.confirmTargets', { count }),
@@ -3678,15 +3727,8 @@ window.__ModuleLoader__.load({
               t(activeFilters ? anyCollapsed ? 'page.expandMatches' : 'page.collapseMatches' : anyCollapsed ? 'page.expandGroups' : 'page.collapseGroups')),
             h('details', { className: 'mvp_details' }, h('summary', null, t('page.listHelp')), h('p', null, t('page.listHint')), h('p', null, t('page.filterHint'))),
           ),
-          applyCap ? h('div', { className: 'mvp_applyRow' },
-            h('button', { type: 'button', role: 'switch', className: 'mvp_switch', 'aria-checked': applyInput, 'aria-label': t('page.applyInput'), 'aria-describedby': applyHintId,
-              disabled: applyDisabled, onClick: () => { if (!applyDisabled) runWrite(() => queueVisibilityWrite(form, writeEpoch, () => form.set('applyInput', !applyInput)), 'page.saveFailed') } }, h('span', { className: 'mvp_thumb' })),
-            h('span', { className: 'mvp_applyTitle' }, t('page.applyInput')),
-            h('details', { className: 'mvp_details' }, h('summary', null, t('page.applyHelp')), h('p', { id: applyHintId }, t('page.applyInputHint'))),
-          ) : null,
           !hiddenWritable && snapshot.status !== 'loading' && snapshot.status !== 'idle' ? banner(t('page.visibilityReadOnly')) : null,
           failed.length ? banner(t('page.probeFailures', { names: failed.map((entry) => entry.name || entry.id).join(' · ') }), true) : null,
-          featuresKnown && !applyCap ? banner(t('page.hostStale')) : null,
           state.source === 'catalog' && state.detailsError ? banner(t('page.metaFallback')) : null,
           state.failures.length ? banner(t('page.providerFailures', { names: state.failures.map((entry) => entry.name || entry.id).join(' · ') }), true) : null,
           supportsOverrides && overrideState.available === false ? banner(t('override.unavailable')) : null,
@@ -3701,6 +3743,10 @@ window.__ModuleLoader__.load({
             canFullScan: supportsVerify && features.includes('verifyFullScan'), canSetMode: features.includes('verifyModes'), canSetSourceMode }),
           h(AboutPanel, { key: 'about:' + state.epoch, t, features }),
         )
+      }
+      return function HostModelVisibilitySection({ t }) {
+        const { epoch } = useSource(catalog)
+        return h(ModelVisibilitySection, { key: epoch, t })
       }
     }
 
@@ -3718,12 +3764,9 @@ window.__ModuleLoader__.load({
         'support.copy': '复制脱敏记录', 'support.copied': '已复制', 'support.clear': '清空本轮记录', 'support.refresh': '刷新',
         'support.empty': '本轮还没有记录。开启后重做一次要排查的操作。', 'support.file': '本轮本机日志：{path}',
         'support.diskError': '本机日志未能写入，仍可复制内存中的记录。', 'support.dropped': '有 {count} 条较早或超限记录未显示。',
-        'support.error': '操作未完成，请重试。', 'support.about': '关于插件 · 版本与后续开发', 'support.current': '当前版本', 'support.latest': 'npm 最新版',
-        'support.unchecked': '尚未检查', 'support.check': '检查更新', 'support.checking': '正在检查…', 'support.unavailable': '暂时无法查询',
-        'support.checkFailed': '本次检查失败，无法确认最新版', 'support.cached': '上次查询', 'support.ahead': '本地版本较新', 'support.update': '有新版本', 'support.same': '已是最新版',
-        'support.frozen': '这个版本保留原名和现有功能，作为归档前的最后一个维护版。如果你只需要模型显隐、能力目录和用量，可以继续用，不必迁移。',
-        'support.roadmap': '后续开发转到 DSH-The-Model-List，将探索协议转换、将上游 thinking 与正文分开，以及可选的响应兼容层。这些是新项目的计划，不会加入本版。',
-        'support.successor': '查看后续项目：DSH-The-Model-List ↗', 'support.old': '当前宿主未提供版本信息。',
+        'support.error': '操作未完成，请重试。', 'support.about': '关于插件', 'support.current': '当前版本',
+        'support.successor': '项目主页：DSH-The-Model-List', 'support.old': '当前宿主未提供版本信息。',
+        'support.star': '给作者点一个 Star，作者会开心一整天！', 'support.issues': '问题反馈：GitHub Issues',
       },
       en: {
         'support.debug': 'Debug trace', 'support.traceOn': 'Recording', 'support.traceOff': 'Off',
@@ -3732,12 +3775,9 @@ window.__ModuleLoader__.load({
         'support.copy': 'Copy redacted trace', 'support.copied': 'Copied', 'support.clear': 'Clear this trace', 'support.refresh': 'Refresh',
         'support.empty': 'No events yet. Turn on recording and repeat the operation.', 'support.file': 'Local log for this run: {path}',
         'support.diskError': 'Could not write the local log. In-memory events can still be copied.', 'support.dropped': '{count} earlier or excess events are not shown.',
-        'support.error': 'The action did not complete. Please retry.', 'support.about': 'About · Versions and future development', 'support.current': 'Installed version', 'support.latest': 'Latest on npm',
-        'support.unchecked': 'Not checked', 'support.check': 'Check for updates', 'support.checking': 'Checking…', 'support.unavailable': 'Unavailable',
-        'support.checkFailed': 'Check failed; the latest release is unconfirmed', 'support.cached': 'Last check', 'support.ahead': 'Local version is newer', 'support.update': 'Update available', 'support.same': 'Up to date',
-        'support.frozen': 'This final maintenance release keeps the original name and features. If you only need the model picker, capability catalog, and usage reports, you can keep using it without migrating.',
-        'support.roadmap': 'Development continues in DSH-The-Model-List, where protocol translation, separation of upstream thinking from reply text, and optional response compatibility are planned. They are not part of this release.',
-        'support.successor': 'Visit DSH-The-Model-List ↗', 'support.old': 'This Host does not report version information.',
+        'support.error': 'The action did not complete. Please retry.', 'support.about': 'About the plugin', 'support.current': 'Installed version',
+        'support.successor': 'Visit DSH-The-Model-List', 'support.old': 'This Host does not report version information.',
+        'support.star': 'Give the project a star and make the author’s day!', 'support.issues': 'Report an issue on GitHub',
       },
     }
 
@@ -3751,10 +3791,14 @@ window.__ModuleLoader__.load({
     const { setClientTraceSession, tracedFetch } = require("diagnostic-events")
     const React = require('react')
     const h = React.createElement
-    const SUCCESSOR = 'https://github.com/TZYCeng/DSH-The-Model-List'
+    const PROJECT_URL = 'https://github.com/TZYCeng/DSH-The-Model-List'
     const has = (features, flag) => Array.isArray(features) && features.includes(flag)
+    const externalLink = (href, label) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' },
+      label, h('span', { 'aria-hidden': true }, ' ↗'))
     const button = (label, click, disabled = false) => h('button', { className: 'mvp_button mvp_button--quiet', type: 'button', onClick: click, disabled }, label)
-    const css = `.mvp_support{margin:6px 0;color:var(--dsw-alias-label-primary);font-size:12px}.mvp_supportLine{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.mvp_support .mvp_supportHint{font-size:11px;color:var(--dsw-alias-label-secondary)}.mvp_support summary,.mvp_support input{cursor:pointer}.mvp_support .mvp_supportList{max-height:13rem;overflow:auto;display:grid;gap:2px;padding:4px;background:var(--dsw-alias-bg-layer-1);border-radius:5px}.mvp_supportList code{overflow-wrap:anywhere;font:11px/1.4 ui-monospace,monospace}.mvp_supportAbout{margin-top:12px;border-top:1px solid var(--dsw-alias-border-l2);padding-top:9px}.mvp_supportAbout summary{font-weight:500}.mvp_supportAbout a{color:var(--dsw-alias-label-primary);text-decoration:underline;text-underline-offset:2px}.mvp_supportResult{margin-top:6px;overflow-wrap:anywhere}`
+    const supportCss = `.mvp_support{margin:6px 0;color:var(--dsw-alias-label-primary);font-size:12px}.mvp_supportLine{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.mvp_supportResult{margin-top:6px;overflow-wrap:anywhere}`
+    const debugCss = `${supportCss}.mvp_support .mvp_supportHint{font-size:11px;color:var(--dsw-alias-label-secondary)}.mvp_support input{cursor:pointer}.mvp_support .mvp_supportList{max-height:13rem;overflow:auto;display:grid;gap:2px;padding:4px;background:var(--dsw-alias-bg-layer-1);border-radius:5px}.mvp_supportList code{overflow-wrap:anywhere;font:11px/1.4 ui-monospace,monospace}`
+    const aboutCss = `${supportCss}.mvp_supportAbout{margin-top:12px;border-top:1px solid var(--dsw-alias-border-l2);padding-top:9px}.mvp_supportAbout summary{cursor:pointer;font-weight:500}.mvp_supportAbout a{color:var(--dsw-alias-label-primary);text-decoration:underline;text-underline-offset:2px}`
 
     async function supportRequest(endpoint, signal, body) {
       const fetcher = endpoint.startsWith('diagnostics') ? fetch : tracedFetch
@@ -3807,7 +3851,7 @@ window.__ModuleLoader__.load({
       const data = s.data, enabled = !!data?.enabled, entries = Array.isArray(data?.events) ? data.events : []
       const toggle = () => { setCopied(null); void s.call('diagnostics', { action: 'toggle', enabled: !enabled, detail: open }) }
       const copy = async () => { try { await navigator.clipboard.writeText(entries.map(e => JSON.stringify(e)).join('\n')); setCopied('support.copied') } catch { setCopied('support.error') } }
-      return h('div', { className: 'mvp_support' }, h('style', null, css),
+      return h('div', { className: 'mvp_support' }, h('style', null, debugCss),
         h('div', { className: 'mvp_supportLine' }, h('label', { className: 'mvp_supportLine' },
           h('input', { type: 'checkbox', role: 'switch', checked: enabled, 'aria-checked': enabled, disabled: !data || s.busy, 'aria-label': t('support.debugSwitch'), onChange: toggle }), t('support.debug')),
           enabled ? h('small', { role: 'status' }, t('support.traceOn')) : null,
@@ -3826,19 +3870,16 @@ window.__ModuleLoader__.load({
       const supported = has(features, 'versionInfo')
       const [open, setOpen] = React.useState(false)
       const s = useSupportRequest(supported)
-      React.useEffect(() => { if (open && supported) void s.call('version?check=1') }, [open, supported])
-      const v = s.data
-      const label = v?.comparison === 0 ? 'support.same' : v?.comparison > 0 ? 'support.ahead' : 'support.update'
+      React.useEffect(() => { if (open && supported) void s.call('version') }, [open, supported])
+      const current = typeof s.data?.current === 'string' ? s.data.current : null
       return h('details', { className: 'mvp_support mvp_supportAbout', open, onToggle: e => setOpen(e.currentTarget.open) },
-        h('summary', null, t('support.about')), open ? h('div', { className: 'mvp_supportResult' },
+        h('summary', null, t('support.about')), h('style', null, aboutCss), open ? h('div', { className: 'mvp_supportResult' },
           supported ? h('div', { className: 'mvp_supportLine', role: 'status' },
-            h('span', null, t('support.current') + ': ' + (v?.current ?? '—')), h('span', null, t('support.latest') + ': ' + (v?.latest ?? (s.busy ? t('support.checking') : t('support.unavailable')))),
-            v?.latest && !v.error && !s.error ? h('small', null, t(label)) : null,
-            v?.error || s.error ? h('small', { role: 'status' }, t('support.checkFailed') + (v?.latest && Number.isFinite(v?.checkedAt) ? ' · ' + t('support.cached') + ' ' + new Date(v.checkedAt).toLocaleString() : '')) : null,
-            button(t('support.check'), () => void s.call('version?check=1'), s.busy)) : h('p', null, t('support.old')),
-          h('p', null, t('support.frozen')),
-          h('p', null, t('support.roadmap')),
-          h('p', null, h('a', { href: SUCCESSOR, target: '_blank', rel: 'noopener noreferrer' }, t('support.successor')))) : null)
+            h('span', null, t('support.current') + ': ' + (current ?? '—')),
+            s.error ? h('small', { role: 'alert' }, t('support.error')) : null) : h('p', null, t('support.old')),
+          h('p', null, externalLink(PROJECT_URL, t('support.successor'))),
+          h('p', null, externalLink(PROJECT_URL, t('support.star'))),
+          h('p', null, externalLink(PROJECT_URL + '/issues', t('support.issues')))) : null)
     }
 
 
@@ -4117,7 +4158,7 @@ window.__ModuleLoader__.load({
       try {
         anchor.href = href
         anchor.rel = 'noopener'
-        anchor.download = filename ?? 'model-visibility-' + type + '.csv'
+        anchor.download = filename ?? 'the-model-list-' + type + '.csv'
         document.body.appendChild(anchor)
         anchor.click()
       } finally {
@@ -4156,22 +4197,33 @@ window.__ModuleLoader__.load({
       const [exportError, setExportError] = React.useState(null)
       const activeExport = React.useRef(null)
       React.useEffect(() => () => {
-        const controller = activeExport.current
-        activeExport.current = null
-        controller?.abort()
+        activeExport.current?.cancel()
       }, [])
 
       const startExport = (type) => {
-        if (activeExport.current !== null) return
+        if (activeExport.current !== null || usage.getSnapshot().epoch !== state.epoch) return
         const controller = new AbortController()
-        activeExport.current = controller
+        let unsubscribe
+        const job = { cancel() {
+          activeExport.current = null
+          unsubscribe?.()
+          controller.abort()
+        } }
+        activeExport.current = job
+        unsubscribe = usage.subscribe(() => {
+          if (usage.getSnapshot().epoch === state.epoch) return
+          job.cancel()
+          setExporting(null)
+          setExportError(null)
+        })
         setExporting(type)
         setExportError(null)
         void boundedDownload(type, controller).catch(error => {
-          if (activeExport.current === controller) setExportError(String(error?.message ?? error))
+          if (activeExport.current === job) setExportError(String(error?.message ?? error))
         }).finally(() => {
-          if (activeExport.current !== controller) return
+          if (activeExport.current !== job) return
           activeExport.current = null
+          unsubscribe?.()
           setExporting(null)
         })
       }
@@ -4399,91 +4451,6 @@ window.__ModuleLoader__.load({
     exports.editHiddenRoutes = editHiddenRoutes
   })
 
-  // -------------------------------------------------------- visibility-identity
-  define("visibility-identity", function (require, module, exports) {
-    const { FIELD } = require("constants")
-    const { editHiddenRoutes } = require("visibility-codec")
-    const { clientTrace } = require("diagnostic-events")
-
-    // One FIFO per shared ConfigForm, not per mounted settings component. Queue
-    // intents only and compute each replacement against the latest accepted view.
-    // The fixed revision fences other browser tabs and other editors of the field.
-    const writes = new WeakMap()
-
-    function queueOf(form) {
-      let queue = writes.get(form)
-      if (!queue) { queue = { epoch: Symbol('visibility Host epoch'), tail: null }; writes.set(form, queue) }
-      return queue
-    }
-
-    function visibilityEpoch(form) { return queueOf(form).epoch }
-
-    function resetVisibilityWrites(form) {
-      // Keep the tail: ConfigForm internally serializes too, but doesn't accept
-      // our epoch guard. Do not hand it another mutation while one may be queued
-      // or in flight there. Once it settles, old entries skip and new ones run.
-      const queue = writes.get(form)
-      if (queue) queue.epoch = Symbol('visibility Host epoch')
-    }
-
-    function canWriteHidden(form, snapshot) {
-      return typeof form?.mutate === 'function' && snapshot?.status === 'ready' && snapshot.writable === true &&
-        Number.isSafeInteger(snapshot.revision) && snapshot.revision >= 0 && Array.isArray(snapshot.value?.[FIELD])
-    }
-
-    async function commit(form, routes, visible, isCurrent) {
-      // The official form reloads its mirror on a latest refused write. Rebase on
-      // a changed revision ONLY within the same connection; a different Host can
-      // expose the same form and revision numbers.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (!isCurrent()) return false
-        const snapshot = form.getSnapshot()
-        if (!canWriteHidden(form, snapshot)) return false
-        const original = snapshot.value[FIELD]
-        const value = editHiddenRoutes(original, routes, visible)
-        if (value === original) return true
-        const accepted = await form.mutate([{ op: 'set', path: [FIELD], value }], snapshot.revision)
-        // A reset is not a rollback of a write already handed to the former Host.
-        if (accepted === true) return true
-        if (!isCurrent() || form.getSnapshot().revision === snapshot.revision) return false
-      }
-      return false
-    }
-
-    function queueVisibilityWrite(form, epoch, work) {
-      const queue = queueOf(form)
-      const isCurrent = () => queue.epoch === epoch
-      if (!isCurrent()) return Promise.resolve(false)
-      const result = (queue.tail ?? Promise.resolve()).then(() => isCurrent() ? work(isCurrent) : false)
-      // A failed write must not poison the queue or produce an unhandled rejection.
-      const tail = result.then(() => {}, () => {})
-      queue.tail = tail
-      void tail.then(() => { if (queue.tail === tail) queue.tail = null })
-      return result
-    }
-
-    /** Explicit desired visibility of the specified routes, never a stale whole list. */
-    function writeHiddenRoutes(form, routes, visible, epoch = visibilityEpoch(form)) {
-      if (!Array.isArray(routes) || typeof visible !== 'boolean' || !routes.every(item =>
-        typeof item?.provider === 'string' && item.provider !== '' && typeof item.model === 'string' && item.model !== '')) {
-        return Promise.reject(new TypeError('Invalid model visibility edit'))
-      }
-      const owned = routes.map(({ provider, model }) => ({ provider, model }))
-      return queueVisibilityWrite(form, epoch, async (isCurrent) => {
-        let accepted
-        try { accepted = await commit(form, owned, visible, isCurrent); return accepted }
-        finally { if (isCurrent()) clientTrace('visibility', accepted ? 'accepted' : 'refused', { count: owned.length, enabled: visible }) }
-      })
-    }
-
-
-    exports.visibilityEpoch = visibilityEpoch
-    exports.resetVisibilityWrites = resetVisibilityWrites
-    exports.canWriteHidden = canWriteHidden
-    exports.queueVisibilityWrite = queueVisibilityWrite
-    exports.writeHiddenRoutes = writeHiddenRoutes
-  })
-
   // -------------------------------------------------------- entry
   define("entry", function (require, module, exports) {
     /**
@@ -4497,24 +4464,23 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
 
-    const { NS, ENTRY, SECTION_ID } = require("constants")
+    const { NS, SECTION_ID } = require("constants")
     const { DICT } = require("dict")
     const { CHECKER_EN, CHECKER_ZH } = require("checker-dict")
     const { SUPPORT_DICT } = require("support-dict")
     const { CSS } = require("css")
     const { CHECKER_CSS } = require("checker-style")
     const { setClientTraceSession } = require("diagnostic-events")
-    const { catalogAdvertisesBulk, createCatalog, createOverrides, createUsageApi, createVerifyApi } = require("catalog-store")
+    const { catalogAdvertisesBulk, createCatalog, createOverrides, createUsageApi, createVerifyApi, createVisibility } = require("catalog-store")
     const { makeSection } = require("settings-section")
     const { installComposerFilter } = require("composer-filter")
-    const { resetVisibilityWrites } = require("visibility-identity")
 
-    const inject = ['slots', 'locale', 'configForms', 'remote', 'remote.session']
+    const inject = ['slots', 'locale', 'remote', 'remote.session']
 
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, {
         ...DICT, en: { ...DICT.en, ...CHECKER_EN, ...SUPPORT_DICT.en }, zh: { ...DICT.zh, ...CHECKER_ZH, ...SUPPORT_DICT.zh },
-      }), 'model-visibility: dictionaries')
+      }), 'the-model-list: dictionaries')
 
       ctx.effect(() => {
         const tag = document.createElement('style')
@@ -4524,9 +4490,9 @@ window.__ModuleLoader__.load({
         return () => {
           tag.remove()
         }
-      }, 'model-visibility: styles')
+      }, 'the-model-list: styles')
 
-      const form = ctx.configForms.get(ENTRY)
+      const visibility = createVisibility()
       const catalog = createCatalog(ctx)
       const overrides = createOverrides()
       const usage = createUsageApi()
@@ -4540,7 +4506,7 @@ window.__ModuleLoader__.load({
             setClientTraceSession(null)
             // A different Host may now own the same URL; fence queued visibility
             // intents before publishing the reset or reading the replacement Host.
-            resetVisibilityWrites(form)
+            visibility.invalidate({ reset: true })
             for (const store of [catalog, overrides, usage, verify, verify.bulk]) void store.invalidate({ reset: true })
           }),
         )
@@ -4558,15 +4524,14 @@ window.__ModuleLoader__.load({
                 // Supersede a stale browser GET, but do not force new relay probes
                 // for unrelated settings edits (for example a visibility toggle).
                 void catalog.invalidate()
-                if (event === 'settings/document-updated') void verify.bulk.invalidate()
+                if (event === 'settings/document-updated') { void visibility.invalidate(); void verify.bulk.invalidate() }
               }),
             )
           }
         }
         return () => {
           setClientTraceSession(null)
-          resetVisibilityWrites(form)
-          for (const store of [catalog, overrides, usage, verify]) store.dispose()
+          for (const store of [visibility, catalog, overrides, usage, verify]) store.dispose()
           for (const dispose of disposers) {
             try {
               dispose()
@@ -4575,9 +4540,9 @@ window.__ModuleLoader__.load({
             }
           }
         }
-      }, 'model-visibility: catalog refresh')
+      }, 'the-model-list: catalog refresh')
 
-      const Section = makeSection(form, catalog, overrides, usage, verify)
+      const Section = makeSection(visibility, catalog, overrides, usage, verify)
       ctx.effect(
         () =>
           ctx.slots.inject('settings.section', () =>
@@ -4592,11 +4557,11 @@ window.__ModuleLoader__.load({
               Section,
             ),
           ),
-        'model-visibility: settings section',
+        'the-model-list: settings section',
       )
 
       ctx.inject(['modelDirectories'], (scope) => {
-        installComposerFilter(scope, form)
+        installComposerFilter(scope, visibility)
       })
     }
 

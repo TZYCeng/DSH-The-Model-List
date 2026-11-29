@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createModelInfoService, imageInputDecision, mergeCapabilities, selectAutomaticWriteFact } from '../lib/model-info.js'
+import { createModelInfoService, mergeCapabilities, selectAutomaticWriteFact } from '../lib/model-info.js'
 import { referenceLadder } from '../lib/evidence-policy.js'
+import { createLearnedCatalog } from '../lib/learned-catalog.js'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 const id = 'vendor/fixture'
 const base = { id, name: 'Fixture' }
@@ -14,6 +18,7 @@ const exactDocs = {
 const learned = {
   id, origins: ['checker', 'public'], type: 'image', input: ['text', 'image'], output: ['image'], contextWindow: 100000, maxTokens: 16384,
   reasoning: true, reasoningEfforts: levels('max'), defaultEffort: 'max', verifiedAt: 19, publicFacts: exactDocs,
+  checkerFields: ['type', 'input', 'output', 'contextWindow', 'maxTokens', 'reasoning', 'reasoningEfforts', 'defaultEffort'],
   evidence: [{ url: 'https://doc.example/checker', fields: ['input', 'maxTokens'] }],
 }
 const discovered = { id, kind: 'image', inputModalities: ['text', 'image'], outputModalities: ['image'], contextWindow: 99000, maxTokens: 9999, reasoning: false }
@@ -35,7 +40,8 @@ test('independent exact documentation wins field by field without becoming a req
   assert.equal(row.sources.reasoning, 'adapter')
   assert.deepEqual(selectAutomaticWriteFact(row, { input: ['text'], contextWindow: 100000, efforts: ['max'] }), { input: ['text'] })
   assert.equal(selectAutomaticWriteFact(row, { input: ['text', 'image'] }), null)
-  assert.equal(imageInputDecision('relay', id, { profile, discovered, learned }).allowed, false)
+  assert.deepEqual(row.inputModalities, ['text'])
+  assert.equal(row.fieldEvidence.modalities.alias, undefined)
 })
 
 test('a verified checker fills only genuinely missing fields and keeps only that field’s links', () => {
@@ -45,7 +51,7 @@ test('a verified checker fills only genuinely missing fields and keeps only that
   assert.deepEqual(row.fieldEvidence.maxTokens.urls, ['https://doc.example/checker'])
   assert.equal(row.fieldEvidence.modalities.urls, undefined)
   assert.equal(row.referenceReasoningSource, 'models.dev')
-  const unknownField = mergeCapabilities(base, { profile, learned: { ...learned, origins: ['public', 'checker'], publicFacts: undefined }, discovered: { id, contextWindow: 17 } })
+  const unknownField = mergeCapabilities(base, { profile, learned: { ...learned, checkerFields: undefined, publicFacts: undefined }, discovered: { id, contextWindow: 17 } })
   assert.equal(unknownField.sources.context, 'provider', 'a union of origins alone cannot promote an ordinary snapshot')
 })
 
@@ -112,4 +118,19 @@ test('actual write arbiter consults current override, discovery, live owner and 
   pending.resolve()
   await service.dispose()
   assert.equal(await service.automaticWriteFact('relay', id, { contextWindow: 64000 }), null)
+})
+
+test('checker-only refresh of a v2 public row does not authorize the untouched input', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-evidence-')), file = path.join(home, 'learned.json')
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  fs.writeFileSync(file, JSON.stringify({ version: 2, models: {
+    [id]: { id, input: ['text', 'image'], verifiedAt: 10, origins: ['public'] },
+  } }))
+  createLearnedCatalog({ file }).upsertEntries({ id, contextWindow: 2048, origins: ['checker'] }, { verifiedAt: 20 })
+  const reopened = createLearnedCatalog({ file }).getExact(id)
+  const row = mergeCapabilities(base, { provider: 'relay', use: 'write', profile, learned: reopened })
+  assert.equal(row.fieldEvidence.modalities.alias, true)
+  assert.equal(row.fieldEvidence.modalities.verifiedAt, 10)
+  assert.equal(row.fieldEvidence.context.verifiedAt, 20)
+  assert.deepEqual(selectAutomaticWriteFact(row, { input: ['text', 'image'], contextWindow: 2048 }), { contextWindow: 2048 })
 })

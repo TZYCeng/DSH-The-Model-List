@@ -2,10 +2,14 @@ import { API } from './constants.mjs'
 import { setClientTraceSession, tracedFetch } from './diagnostic-events.mjs'
 const React = require('react')
 const h = React.createElement
-const SUCCESSOR = 'https://github.com/TZYCeng/DSH-The-Model-List'
+const PROJECT_URL = 'https://github.com/TZYCeng/DSH-The-Model-List'
 const has = (features, flag) => Array.isArray(features) && features.includes(flag)
+const externalLink = (href, label) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' },
+  label, h('span', { 'aria-hidden': true }, ' ↗'))
 const button = (label, click, disabled = false) => h('button', { className: 'mvp_button mvp_button--quiet', type: 'button', onClick: click, disabled }, label)
-const css = `.mvp_support{margin:6px 0;color:var(--dsw-alias-label-primary);font-size:12px}.mvp_supportLine{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.mvp_support .mvp_supportHint{font-size:11px;color:var(--dsw-alias-label-secondary)}.mvp_support summary,.mvp_support input{cursor:pointer}.mvp_support .mvp_supportList{max-height:13rem;overflow:auto;display:grid;gap:2px;padding:4px;background:var(--dsw-alias-bg-layer-1);border-radius:5px}.mvp_supportList code{overflow-wrap:anywhere;font:11px/1.4 ui-monospace,monospace}.mvp_supportAbout{margin-top:12px;border-top:1px solid var(--dsw-alias-border-l2);padding-top:9px}.mvp_supportAbout summary{font-weight:500}.mvp_supportAbout a{color:var(--dsw-alias-label-primary);text-decoration:underline;text-underline-offset:2px}.mvp_supportResult{margin-top:6px;overflow-wrap:anywhere}`
+const supportCss = `.mvp_support{margin:6px 0;color:var(--dsw-alias-label-primary);font-size:12px}.mvp_supportLine{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.mvp_supportResult{margin-top:6px;overflow-wrap:anywhere}`
+const debugCss = `${supportCss}.mvp_support .mvp_supportHint{font-size:11px;color:var(--dsw-alias-label-secondary)}.mvp_support input{cursor:pointer}.mvp_support .mvp_supportList{max-height:13rem;overflow:auto;display:grid;gap:2px;padding:4px;background:var(--dsw-alias-bg-layer-1);border-radius:5px}.mvp_supportList code{overflow-wrap:anywhere;font:11px/1.4 ui-monospace,monospace}`
+const aboutCss = `${supportCss}.mvp_supportAbout{margin-top:12px;border-top:1px solid var(--dsw-alias-border-l2);padding-top:9px}.mvp_supportAbout summary{cursor:pointer;font-weight:500}.mvp_supportAbout a{color:var(--dsw-alias-label-primary);text-decoration:underline;text-underline-offset:2px}`
 
 async function supportRequest(endpoint, signal, body) {
   const fetcher = endpoint.startsWith('diagnostics') ? fetch : tracedFetch
@@ -58,7 +62,7 @@ export function DebugPanel({ t, features }) {
   const data = s.data, enabled = !!data?.enabled, entries = Array.isArray(data?.events) ? data.events : []
   const toggle = () => { setCopied(null); void s.call('diagnostics', { action: 'toggle', enabled: !enabled, detail: open }) }
   const copy = async () => { try { await navigator.clipboard.writeText(entries.map(e => JSON.stringify(e)).join('\n')); setCopied('support.copied') } catch { setCopied('support.error') } }
-  return h('div', { className: 'mvp_support' }, h('style', null, css),
+  return h('div', { className: 'mvp_support' }, h('style', null, debugCss),
     h('div', { className: 'mvp_supportLine' }, h('label', { className: 'mvp_supportLine' },
       h('input', { type: 'checkbox', role: 'switch', checked: enabled, 'aria-checked': enabled, disabled: !data || s.busy, 'aria-label': t('support.debugSwitch'), onChange: toggle }), t('support.debug')),
       enabled ? h('small', { role: 'status' }, t('support.traceOn')) : null,
@@ -77,17 +81,14 @@ export function AboutPanel({ t, features }) {
   const supported = has(features, 'versionInfo')
   const [open, setOpen] = React.useState(false)
   const s = useSupportRequest(supported)
-  React.useEffect(() => { if (open && supported) void s.call('version?check=1') }, [open, supported])
-  const v = s.data
-  const label = v?.comparison === 0 ? 'support.same' : v?.comparison > 0 ? 'support.ahead' : 'support.update'
+  React.useEffect(() => { if (open && supported) void s.call('version') }, [open, supported])
+  const current = typeof s.data?.current === 'string' ? s.data.current : null
   return h('details', { className: 'mvp_support mvp_supportAbout', open, onToggle: e => setOpen(e.currentTarget.open) },
-    h('summary', null, t('support.about')), open ? h('div', { className: 'mvp_supportResult' },
+    h('summary', null, t('support.about')), h('style', null, aboutCss), open ? h('div', { className: 'mvp_supportResult' },
       supported ? h('div', { className: 'mvp_supportLine', role: 'status' },
-        h('span', null, t('support.current') + ': ' + (v?.current ?? '—')), h('span', null, t('support.latest') + ': ' + (v?.latest ?? (s.busy ? t('support.checking') : t('support.unavailable')))),
-        v?.latest && !v.error && !s.error ? h('small', null, t(label)) : null,
-        v?.error || s.error ? h('small', { role: 'status' }, t('support.checkFailed') + (v?.latest && Number.isFinite(v?.checkedAt) ? ' · ' + t('support.cached') + ' ' + new Date(v.checkedAt).toLocaleString() : '')) : null,
-        button(t('support.check'), () => void s.call('version?check=1'), s.busy)) : h('p', null, t('support.old')),
-      h('p', null, t('support.frozen')),
-      h('p', null, t('support.roadmap')),
-      h('p', null, h('a', { href: SUCCESSOR, target: '_blank', rel: 'noopener noreferrer' }, t('support.successor')))) : null)
+        h('span', null, t('support.current') + ': ' + (current ?? '—')),
+        s.error ? h('small', { role: 'alert' }, t('support.error')) : null) : h('p', null, t('support.old')),
+      h('p', null, externalLink(PROJECT_URL, t('support.successor'))),
+      h('p', null, externalLink(PROJECT_URL, t('support.star'))),
+      h('p', null, externalLink(PROJECT_URL + '/issues', t('support.issues')))) : null)
 }

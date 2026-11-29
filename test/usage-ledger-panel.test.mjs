@@ -30,7 +30,7 @@ test('usage toolbar always reserves one status slot and shows the exact same fou
   const csv=toUsageCsv({ranges});for(const key of Object.keys(ranges))assert.ok(csv.includes(`sum,${key},${bucket.join(',')}\r\n`))
 })
 
-for (const reason of ['timeout','unmount']) test(`CSV export ${reason} releases the UI and refuses an uncooperative late blob`, async t=>{
+for (const reason of ['timeout','unmount','reset']) test(`CSV export ${reason} releases the UI and refuses an uncooperative late blob`, async t=>{
   const events=[], started=Promise.withResolvers(), late=Promise.withResolvers();let cleanup,deadline,signal,blobs=0,calls=0
   const React={createElement:(type,props,...children)=>({type,props,children:children.flat()}),
     useRef:current=>({current}),useEffect:e=>{cleanup=e()},useCallback:f=>f,useSyncExternalStore:(_,read)=>read(),
@@ -49,12 +49,22 @@ for (const reason of ['timeout','unmount']) test(`CSV export ${reason} releases 
     return original(fn,ms,...args)
   })
   t.mock.method(URL,'createObjectURL',()=>{blobs++;return 'blob:not-allowed'})
-  const root=UsageToolbar({usage:{getSnapshot:()=>({snapshot:null}),subscribe:()=>()=>{}},t:k=>k,features:['usage']})
+  let epoch = 0
+  const listeners = new Set()
+  const usage = { getSnapshot: () => ({ snapshot: null, epoch }),
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) } }
+  const root=UsageToolbar({usage,t:k=>k,features:['usage']})
   const button=root.children.find(n=>n.props.className==='mvp_usageActions').children[0]
   button.props.onClick();button.props.onClick();await started.promise;assert.equal(calls,1)
-  if(reason==='timeout')deadline();else cleanup()
+  if(reason==='timeout')deadline();else if(reason==='unmount')cleanup();else {
+    epoch++
+    for (const listener of listeners) listener()
+    button.props.onClick() // The rendered handler still belongs to the previous Host.
+    assert.equal(calls, 1)
+  }
   await new Promise(setImmediate);assert.ok(signal.aborted)
   if(reason==='timeout')assert.deepEqual(events,['usage',null,'CSV download timed out',null])
+  else if(reason==='reset')assert.deepEqual(events,['usage',null,null,null])
   else assert.deepEqual(events,['usage',null], 'an unmounted toolbar never receives a state update')
   late.resolve(new Blob(['ignored']));await new Promise(setImmediate);assert.equal(blobs,0)
 })

@@ -25,6 +25,7 @@ import { DICT } from '../client-src/dict.mjs'
 import { CSS } from '../client-src/css.mjs'
 import { catalogAdvertisesBulk, createCatalog, createOverrides, createUsageApi, createVerifyApi, createBulkEffortsApi } from '../client-src/catalog-store.mjs'
 import { CHECKER_EN, CHECKER_ZH } from '../client-src/checker-dict.mjs'
+import { SUPPORT_DICT } from '../client-src/support-dict.mjs'
 import { patchDirectoryStore } from '../client-src/composer-filter.mjs'
 
 test('formatTokens rounds into K/M readings', () => {
@@ -125,6 +126,15 @@ test('DICT keeps zh and en in lock-step and translates the new panels', () => {
   assert.ok(CSS.includes('mvp_usage') && CSS.includes('mvp_checker'))
 })
 
+test('About has localized links and keeps the requested Chinese Star invitation', () => {
+  assert.deepEqual(Object.keys(SUPPORT_DICT.zh).sort(), Object.keys(SUPPORT_DICT.en).sort())
+  assert.equal(SUPPORT_DICT.zh['support.star'], '给作者点一个 Star，作者会开心一整天！')
+  for (const locale of [SUPPORT_DICT.zh, SUPPORT_DICT.en]) {
+    assert.match(locale['support.issues'], /GitHub/)
+    assert.match(locale['support.successor'], /DSH-The-Model-List/)
+  }
+})
+
 test('every dictionary placeholder is spelled the same in zh and en', () => {
   const placeholders = (value) =>
     new Set([...String(value).matchAll(/\{(\w+)\}/g)].map((match) => match[1]))
@@ -163,7 +173,7 @@ test('the verify store starts and cancels through the same-origin route', async 
       ok: true,
       json: async () => ({
         ok: true,
-        value: { state: { running: true, done: 1, total: 3, phase: 'verifying' } },
+        value: { accepted: true, state: { runId: 'run-1', running: true, done: 1, total: 3, phase: 'verifying' } },
       }),
     }
   }
@@ -177,7 +187,7 @@ test('the verify store starts and cancels through the same-origin route', async 
     assert.equal(verify.getSnapshot().snapshot.state.done, 3)
     const started = await verify.start({ provider: 'relay', model: 'checker-x' })
     assert.equal(started.state.running, true)
-    assert.equal(calls.every((call) => String(call.url).includes('/api/dsh-model-visibility/verify')), true)
+    assert.equal(calls.every((call) => String(call.url).includes('/api/dsh-the-model-list/verify')), true)
     const startCall = calls.find((call) => call.init?.method === 'POST')
     assert.deepEqual(JSON.parse(startCall.init.body), { provider: 'relay', model: 'checker-x' })
 
@@ -200,7 +210,7 @@ test('verify start supersedes a stale GET and skips polls until the POST settles
   assert.equal(verify.getSnapshot().pending, true)
   await verify.load()
   assert.equal(pendingReads.length, 1, 'GET is not sent during POST')
-  post.resolve(response({ state: { running: true, processed: 0 } }))
+  post.resolve(response({ accepted: true, state: { runId: 'run-1', running: true, processed: 0 } }))
   await start
   assert.equal(verify.getSnapshot().pending, false)
   assert.equal(verify.getSnapshot().snapshot.state.running, true)
@@ -217,17 +227,17 @@ test('verify cancel supersedes stale GET errors without exposing a ghost run', a
   let requests = 0
   t.mock.method(globalThis, 'fetch', (_url, init) => {
     if (init.method === 'POST') {
-      assert.deepEqual(JSON.parse(init.body), { cancel: true })
-      return Promise.resolve(response({ state: { running: false, phase: 'cancelled' } }))
+      assert.deepEqual(JSON.parse(init.body), { cancel: true, runId: 'run-1' })
+      return Promise.resolve(response({ state: { runId: 'run-1', running: false, phase: 'cancelled' } }))
     }
     requests += 1
-    return requests === 1 ? Promise.resolve(response({ state: { running: true } })) : old.promise
+    return requests === 1 ? Promise.resolve(response({ state: { runId: 'run-1', running: true } })) : old.promise
   })
   const verify = createVerifyApi()
   await verify.load()
   const stale = verify.load()
   await Promise.resolve()
-  await verify.cancel()
+  await verify.cancel('run-1')
   old.reject(new Error('obsolete poll failed'))
   await stale
   assert.equal(verify.getSnapshot().snapshot.state.phase, 'cancelled')
@@ -297,7 +307,7 @@ test('a stale run ID is never substituted with a newer one, and cancellation sen
   const posts = []
   t.mock.method(globalThis, 'fetch', async (_url, init) => {
     if (init.method === 'POST') posts.push(JSON.parse(init.body))
-    return json({ state: { runId: 'newer', running: !init.method } })
+    return json({ state: { runId: 'newer', running: !init.method, phase: init.method ? 'cancelled' : 'verifying' } })
   })
   const v = createVerifyApi(); t.after(() => v.dispose()); await v.load()
   await assert.rejects(v.cancel('older'), { status: 409 }); await assert.rejects(v.cancel(), { status: 409 })
@@ -332,7 +342,7 @@ test('bulk requests only hit the same-origin Host, store no ticket, and return a
   assert.equal(JSON.stringify(s.getSnapshot()).includes(plan.ticket), false)
   await assert.rejects(s.enable(''), /ticket/); await s.enable(plan.ticket); assert.deepEqual(s.getSnapshot().snapshot.rows, written); await s.disable()
   assert.deepEqual(calls.map(c => c.init.body ? JSON.parse(c.init.body) : 'GET'), ['GET', { action: 'preview' }, { action: 'enable', ticket: plan.ticket }, { action: 'disable' }])
-  assert.ok(calls.every(c => c.url === '/api/dsh-model-visibility/bulk-efforts' && c.init.credentials === 'same-origin' && c.init.signal instanceof AbortSignal))
+  assert.ok(calls.every(c => c.url === '/api/dsh-the-model-list/bulk-efforts' && c.init.credentials === 'same-origin' && c.init.signal instanceof AbortSignal))
   const pristine = [...rows]
   for (const patch of [{ scopeCount: 0 }, { eligible: 2, skipped: 0 }, { rows: [rows[0], rows[0]] }, { rows: [null, rows[1]] },
     { rows: [{ ...rows[0], status: 'new-status' }, rows[1]] }, { rows: [{ ...rows[0], authorized: false }, rows[1]] }, { expiresAt: undefined }]) {

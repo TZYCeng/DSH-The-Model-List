@@ -1,7 +1,11 @@
-# dsh-model-visibility: one Host row owns the `model-visibility` settings
-# namespace (the persisted list of hidden models); package.json's dsh.client
-# declares the browser half, which binds to this same row id.
+# Independent entries: the menu never patches a provider's request methods.
 - insert:
-    - id: model-visibility
-      name: '@tzyc/dsh-model-visibility'
+    - id: the-model-list
+      name: 'dsh-the-model-list'
+      config: {}
+    - id: the-model-list-response
+      name: 'dsh-the-model-list/response'
+      config: {}
+    - id: the-model-list-relay
+      name: 'dsh-the-model-list/relay'
       config: {}

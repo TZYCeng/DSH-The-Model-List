@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createModelInfoService } from '../lib/model-info.js'
-import { installImageInputGate } from '../lib/image-input-gate.js'
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
@@ -50,8 +49,6 @@ test('enabled detail trace includes bounded useful per-model decisions but not a
   assert.ok(traces.some(e => e.data.model === 'bad-row' && e.data.reason === 'adapter-failed'))
   assert.ok(traces.filter(e => e.step === 'model').length <= 24)
   assert.equal(service.peek(), read)
-  assert.equal(service.imageInputAllowed(provider, ids[0]), false)
-  assert.ok(traces.some(e => e.step === 'decision' && e.data.model === ids[0] && e.data.reason === 'text-only' && e.data.accepted === false))
   assert.doesNotMatch(JSON.stringify(traces), /secret|forbidden|invalid\/v1|Never log/i)
   await service.dispose()
   assert.equal(service.peek(), null)
@@ -75,7 +72,6 @@ test('dispose aborts active resolves, stops queued models, and never starts anot
   oldWork.resolve(); await tick()
   await assert.rejects(service.read(), /disposed/)
   assert.equal(calls, 3)
-  assert.equal(service.imageInputAllowed('relay', 'model-1'), false)
 })
 
 test('an ignored abort never releases real resolver slots on a timeout or successive reads', { timeout: 1500 }, async () => {
@@ -116,19 +112,4 @@ test('a replaced registry owner recovers from an adapter that never acknowledged
   service.invalidate()
   assert.equal((await service.read()).groups[0].models[0].contextWindow, 8192)
   pending.resolve(); await service.dispose()
-})
-
-test('trace from a frequently invoked gate is bounded, redacted and observational', () => {
-  const provider = 'SECRET_ROUTE', id = 'SECRET_MODEL'
-  const profile = { provider }
-  const snapshot = { profiles: new Map([[provider, profile]]) }
-  const adapter = { current: () => snapshot, profileOf: () => profile,
-    modelOf: () => ({ provider, id, input: ['text'], name: 'SECRET_NAME', baseUrl: 'https://secret.invalid/' }) }
-  const trace = []
-  const gate = installImageInputGate({ adapters: new Map([[provider, { adapter }]]) }, {
-    allow: () => true, trace(m, s, d) { trace.push([m, s, d]); throw Error('observer failure') },
-  })
-  for (let i = 0; i < 100; i++) assert.deepEqual(adapter.modelOf(snapshot, provider, id).input, ['text', 'image'])
-  assert.deepEqual(trace, [['gate', 'admitted', { allowed: true }]])
-  gate.dispose()
 })

@@ -2,7 +2,7 @@
  * Test bootstrap: point DSH_HOME at a scratch directory before any module is
  * loaded by the runner.
  *
- * `lib/model-info.js` falls back to `$DSH_HOME/dsh-model-visibility/learned.json`
+ * `lib/model-info.js` falls back to `$DSH_HOME/dsh-the-model-list/learned.json`
  * when a caller does not inject a learned store, and the override/shadow stores
  * read the same directory. Without this, a developer's real snapshot leaks into
  * assertions and the suite passes or fails depending on what they last verified

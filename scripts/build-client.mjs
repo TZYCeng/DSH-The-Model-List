@@ -29,7 +29,7 @@ const sourceDir = path.join(root, 'client-src')
 const outFile = path.join(root, 'client.js')
 
 /** The bundle entry id; must equal `package.json`'s `name`. */
-const PKG_ID = '@tzyc/dsh-model-visibility'
+const PKG_ID = 'dsh-the-model-list'
 
 function assertSupported(line, file) {
   if (/^\s*import\s+(?:\*|\w+\s*,)/.test(line)) {
@@ -85,9 +85,11 @@ function transform(source, file) {
         .split(',')
         .map((name) => name.trim())
         .filter(Boolean)
+      if (!names.every(name => /^[A-Za-z_$][\w$]*$/.test(name))) throw new Error(`${file}: unsupported export list`)
       for (const name of names) out.push(`${exportList[1]}exports.${name} = ${name}`)
       continue
     }
+    if (/^\s*(?:import|export)\b(?!\s*\()/.test(line)) throw new Error(`${file}: unsupported module syntax: ${line.trim()}`)
     out.push(line)
   }
   if (deferred.length > 0) {

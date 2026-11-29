@@ -9,24 +9,23 @@
 const React = require('react')
 const h = React.createElement
 
-import { NS, ENTRY, SECTION_ID } from './constants.mjs'
+import { NS, SECTION_ID } from './constants.mjs'
 import { DICT } from './dict.mjs'
 import { CHECKER_EN, CHECKER_ZH } from './checker-dict.mjs'
 import { SUPPORT_DICT } from './support-dict.mjs'
 import { CSS } from './css.mjs'
 import { CHECKER_CSS } from './checker-style.mjs'
 import { setClientTraceSession } from './diagnostic-events.mjs'
-import { catalogAdvertisesBulk, createCatalog, createOverrides, createUsageApi, createVerifyApi } from './catalog-store.mjs'
+import { catalogAdvertisesBulk, createCatalog, createOverrides, createUsageApi, createVerifyApi, createVisibility } from './catalog-store.mjs'
 import { makeSection } from './settings-section.mjs'
 import { installComposerFilter } from './composer-filter.mjs'
-import { resetVisibilityWrites } from './visibility-identity.mjs'
 
-const inject = ['slots', 'locale', 'configForms', 'remote', 'remote.session']
+const inject = ['slots', 'locale', 'remote', 'remote.session']
 
 function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, {
     ...DICT, en: { ...DICT.en, ...CHECKER_EN, ...SUPPORT_DICT.en }, zh: { ...DICT.zh, ...CHECKER_ZH, ...SUPPORT_DICT.zh },
-  }), 'model-visibility: dictionaries')
+  }), 'the-model-list: dictionaries')
 
   ctx.effect(() => {
     const tag = document.createElement('style')
@@ -36,9 +35,9 @@ function apply(ctx) {
     return () => {
       tag.remove()
     }
-  }, 'model-visibility: styles')
+  }, 'the-model-list: styles')
 
-  const form = ctx.configForms.get(ENTRY)
+  const visibility = createVisibility()
   const catalog = createCatalog(ctx)
   const overrides = createOverrides()
   const usage = createUsageApi()
@@ -52,7 +51,7 @@ function apply(ctx) {
         setClientTraceSession(null)
         // A different Host may now own the same URL; fence queued visibility
         // intents before publishing the reset or reading the replacement Host.
-        resetVisibilityWrites(form)
+        visibility.invalidate({ reset: true })
         for (const store of [catalog, overrides, usage, verify, verify.bulk]) void store.invalidate({ reset: true })
       }),
     )
@@ -70,15 +69,14 @@ function apply(ctx) {
             // Supersede a stale browser GET, but do not force new relay probes
             // for unrelated settings edits (for example a visibility toggle).
             void catalog.invalidate()
-            if (event === 'settings/document-updated') void verify.bulk.invalidate()
+            if (event === 'settings/document-updated') { void visibility.invalidate(); void verify.bulk.invalidate() }
           }),
         )
       }
     }
     return () => {
       setClientTraceSession(null)
-      resetVisibilityWrites(form)
-      for (const store of [catalog, overrides, usage, verify]) store.dispose()
+      for (const store of [visibility, catalog, overrides, usage, verify]) store.dispose()
       for (const dispose of disposers) {
         try {
           dispose()
@@ -87,9 +85,9 @@ function apply(ctx) {
         }
       }
     }
-  }, 'model-visibility: catalog refresh')
+  }, 'the-model-list: catalog refresh')
 
-  const Section = makeSection(form, catalog, overrides, usage, verify)
+  const Section = makeSection(visibility, catalog, overrides, usage, verify)
   ctx.effect(
     () =>
       ctx.slots.inject('settings.section', () =>
@@ -104,11 +102,11 @@ function apply(ctx) {
           Section,
         ),
       ),
-    'model-visibility: settings section',
+    'the-model-list: settings section',
   )
 
   ctx.inject(['modelDirectories'], (scope) => {
-    installComposerFilter(scope, form)
+    installComposerFilter(scope, visibility)
   })
 }
 

@@ -6,7 +6,7 @@
  * with a plain object — no DSH runtime and no network.
  *
  * DSH_HOME is redirected to a scratch directory before the modules load: the
- * merge falls back to `$DSH_HOME/dsh-model-visibility/learned.json` when a test
+ * merge falls back to `$DSH_HOME/dsh-the-model-list/learned.json` when a test
  * does not inject a learned store, and the machine's real snapshot otherwise
  * changes assertions such as "an unconfigured model has no context window".
  */
@@ -25,7 +25,6 @@ import {
   describeResolvedModel,
   detachModalities,
   detachReasoning,
-  imageInputDecision,
   mergeCapabilities,
 } from '../lib/model-info.js'
 
@@ -276,7 +275,6 @@ test('specialist IDs beat generic relay/snapshot chat while keeping vision chat 
     const context = { profile, discovered, learned, standardEffort: true }
     const row = await describeModel(llm, 'relay', model, context)
     assert.equal(row.kind, kind, id)
-    assert.equal(imageInputDecision('relay', id, context).allowed, false, 'only alias/inferred input for ' + id)
     if (kind === 'chat') {
       assert.equal(row.reasoningSupported, true)
       assert.equal(row.standardEffort, true)
@@ -378,19 +376,6 @@ test('a manual "no reasoning" statement hides an adapter ladder', async () => {
   assert.equal(record.sources.reasoning, 'manual')
 })
 
-test('the image-input gate honours manual image modalities', () => {
-  const profile = { models: new Map() }
-  const plain = imageInputDecision('relay', 'mystery-model', { profile })
-  assert.equal(plain.allowed, false)
-  const manual = imageInputDecision('relay', 'mystery-model', {
-    profile,
-    override: { input: ['text', 'image'] },
-  })
-  assert.equal(manual.allowed, true)
-  assert.equal(manual.reason, 'image')
-  assert.equal(manual.record.sources.modalities, 'manual')
-})
-
 test('explicit provider reasoning off outranks the adapter, relay, and learned ladder', async () => {
   const model = { id: 'acme-large', name: 'Acme Large' }
   const profile = { models: new Map([[model.id, { ...model, reasoningEfforts: false }]]) }
@@ -458,7 +443,7 @@ test('standard opt-in in the catalog comes from the same live ownership as provi
   assert.deepEqual(await eligibleIds(), [])
 })
 
-test('ambiguous public provenance remains visible but does not enable image attachment', async () => {
+test('ambiguous public provenance stays marked as advisory', async () => {
   const profile = { defaultInput: ['text'], models: new Map([['mystery-model', { id: 'mystery-model' }]]) }
   for (const provenance of [{ publicAlias: true }, { legacyPublic: true }]) {
     const learned = { id: 'public/shared', type: 'chat', input: ['text', 'image'], contextWindow: 12000, ...provenance }
@@ -468,17 +453,11 @@ test('ambiguous public provenance remains visible but does not enable image atta
     assert.equal(row.sources.modalities, 'public')
     assert.equal(row.sources.context, 'public')
     for (const [key, value] of Object.entries(provenance)) assert.equal(row.learned[key], value)
-    assert.equal(imageInputDecision('relay', model.id, { profile, learned }).allowed, false)
   }
   const discovered = { id: 'mystery-model', kind: 'chat', weakKind: true, inputModalities: ['text', 'image'] }
-  assert.equal(imageInputDecision('relay', 'mystery-model', { profile, discovered }).allowed, true)
   const aliasKind = { id: 'mystery-model', type: 'image', publicAlias: true }
   const advisory = await describeModel({ resolveModelInfo: async () => ({}) }, 'relay', { id: aliasKind.id }, {
     profile, discovered: new Map([[discovered.id, discovered]]), learned: aliasKind,
   })
   assert.equal(advisory.kind, 'image', 'the alias kind stays available for display')
-  assert.equal(imageInputDecision('relay', aliasKind.id, { profile, discovered, learned: aliasKind }).allowed, true)
-  assert.equal(imageInputDecision('relay', aliasKind.id, { profile, discovered: { ...discovered, kind: 'embedding', weakKind: false }, learned: aliasKind }).allowed, false)
-  const alias = { id: 'mystery-model', input: ['text', 'image'], publicAlias: true }
-  assert.equal(imageInputDecision('relay', alias.id, { profile, learned: alias }).allowed, false)
 })

@@ -18,7 +18,7 @@ npm pack --dry-run
 | 路径 | 入口 → 关键模块 | 约束 |
 | --- | --- | --- |
 | 显隐 | [设置页](client-src/settings-section.mjs) → [可见性提交](client-src/visibility-identity.mjs) → [菜单过滤](client-src/composer-filter.mjs) | 使用期望 revision 并只提交指定目标；保留当前会话的选中项。旧多斜杠键不能猜拆分，[编码规则](client-src/visibility-codec.mjs)与 CSV 共用。 |
-| 能力与图像准入 | [模型目录](lib/model-info.js) → [证据仲裁](lib/evidence-policy.js) → [中转站探测](lib/provider-probe.js) / [图像闸门](lib/image-input-gate.js) | 精确证据按字段合并。不把图像闸门自身的扩展、名称推断或别名参考当成适配器已验证能力。 |
+| 能力与图像输入 | [模型目录](lib/model-info.js) → [证据仲裁](lib/evidence-policy.js) → [提供商设置](lib/provider-write.js) | 图片准入由实际提供商配置决定。展示、人工编辑和自动写回遵守[设置优先级](docs/SETTINGS-PRIORITY.md)。 |
 | 校验 | [调度器](lib/check-catalog.js) → [公开目录](lib/public-catalog.js) 或 [模型调用](lib/checker-call.js) → [答复协议](lib/checker-contract.js) → [快照](lib/learned-catalog.js) | 保留已合法的行，repair 只补未解决的目标，不重查来源；快照不可读时不得以空库覆盖。 |
 | 写回 | [本地覆盖](lib/model-overrides.js) → [提供商写入](lib/provider-write.js) / [批量计划](lib/bulk-efforts-plan.js) / [批量执行](lib/bulk-efforts.js) | 确认归属和 revision，写后回读。保留原映射；不会把档位标签猜成上游请求值。自动写回复用展示侧的字段仲裁。 |
 | 用量与数据 | [账本](lib/usage-ledger.js) / [磁盘回退](lib/usage-disk.js) / [CSV](lib/export-csv.js) → [数据路径](lib/profile-store.js) / [锁](lib/store-lock.js) | 读取可分页、限时并取消；继承会话不重复计量；旧数据只按可证明的归属导入。 |
@@ -38,7 +38,7 @@ npm pack --dry-run
 
 ### Host 路由约定
 
-前缀是 `/api/dsh-model-visibility`。混合 GET/POST 的精确路由使用 **`requestBody: 'buffered'`**：DSH `0.2.2-rc.5` 的 bridge 在 streaming 路由会尝试为无 body 的 GET 创建流式 Request，导致 handler 之前的 HTTP 400。控制 JSON 仍单独限制大小、校验类型和超时；[bridge 回归](test/host-fetch-body.test.mjs)不能只用直接调用 handler 代替。
+新版前缀是 `/api/dsh-the-model-list`，与旧版隔离。混合 GET/POST 的精确路由使用 **`requestBody: 'buffered'`**：DSH `0.2.2-rc.5` 的 bridge 在 streaming 路由会尝试为无 body 的 GET 创建流式 Request，导致 handler 之前的 HTTP 400。控制 JSON 仍单独限制大小、校验类型和超时；[bridge 回归](test/host-fetch-body.test.mjs)不能只用直接调用 handler 代替。
 
 | 路由 | 合约 |
 | --- | --- |
@@ -47,7 +47,7 @@ npm pack --dry-run
 | `/verify` | GET 只取进度；POST 开始或 `{cancel:true,runId}`。 |
 | `/bulk-efforts` | GET 只取状态；POST `preview` 只预览，`enable` 带确认票据才生效，`disable` 停止新派发。 |
 | `/usage`、`/export` | 用量读与 CSV；扫描受节流。导出只根据明确类型选择数据。 |
-| `/diagnostics`、`/version` | GET 不改变采集状态；调试 POST 支持 `toggle`、`clear` 和经 epoch 校验的 `append`。版本默认本地，`?check=1` 才请求固定 npm 源。 |
+| `/diagnostics`、`/version` | GET 不改变采集状态。调试 POST 支持 `toggle`、`clear` 和经 epoch 校验的 `append`。版本只读取当前包。 |
 
 ## 4. 验收清单
 
@@ -58,7 +58,7 @@ npm pack --dry-run
 
 ## 5. 提交与发布
 
-1. 核对 [清单](package.json)、[锁文件](package-lock.json) 和目标 Git 标签版本一致，查询 npm 版本与远端标签均未占用。标签说明和 GitHub Release 共用 [版本说明](docs/RELEASE-1.16.0.md)；下一版本另写新说明。
-2. 两次构建哈希一致、测试全绿、安装包预检通过后，按明确文件清单提交。不要用覆盖式暂存把其他已暂存文件带进发行提交。
-3. [分支 CI](.github/workflows/ci.yml) 在 Windows、Ubuntu 验证。**推送 `v*` 标签会启动 [发布工作流](.github/workflows/publish.yml)，尝试 npm 可信发布并上传 GitHub Release 资产。** 只推分支不会触发该发布。带 `confirm_publish` 的手动运行须指向已存在的标签。
-4. 拿到明确发布确认后才推送标签。等待工作流结果，再检查 npm 版本、GitHub Release 和下载包；本地打包成功不代表已发布。除非另有授权，不变更 DSH 用户 profile、npm 权限或市场索引。
+1. 核对包名 `dsh-the-model-list` 和 [清单](package.json)、[锁文件](package-lock.json)、Git 标签的版本一致。推送主分支和 `v` 开头的正式版本标签。
+2. [发布工作流](.github/workflows/publish.yml) 运行测试并验证构建结果。它检查 npm 包清单，然后上传已校验的 tarball 和 SHA256 校验文件到 GitHub Release。
+3. npm 包首次建立需要具备权限的发布者。首次可下载 GitHub Release 中检查过的 tarball，在完成 `npm login` 后执行 `npm publish ./dsh-the-model-list-2.0.0.tgz --access public`。后续可在 npm 包设置里登记 GitHub Trusted Publisher，仓库填 `TZYCeng/DSH-The-Model-List`，工作流文件填 `publish.yml`。
+4. 发布后核对 npm 版本和 `dist.integrity`，确保与 GitHub Release 中的 tarball 对应。相册图片只通过 Git 仓库分发。

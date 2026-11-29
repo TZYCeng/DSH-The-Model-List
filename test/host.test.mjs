@@ -3,10 +3,10 @@
  *
  * Runs the real index.js against a fake ctx / llm / settings: the capability
  * route must expose the vendor correction, and the registered pi-ai adapter
- * must admit images only while `applyInput` is on.
+ * does not change request input without writing the provider config.
  *
  * Every case starts from an empty shadow store. The override store reads
- * `$DSH_HOME/dsh-model-visibility/overrides.json` by design (a hand edit must
+ * `$DSH_HOME/dsh-the-model-list/overrides.json` by design (a hand edit must
  * apply without a restart), so a case that saves an override would otherwise
  * be visible to the next one.
  */
@@ -28,7 +28,7 @@ import { createLearnedCatalog } from '../lib/learned-catalog.js'
 function resetShadowStore() {
   for (const name of ['overrides.json', 'hidden.json', 'learned.json']) {
     try {
-      fs.rmSync(path.join(process.env.DSH_HOME, 'dsh-model-visibility', name), { force: true })
+      fs.rmSync(path.join(process.env.DSH_HOME, 'dsh-the-model-list', name), { force: true })
     } catch (_error) {
       // A missing file is exactly the state we want.
     }
@@ -181,19 +181,20 @@ test('management routes refuse stale or unidentified cancellations and known non
   assert.equal(harness.settings.calls.length, 0)
 })
 
-test('the Host route exposes the vendor correction and the gate aligns images', async () => {
+test('the Host route exposes the vendor correction without replacing the adapter method', async () => {
   resetShadowStore()
   const harness = createHarness()
   const config = {
     hidden: { get: () => [] },
     probe: true,
-    applyInput: { get: () => true },
   }
+  const original = harness.adapter.modelOf
   apply(harness.ctx, config)
+  assert.equal(harness.adapter.modelOf, original)
 
   assert.ok(harness.route.models !== null)
   const response = await harness.route.models.fetch(
-    new Request('http://local/api/dsh-model-visibility/models'),
+    new Request('http://local/api/dsh-the-model-list/models'),
   )
   const body = await response.json()
   assert.equal(body.ok, true)
@@ -207,14 +208,12 @@ test('the Host route exposes the vendor correction and the gate aligns images', 
   assert.deepEqual(models.get('deepseek/deepseek-v4.1-pro').inputModalities, ['text'])
 
   const inputOf = (id) => harness.adapter.modelOf(harness.adapter.current(), 'relay', id).input
-  assert.deepEqual(inputOf('deepseek/deepseek-v4.1-flash'), ['text', 'image'])
+  assert.deepEqual(inputOf('deepseek/deepseek-v4.1-flash'), ['text'])
   assert.deepEqual(inputOf('deepseek/deepseek-v4.1-pro'), ['text'])
   assert.deepEqual(inputOf('glm-5.3'), ['text'])
-  assert.deepEqual(inputOf('glm-5.3-flash'), ['text', 'image'])
+  assert.deepEqual(inputOf('glm-5.3-flash'), ['text'])
   assert.deepEqual(inputOf('mystery-model'), ['text'])
 
-  config.applyInput = { get: () => false }
-  assert.deepEqual(inputOf('deepseek/deepseek-v4.1-flash'), ['text'])
 })
 
 test('a hard reload drops the cache and advertises the reload feature', async () => {
@@ -223,7 +222,6 @@ test('a hard reload drops the cache and advertises the reload feature', async ()
   apply(harness.ctx, {
     hidden: { get: () => [] },
     probe: true,
-    applyInput: { get: () => true },
   })
 
   const read = async (url) => {
@@ -231,25 +229,24 @@ test('a hard reload drops the cache and advertises the reload feature', async ()
     return response.json()
   }
 
-  await read('http://local/api/dsh-model-visibility/models')
+  await read('http://local/api/dsh-the-model-list/models')
   const afterFirst = harness.resolveCalls()
   assert.ok(afterFirst > 0)
 
-  await read('http://local/api/dsh-model-visibility/models')
+  await read('http://local/api/dsh-the-model-list/models')
   assert.equal(harness.resolveCalls(), afterFirst)
 
-  const reloaded = await read('http://local/api/dsh-model-visibility/models?fresh=1&reload=1')
+  const reloaded = await read('http://local/api/dsh-the-model-list/models?fresh=1&reload=1')
   assert.equal(harness.resolveCalls(), afterFirst * 2)
   assert.ok(reloaded.value.learned.features.includes('reload'))
 })
 
-test('the override route persists manual capabilities and feeds the gate', async () => {
+test('the override route persists manual capabilities without changing request input', async () => {
   resetShadowStore()
   const harness = createHarness()
   apply(harness.ctx, {
     hidden: { get: () => [] },
     probe: true,
-    applyInput: { get: () => true },
   })
 
   assert.ok(harness.route.overrides !== null)
@@ -259,7 +256,7 @@ test('the override route persists manual capabilities and feeds the gate', async
     )
     return response.json()
   }
-  const base = 'http://local/api/dsh-model-visibility/overrides'
+  const base = 'http://local/api/dsh-the-model-list/overrides'
 
   const initial = await call(base)
   assert.equal(initial.ok, true)
@@ -277,7 +274,7 @@ test('the override route persists manual capabilities and feeds the gate', async
 
   const models = await (
     await harness.route.models.fetch(
-      new Request('http://local/api/dsh-model-visibility/models?fresh=1'),
+      new Request('http://local/api/dsh-the-model-list/models?fresh=1'),
     )
   ).json()
   const model = models.value.groups[0].models.find((entry) => entry.id === 'mystery-model')
@@ -286,7 +283,8 @@ test('the override route persists manual capabilities and feeds the gate', async
   assert.equal(model.sources.modalities, 'manual')
   assert.equal(model.sources.context, 'manual')
 
-  assert.deepEqual(harness.adapter.modelOf(harness.adapter.current(), 'relay', 'mystery-model').input, ['text', 'image'])
+  assert.deepEqual(harness.adapter.modelOf(harness.adapter.current(), 'relay', 'mystery-model').input, ['text'])
+  assert.equal(harness.settings.calls.length, 0)
 
   const removed = await call(base, { remove: true, provider: 'relay', model: 'mystery-model' })
   assert.equal(removed.ok, true)
@@ -300,10 +298,9 @@ test('a manual override is written through to the provider settings', async () =
   apply(harness.ctx, {
     hidden: { get: () => [] },
     probe: true,
-    applyInput: { get: () => true },
   })
 
-  const base = 'http://local/api/dsh-model-visibility/overrides'
+  const base = 'http://local/api/dsh-the-model-list/overrides'
   const response = await harness.route.overrides.fetch(
     new Request(base, {
       method: 'POST',
@@ -336,7 +333,7 @@ test('a manual override is written through to the provider settings', async () =
 
   const models = await (
     await harness.route.models.fetch(
-      new Request('http://local/api/dsh-model-visibility/models?fresh=1'),
+      new Request('http://local/api/dsh-the-model-list/models?fresh=1'),
     )
   ).json()
   const model = models.value.groups[0].models.find((item) => item.id === 'mystery-model')
@@ -345,8 +342,7 @@ test('a manual override is written through to the provider settings', async () =
   assert.equal(model.sources.modalities, 'config')
   assert.equal(model.sources.context, 'config')
 
-  // The request-side gate reads the provider declaration, so the composer sees
-  // the image modality even though the manual override file is empty.
+  // The original adapter now reads the persisted provider declaration.
   assert.deepEqual(harness.adapter.modelOf(harness.adapter.current(), 'relay', 'mystery-model').input, ['text', 'image'])
 })
 
@@ -356,11 +352,10 @@ test('write-through keeps fields with no provider equivalent in the local overri
   apply(harness.ctx, {
     hidden: { get: () => [] },
     probe: true,
-    applyInput: { get: () => true },
   })
 
   const response = await harness.route.overrides.fetch(
-    new Request('http://local/api/dsh-model-visibility/overrides', {
+    new Request('http://local/api/dsh-the-model-list/overrides', {
       method: 'POST',
       body: JSON.stringify({
         provider: 'relay',
@@ -387,7 +382,7 @@ test('write-through keeps fields with no provider equivalent in the local overri
 
   const models = await (
     await harness.route.models.fetch(
-      new Request('http://local/api/dsh-model-visibility/models?fresh=1'),
+      new Request('http://local/api/dsh-the-model-list/models?fresh=1'),
     )
   ).json()
   const model = models.value.groups[0].models.find((item) => item.id === 'mystery-model')
@@ -401,10 +396,9 @@ test('manual write-through requires an explicit boolean opt-in', async () => {
   apply(harness.ctx, {
     hidden: { get: () => [] },
     probe: true,
-    applyInput: { get: () => true },
   })
 
-  const base = 'http://local/api/dsh-model-visibility/overrides'
+  const base = 'http://local/api/dsh-the-model-list/overrides'
   for (const applyToProvider of [undefined, false, 'true']) {
     const response = await harness.route.overrides.fetch(new Request(base, {
       method: 'POST',
@@ -432,7 +426,7 @@ test('an earlier delayed write-through cannot rewrite or delete a newer local ed
         await complete.promise
         await write(...args)
       }
-      const url = 'http://local/api/dsh-model-visibility/overrides'
+      const url = 'http://local/api/dsh-the-model-list/overrides'
       const post = (body) => harness.route.overrides.fetch(new Request(url, { method: 'POST', body: JSON.stringify(body) })).then((reply) => reply.json())
       const identity = { provider: 'relay', model: 'mystery-model' }
       const first = post({ ...identity, kind: oldKind, contextWindow: 400000, applyToProvider: true })
@@ -459,7 +453,7 @@ test('Host rejects stale editor revisions and preserves independent edits during
   resetShadowStore()
   const harness = createHarness()
   apply(harness.ctx, { hidden: [], probe: false })
-  const url = 'http://local/api/dsh-model-visibility/overrides'
+  const url = 'http://local/api/dsh-the-model-list/overrides'
   const identity = { provider: 'relay', model: 'mystery-model' }
   const post = body => harness.route.overrides.fetch(new Request(url, { method: 'POST', body: JSON.stringify({ ...identity, ...body }) }))
   const first = await (await post({ expectedRevision: null, input: ['text', 'image'] })).json()
@@ -473,7 +467,7 @@ test('Host rejects stale editor revisions and preserves independent edits during
   const pending = post({ expectedRevision: token, contextWindow: 2000, applyToProvider: true })
   await entered.promise
   try {
-    const file = path.join(process.env.DSH_HOME, 'dsh-model-visibility', 'overrides.json')
+    const file = path.join(process.env.DSH_HOME, 'dsh-the-model-list', 'overrides.json')
     fs.writeFileSync(file, JSON.stringify({ version: 1, overrides: [{ ...identity, contextWindow: 3000, kind: 'chat' }] }))
   } finally { complete.resolve() }
   const result = await (await pending).json()
@@ -487,7 +481,7 @@ test('a confirmed provider write retains its receipt when local cleanup cannot r
     resetShadowStore()
     const h = createHarness()
     apply(h.ctx, { hidden: [], probe: false })
-    const file = path.join(process.env.DSH_HOME, 'dsh-model-visibility', 'overrides.json')
+    const file = path.join(process.env.DSH_HOME, 'dsh-the-model-list', 'overrides.json')
     const write = h.settings.mutate
     h.settings.mutate = async (...args) => {
       await write(...args)
@@ -524,7 +518,7 @@ test('manual write-through retains an unsupported input list and writes valid ot
   const harness = createHarness()
   apply(harness.ctx, { hidden: { get: () => [] }, probe: false })
   const input = ['text', 'image', 'audio', 'video', 'file']
-  const response = await harness.route.overrides.fetch(new Request('http://local/api/dsh-model-visibility/overrides', {
+  const response = await harness.route.overrides.fetch(new Request('http://local/api/dsh-the-model-list/overrides', {
     method: 'POST',
     body: JSON.stringify({ provider: 'relay', model: 'mystery-model', input, contextWindow: 45000, applyToProvider: true }),
   }))
@@ -561,11 +555,11 @@ test('Host verify route forwards web access and defaults to read-only provider s
   } })
   try {
     apply(harness.ctx, { hidden: { get: () => [] }, probe: false })
-    const response = await harness.route.verify.fetch(new Request('http://local/api/dsh-model-visibility/verify', { method: 'POST', body: JSON.stringify({ provider: 'relay', model: 'checker' }) }))
+    const response = await harness.route.verify.fetch(new Request('http://local/api/dsh-the-model-list/verify', { method: 'POST', body: JSON.stringify({ provider: 'relay', model: 'checker' }) }))
     assert.equal(response.status, 200)
     let progress
     for (let i = 0; i < 30; i++) {
-      progress = (await (await harness.route.verify.fetch(new Request('http://local/api/dsh-model-visibility/verify'))).json()).value.state
+      progress = (await (await harness.route.verify.fetch(new Request('http://local/api/dsh-the-model-list/verify'))).json()).value.state
       if (!progress.running) break
       await new Promise(resolve => setImmediate(resolve))
     }
@@ -577,9 +571,9 @@ test('Host verify route forwards web access and defaults to read-only provider s
     assert.equal(harness.settings.calls.length, 0)
     assert.deepEqual(progress.searchBackends, { 'host-web': 1 })
     const verify = async (fullScan) => {
-      await harness.route.verify.fetch(new Request('http://local/api/dsh-model-visibility/verify', { method: 'POST', body: JSON.stringify({ provider: 'relay', model: 'checker', fullScan, webSearch: false }) }))
+      await harness.route.verify.fetch(new Request('http://local/api/dsh-the-model-list/verify', { method: 'POST', body: JSON.stringify({ provider: 'relay', model: 'checker', fullScan, webSearch: false }) }))
       for (let i = 0; i < 30; i++) {
-        const { value } = await (await harness.route.verify.fetch(new Request('http://local/api/dsh-model-visibility/verify'))).json()
+        const { value } = await (await harness.route.verify.fetch(new Request('http://local/api/dsh-the-model-list/verify'))).json()
         if (!value.state.running) return value.state
         await new Promise(resolve => setImmediate(resolve))
       }
@@ -593,7 +587,7 @@ test('Host verify route forwards web access and defaults to read-only provider s
     assert.equal(full.skippedKnown, 0)
     assert.equal(full.total, 1)
     const checkerCalls = round
-    const publicOnly = await harness.route.verify.fetch(new Request('http://local/api/dsh-model-visibility/verify', {
+    const publicOnly = await harness.route.verify.fetch(new Request('http://local/api/dsh-the-model-list/verify', {
       method: 'POST', body: JSON.stringify({ useChecker: false, fuzzyMatch: true, writeBack: true, webSearch: true, fullScan: true }),
     }))
     assert.equal(publicOnly.status, 200)
@@ -603,7 +597,7 @@ test('Host verify route forwards web access and defaults to read-only provider s
     assert.equal(publicState.writeBack, false)
     assert.equal(publicState.fuzzyMatch, true)
     for (let i = 0; i < 30; i++) {
-      const { value } = await (await harness.route.verify.fetch(new Request('http://local/api/dsh-model-visibility/verify'))).json()
+      const { value } = await (await harness.route.verify.fetch(new Request('http://local/api/dsh-the-model-list/verify'))).json()
       if (!value.state.running) break
       await new Promise(resolve => setImmediate(resolve))
     }
@@ -621,7 +615,7 @@ test('real HTTP wiring: reviewing/closing cannot mutate; confirming maps only pr
   h.providers.relay.api = 'openai-completions'
   h.learned.upsertEntries({id:model.id, type:'chat', origins:['public'], reasoningEfforts:['high'],
     publicLookupId:model.id, reasoningCatalog:'models.dev', verifiedAt:1})
-  apply(h.ctx,{ hidden:[], probe:false, applyInput:false })
+  apply(h.ctx,{ hidden:[], probe:false })
   const call = async body => (await h.route['bulk-efforts'].fetch(new Request('http://local/bulk-efforts', body ? {method:'POST',body:JSON.stringify(body)} : {}))).json()
   const original = structuredClone(h.providers.relay.models)
   assert.equal((await call()).value.enabled,false)
@@ -650,7 +644,7 @@ test('confirmed empty slot + subsequent public verification fills its exact new 
   let reads=0
   try {
     globalThis.fetch = async url => { reads++;return Response.json(String(url).endsWith('/models.json') ? { [id]: { type:'chat',reasoning:true,reasoningEfforts:['low','high'] } } : {}) }
-    apply(h.ctx,{hidden:[],probe:false,applyInput:false})
+    apply(h.ctx,{hidden:[],probe:false})
     const call = async (name, body) => (await h.route[name].fetch(new Request('http://local/'+name,body?{method:'POST',body:JSON.stringify(body)}:{}))).json()
     const preview=(await call('bulk-efforts',{action:'preview'})).value
     assert.equal(preview.rows.find(r=>r.model===id).reason,'awaiting-evidence')
@@ -671,7 +665,7 @@ test('model editor exposes the opt-in and applies request settings only after ex
   const harness = createHarness()
   const profile = harness.providers.relay
   profile.api = 'openai-completions'
-  apply(harness.ctx, { hidden: [], probe: false, applyInput: false })
+  apply(harness.ctx, { hidden: [], probe: false })
   const settingsCatalog = await (await harness.route.models.fetch(new Request('http://localhost/models'))).json()
   const row = settingsCatalog.value.groups[0].models.find((candidate) => candidate.id === 'mystery-model')
   assert.equal(row.standardEffort, true)

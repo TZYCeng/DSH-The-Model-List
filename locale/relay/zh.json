@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Messages 提供商线路",
+    "description": "配置你有权使用的标准 Messages API 线路，可选开启提示词缓存。"
+  }
+}

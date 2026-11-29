@@ -7,6 +7,7 @@ import { createCapabilityVerifier, PUBLIC_SOURCES } from '../lib/check-catalog.j
 import { createLearnedCatalog, PUBLIC_CATALOG_REVISION } from '../lib/learned-catalog.js'
 import { createModelInfoService, mergeCapabilities } from '../lib/model-info.js'
 import { readProviderProfiles } from '../lib/provider-probe.js'
+import { createOverrideStore } from '../lib/model-overrides.js'
 import { withStoreLock } from '../lib/store-lock.js'
 
 const quiet = { warn() {} }
@@ -143,6 +144,63 @@ test('write-back uses only this run’s independently confirmed, finally winning
   assert.equal(learned.getExact(fresh).publicFacts.contextWindow, 128000)
   assert.equal(learned.getExact(onlyCtx).publicFacts.input, undefined, 'old checker input is not re-verified on a catalog context-only match')
   assert.equal(learned.getExact(observed).publicFacts, undefined)
+})
+
+test('write-back rechecks strict overrides and the catalog generation after provider rediscovery', { timeout: 8000 }, async t => {
+  for (const change of ['unchanged', 'new-override', 'new-revision', 'unreadable', 'invalidated']) {
+    await t.test(change, async t => {
+      const learned = storeFor(t), id = 'vendor/custom'
+      const overrides = createOverrideStore({ file: path.join(path.dirname(learned.file), 'overrides.json'), logger: quiet })
+      const providers = { relay: { models: [{ id, input: [] }] } }
+      const entered = Promise.withResolvers(), release = Promise.withResolvers()
+      let discoveries = 0, mutations = 0
+      const settings = { describe: () => [{ ns: 'llm-pi-ai', revision: 14, value: { providers } }],
+        mutate: (_ns, ops) => {
+          mutations++
+          for (const { path: [, route, , index, field], value } of ops) providers[route].models[Number(index)][field] = value
+        },
+      }
+      const configEditor = { configuration: () => [{ entry: { options: { id: 'llm-pi-ai', config: { providers } } }, override: { providers } }] }
+      const adapterState = { models: { getModel: (_provider, model) => model === id ? { id } : undefined } }
+      const adapter = { current: () => adapterState, profileOf: () => providers.relay, modelOf() {} }
+      const llm = {
+        adapters: new Map([['relay', { adapter }]]), listProviders: () => [{ id: 'relay' }],
+        listConfigurableProviders: () => [{ provider: 'relay', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'relay'] }],
+        listModels: async () => [{ id }], resolveModelInfo: async (provider, model) => ({ provider, id: model }),
+        discoverModels: async () => {
+          if (++discoveries === 2) { entered.resolve(); await release.promise }
+          return [{ id: 'native-model' }]
+        },
+        prepareCall: async config => ({ config, async *stream() {
+          yield { type: 'text-delta', text: JSON.stringify([{ id, contextWindow: 16000 }]) }
+        } }),
+      }
+      const context = () => ({ learned, overrides, profiles: readProviderProfiles(settings.describe(), { llm, configEditor }) })
+      const service = createModelInfoService(llm, { settings, configEditor, context, enrichment: context, learned, overrides })
+      const verifier = createCapabilityVerifier({ llm, settings, configEditor, learned, logger: quiet,
+        automaticWriteFact: service.automaticWriteFact, fetch: catalogs(), timeoutMs: 1000 })
+      if (change === 'new-revision') overrides.upsert({ provider: 'relay', model: id, kind: 'chat' })
+      await service.read() // Seeds the installed catalog for the explicit custom model.
+      const sweep = verifier.start({ checker, fullScan: true, writeBack: true })
+      try {
+        await Promise.race([entered.promise, sweep.then(() => assert.fail('writer did not reach provider rediscovery'))])
+        if (change === 'new-override') overrides.upsert({ provider: 'relay', model: id, contextWindow: 77 })
+        if (change === 'new-revision') {
+          // Preserve the normalized override entry and change only its token.
+          const document = JSON.parse(fs.readFileSync(overrides.file, 'utf8'))
+          document.overrides[0].revision = 'another-editor-token'
+          fs.writeFileSync(overrides.file, JSON.stringify(document))
+        }
+        if (change === 'unreadable') fs.writeFileSync(overrides.file, '{')
+        if (change === 'invalidated') service.invalidate()
+      } finally { release.resolve() }
+      assert.equal((await sweep).done, 1)
+      assert.equal(learned.getExact(id).contextWindow, 16000)
+      assert.equal(mutations, Number(change === 'unchanged'))
+      assert.equal(providers.relay.models[0].contextWindow, change === 'unchanged' ? 16000 : undefined)
+      await service.dispose()
+    })
+  }
 })
 
 test('the write arbiter uses explicitly scoped learned facts only on the owning route', async t => {
@@ -313,7 +371,7 @@ test('v2 opaque rows/known row extensions survive unrelated writes and a collidi
   }
 })
 
-test('a partial refresh notifies about exact submitted models but never offers an old unrelated ladder to bulk', async t => {
+test('a partial refresh offers fresh exact and alias ladders, never an old unrelated ladder, to bulk', async t => {
   const store = storeFor(t), old = 'vendor/old', exact = 'vendor/new', alias = 'vendor/new:free', events = []
   store.upsertEntries({ id: old, reasoningEfforts: ['low'], origins: ['checker'], evidence: [{ url: 'https://example.org/spec', fields: ['reasoningEfforts'] }] })
   const v = createCapabilityVerifier({ learned: store, logger: quiet,
@@ -325,8 +383,31 @@ test('a partial refresh notifies about exact submitted models but never offers a
   assert.equal(state.publicReliable, 2)
   assert.equal(state.aliasMatches, 1)
   assert.deepEqual(events[0].ids, [old, exact])
-  assert.deepEqual(events[0].effortIds, [exact])
+  assert.deepEqual(events[0].effortIds, [exact, alias])
+  const aliasFact = store.getExact(alias)
+  assert.equal(aliasFact.publicLookupId, exact)
+  assert.ok(aliasFact.fieldVerifiedAt.reasoningEfforts >= state.startedAt)
   assert.equal(store.getExact(old).publicFacts.reasoningEfforts, undefined)
+})
+
+test('alias observations persist separately and never inherit a ladder from a different match', t => {
+  const store = storeFor(t), one = 'relay/one', two = 'relay/two'
+  store.upsertEntries({ id: two, origins: ['checker'], contextWindow: 1234 }, { verifiedAt: 10 })
+  const alias = (id, publicLookupId, fields = {}) => ({ id, publicLookupId, ...fields,
+    origins: ['public'], publicAlias: true, publicCatalogRevision: PUBLIC_CATALOG_REVISION, input: ['image'] })
+  const ladder = { reasoningCatalog: 'models.dev', reasoningEfforts: ['high'] }
+  store.upsertEntries([alias(one, 'example/a', ladder), alias(two, 'example/b', ladder)], { verifiedAt: 20 })
+  const reopened = createLearnedCatalog({ file: store.file })
+  assert.equal(reopened.getExact(one).fieldVerifiedAt.reasoningEfforts, 20)
+  const fact = reopened.getExact(two)
+  assert.equal(fact.publicReasoning.verifiedAt, 20)
+  assert.equal(fact.publicReasoning.publicLookupId, 'example/b')
+  assert.equal(fact.fieldVerifiedAt.contextWindow, 10)
+  assert.equal(fact.input, undefined)
+  store.upsertEntries([alias(one, 'example/a2'), alias(two, 'example/b2')], { verifiedAt: 30 })
+  assert.equal(reopened.getExact(one).publicLookupId, 'example/a2')
+  assert.equal(reopened.getExact(one).reasoningEfforts, undefined)
+  assert.equal(reopened.getExact(two).publicReasoning, undefined)
 })
 
 test('a source failure counts catalogs, never models, and a failed flush cannot notify the bulk writer', async () => {

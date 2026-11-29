@@ -2,7 +2,6 @@ const React = require('react')
 const h = React.createElement
 
 import { keyOf, kindOf, providerLabel, countModels, sourceOf, sourceLabel, readCollapsedGroups, persistCollapsedGroups } from './format.mjs'
-import { canWriteHidden, queueVisibilityWrite, visibilityEpoch, writeHiddenRoutes } from './visibility-identity.mjs'
 import { overrideIdentity } from './catalog-store.mjs'
 import { computeFilteredGroups, countKinds } from './pure.mjs'
 import { ModelOverrideEditor } from './override-editor.mjs'
@@ -25,14 +24,14 @@ function focusOrFallback(target, fallback) {
   else fallback?.focus?.()
 }
 
-function makeSection(form, catalog, overrides, usage, verify) {
-  return function ModelVisibilitySection({ t }) {
-    const { hidden, snapshot } = useHidden(form)
+function makeSection(visibilityStore, catalog, overrides, usage, verify) {
+  function ModelVisibilitySection({ t }) {
+    const { hidden, snapshot } = useHidden(visibilityStore)
     const state = useSource(catalog)
     const overrideState = useSource(overrides)
     const [operation, setOperation] = React.useState(null)
     const [writeError, setError] = React.useState(null)
-    const writeEpoch = visibilityEpoch(form)
+    const writeEpoch = snapshot.epoch
     const busy = operation?.epoch === writeEpoch
     const error = writeError?.epoch === writeEpoch ? writeError.message : null
     const [refreshing, setRefreshing] = React.useState(false)
@@ -54,7 +53,6 @@ function makeSection(form, catalog, overrides, usage, verify) {
     const searchInput = React.useRef(null)
     const writeLock = React.useRef(false)
     const editorId = React.useId()
-    const applyHintId = React.useId()
     const groupId = React.useId()
 
     React.useEffect(() => {
@@ -105,15 +103,13 @@ function makeSection(form, catalog, overrides, usage, verify) {
       for (const group of filtered) { if (anyCollapsed) next.delete(group.id); else next.add(group.id) }
       setFolds(next)
     }
-    const hiddenWritable = canWriteHidden(form, snapshot)
+    const hiddenWritable = snapshot.status === 'ready' && snapshot.writable && !snapshot.refreshing && !snapshot.pending
     const disabled = busy || !hiddenWritable || state.status !== 'ready'
-    const applyInput = snapshot.value?.applyInput !== false
-    const applyDisabled = busy || snapshot.writable !== true || !features.includes('applyInput') || snapshot.status !== 'ready'
     const runWrite = (work, failText) => {
-      if (writeEpoch !== visibilityEpoch(form) || writeLock.current?.epoch === writeEpoch) return
+      if (writeEpoch !== visibilityStore.getSnapshot().epoch || writeLock.current?.epoch === writeEpoch) return
       const job = { epoch: writeEpoch }
       writeLock.current = job; setOperation(job); setError(null)
-      const report = () => { if (writeEpoch === visibilityEpoch(form)) setError({ epoch: writeEpoch, message: t(failText) }) }
+      const report = () => { if (writeEpoch === visibilityStore.getSnapshot().epoch) setError({ epoch: writeEpoch, message: t(failText) }) }
       const send = async () => {
         try { if (await work() !== true) report() }
         catch { report() }
@@ -123,9 +119,9 @@ function makeSection(form, catalog, overrides, usage, verify) {
     }
     const changeVisibility = (routes, visible) => {
       if (disabled || !routes.length) return
-      runWrite(() => writeHiddenRoutes(form, routes, visible, writeEpoch), 'page.visibilityFailed')
+      runWrite(() => visibilityStore.writeRoutes(routes, visible, snapshot), 'page.visibilityFailed')
     }
-    const startConfirm = (spec, event) => { setConfirm({ ...spec, epoch: state.epoch, trigger: event?.currentTarget ?? null }) }
+    const startConfirm = (spec, event) => { setConfirm({ ...spec, epoch: state.epoch, visibilityInstance: snapshot.instance, visibilityRevision: snapshot.revision, trigger: event?.currentTarget ?? null }) }
     const cancelConfirm = () => { pendingFocus.current = confirm?.trigger || searchInput.current; setConfirm(null) }
     const openEditor = (group, model, trigger) => {
       if (!canOpenEditor) return
@@ -164,7 +160,7 @@ function makeSection(form, catalog, overrides, usage, verify) {
     const editor = editing ? h(ModelOverrideEditor, {
       // Never nest this element inside a group or a row: React tracks this key among the SAME siblings,
       // even when the row is filtered out, folded, removed or re-ordered by a background catalog read.
-      key: 'draft:' + editing.id, id: editorId, entry: editing.entry, revision: editing.revision, hasOverride: editing.revision !== null,
+      key: 'draft:' + editing.id, id: editorId, entry: editing.entry, revision: editing.revision, epoch: editing.epoch, hasOverride: editing.revision !== null,
       stale: editing.epoch !== overrideState.epoch || (overridesReady && currentRevision !== editing.revision), blocked: !canOpenEditor,
       detached: !editedShown, missing: state.status === 'ready' && !currentModel, name: editorModel.name || editorModel.id,
       routeKind: kindOf(editorModel), t, overrides, canMap: features.includes('reasoningMappings'),
@@ -222,7 +218,6 @@ function makeSection(form, catalog, overrides, usage, verify) {
     const loading = state.status === 'loading' || state.status === 'idle'
     const options = [['all', total], ['chat', allKinds.chat], ['image', allKinds.image], ['video', allKinds.video], ['other', allKinds.other]]
     const failed = (state.providers ?? []).filter((provider) => provider && (provider.status === 'failed' || provider.status === 'unauthorized'))
-    const applyCap = featuresKnown && features.includes('applyInput')
     const filterButton = (key, label, pressed, action, tooltip) => h('button', { key, type: 'button', className: 'mvp_filter', 'aria-pressed': pressed, title: tooltip,
       onClick: () => { action(); clientTrace('filters', 'change', { status: key }) } }, label)
     const actionButton = (label, title, action, off, accent = false) => h('button', { type: 'button', className: 'mvp_button' + (accent ? ' mvp_button--accent' : ''),
@@ -232,7 +227,7 @@ function makeSection(form, catalog, overrides, usage, verify) {
     if (confirm?.kind === 'visibility') {
       const current = affectedRoutes(confirm.group === undefined ? filtered : filtered.filter((group) => group.id === confirm.group), hidden, confirm.visible)
       const currentIds = new Set(current.map((r) => overrideIdentity(r.provider, r.model)))
-      const changed = confirm.epoch !== state.epoch || currentIds.size !== confirm.routes.length || confirm.routes.some((r) => !currentIds.has(overrideIdentity(r.provider, r.model)))
+      const changed = confirm.epoch !== state.epoch || confirm.visibilityInstance !== snapshot.instance || confirm.visibilityRevision !== snapshot.revision || currentIds.size !== confirm.routes.length || confirm.routes.some((r) => !currentIds.has(overrideIdentity(r.provider, r.model)))
       const count = confirm.routes.length
       confirmation = h(SettingsConfirm, { title: t(confirm.visible ? 'page.confirmEnable' : 'page.confirmDisable', { count }),
         description: t('page.confirmScope', { scope: confirm.scope, count }), targets: confirm.routes, targetLabel: t('page.confirmTargets', { count }),
@@ -279,15 +274,8 @@ function makeSection(form, catalog, overrides, usage, verify) {
           t(activeFilters ? anyCollapsed ? 'page.expandMatches' : 'page.collapseMatches' : anyCollapsed ? 'page.expandGroups' : 'page.collapseGroups')),
         h('details', { className: 'mvp_details' }, h('summary', null, t('page.listHelp')), h('p', null, t('page.listHint')), h('p', null, t('page.filterHint'))),
       ),
-      applyCap ? h('div', { className: 'mvp_applyRow' },
-        h('button', { type: 'button', role: 'switch', className: 'mvp_switch', 'aria-checked': applyInput, 'aria-label': t('page.applyInput'), 'aria-describedby': applyHintId,
-          disabled: applyDisabled, onClick: () => { if (!applyDisabled) runWrite(() => queueVisibilityWrite(form, writeEpoch, () => form.set('applyInput', !applyInput)), 'page.saveFailed') } }, h('span', { className: 'mvp_thumb' })),
-        h('span', { className: 'mvp_applyTitle' }, t('page.applyInput')),
-        h('details', { className: 'mvp_details' }, h('summary', null, t('page.applyHelp')), h('p', { id: applyHintId }, t('page.applyInputHint'))),
-      ) : null,
       !hiddenWritable && snapshot.status !== 'loading' && snapshot.status !== 'idle' ? banner(t('page.visibilityReadOnly')) : null,
       failed.length ? banner(t('page.probeFailures', { names: failed.map((entry) => entry.name || entry.id).join(' · ') }), true) : null,
-      featuresKnown && !applyCap ? banner(t('page.hostStale')) : null,
       state.source === 'catalog' && state.detailsError ? banner(t('page.metaFallback')) : null,
       state.failures.length ? banner(t('page.providerFailures', { names: state.failures.map((entry) => entry.name || entry.id).join(' · ') }), true) : null,
       supportsOverrides && overrideState.available === false ? banner(t('override.unavailable')) : null,
@@ -302,6 +290,10 @@ function makeSection(form, catalog, overrides, usage, verify) {
         canFullScan: supportsVerify && features.includes('verifyFullScan'), canSetMode: features.includes('verifyModes'), canSetSourceMode }),
       h(AboutPanel, { key: 'about:' + state.epoch, t, features }),
     )
+  }
+  return function HostModelVisibilitySection({ t }) {
+    const { epoch } = useSource(catalog)
+    return h(ModelVisibilitySection, { key: epoch, t })
   }
 }
 

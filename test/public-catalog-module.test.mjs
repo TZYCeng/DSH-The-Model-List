@@ -236,3 +236,27 @@ test('reference indexes are invalidated when parser output is edited', () => {
   index.clear()
   assert.equal(lookup(), undefined)
 })
+
+test('same-source duplicate IDs omit conflicts in either order and preserve usable gaps', () => {
+  const id = 'vendor/duplicate'
+  const first = { id, context_length: 100, top_provider: { max_completion_tokens: 40 }, reasoning_efforts: ['low'] }
+  const second = { id, context_length: 200, reasoning_efforts: ['high'] }
+  const third = { id, context_length: 100, reasoning_efforts: ['low'] }
+  for (const data of [[first, second, third], [third, second, first]]) {
+    const parsed = publicCatalog.readOpenRouter({ data })
+    assert.deepEqual(publicCatalog.publicFactToCapability(parsed.get(id)), { maxTokens: 40, reasoning: true })
+    const alternate = publicCatalog.readModelsDev({ [id]: { limit: { context: 300 } } })
+    const merged = publicCatalog.mergePublicSources(parsed, alternate)
+    assert.equal(merged.get(id).contextWindow, 300)
+    assert.equal(merged.get(id).fieldSources.contextWindow, 'models.dev')
+  }
+  for (const tags of [['text-generation', 'text-to-image'], ['text-to-image', 'text-generation']]) {
+    const parsed = publicCatalog.readHuggingFace(tags.map(pipeline_tag => ({ id, pipeline_tag })))
+    assert.equal(publicCatalog.lookupPublicMatch(parsed, id, { fuzzy: true }), undefined)
+  }
+  const parsed = publicCatalog.readModelsDev({
+    models: { [id]: { limit: { context: 100, output: 40 } } },
+    providers: { vendor: { models: { duplicate: { limit: { context: 200 } } } } },
+  })
+  assert.deepEqual(publicCatalog.publicFactToCapability(parsed.get(id)), { maxTokens: 40 })
+})

@@ -1,4 +1,5 @@
 import { API } from './constants.mjs'
+import { hiddenIndex } from './visibility-codec.mjs'
 import { clientTrace, tracedFetch } from './diagnostic-events.mjs'
 
 /** A separate key space from the composer visibility keys. */
@@ -138,7 +139,7 @@ function mirror({ name, initial, read, cadence, warnOnLost, timeoutMs = 25_000 }
       const value = await bounded(job.controller, timeoutMs, operation)
       if (writer !== job || disposed) throw abortReason()
       const next = accept?.(value) ?? state
-      publish({ ...next, pending: false, refreshing: false, error: null })
+      publish({ error: null, ...next, pending: false, refreshing: false })
       clientTrace(name, action + '.settled', { enabled: value?.enabled, written: value?.counts?.written, runId: value?.state?.runId })
       return value
     } catch (error) {
@@ -183,19 +184,67 @@ function mirror({ name, initial, read, cadence, warnOnLost, timeoutMs = 25_000 }
   }
 }
 
+/** The Host is the sole authority for both settings and composer visibility. */
+export function createVisibility(options) {
+  const initial = { status: 'idle', value: null, instance: null, revision: null, writable: false,
+    pending: false, refreshing: false, error: null }
+  const decode = (value) => {
+    if (typeof value.instance !== 'string' || !value.instance || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+        typeof value.writable !== 'boolean' || !Array.isArray(value.hidden) || !value.hidden.every(k => typeof k === 'string')) {
+      throw new Error('Malformed visibility snapshot.')
+    }
+    return { status: 'ready', instance: value.instance, revision: value.revision, writable: value.writable,
+      value: { hidden: [...value.hidden] } }
+  }
+  const store = mirror({ name: 'visibility', initial, timeoutMs: options?.timeoutMs,
+    read: async (signal) => decode(await request('/visibility', signal)) })
+  return { ...store, async writeRoutes(routes, visible, displayed = store.getSnapshot()) {
+    const current = store.getSnapshot()
+    if (current.status !== 'ready' || !current.writable || current.pending || current.refreshing ||
+        current.epoch !== displayed.epoch || current.instance !== displayed.instance || current.revision !== displayed.revision || !routes.length) return false
+    const { instance, revision: expectedRevision } = current
+    const owned = routes.map(({ provider, model }) => ({ provider, model }))
+    try {
+      await store.mutate('save', (signal) => request('/visibility', signal, { instance, expectedRevision, visible, routes: owned }), (value) => {
+        const next = decode(value)
+        const index = hiddenIndex(next.value.hidden)
+        if (next.instance !== instance || next.revision < expectedRevision || owned.some(r => index.hasRoute(r.provider, r.model) !== !visible)) {
+          throw new Error('Unconfirmed visibility receipt.')
+        }
+        return next
+      }, (error) => ({ ...store.getSnapshot(), status: 'error', writable: false, error: failureText(error) }))
+      return true
+    } catch (error) {
+      if (store.getSnapshot().epoch === current.epoch) {
+        // Reconcile the authoritative state, without replaying an intent on any host.
+        void store.invalidate({ reset: error.status === 409 && error.code === 'visibility/instance' })
+      }
+      return false
+    }
+  } }
+}
+
 export function createCatalog(ctx, options) {
   const initial = { status: 'idle', groups: [], failures: [], providers: [], learned: null, error: null, detailsError: null, source: null, generatedAt: 0 }
-  const store = mirror({ name: 'catalog', initial, timeoutMs: options?.timeoutMs ?? 90_000,
+  const timeoutMs = options?.timeoutMs ?? 90_000
+  const primaryBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.8))
+  const store = mirror({ name: 'catalog', initial, timeoutMs,
     read: async (signal, priority) => {
+      const primary = new AbortController()
+      const cancelPrimary = () => primary.abort(signal.reason)
+      signal.addEventListener('abort', cancelPrimary, { once: true })
       try {
+        signal.throwIfAborted()
         const query = priority === 2 ? '?fresh=1&reload=1' : priority === 1 ? '?fresh=1' : ''
-        const value = await request('/models' + query, signal)
+        const value = await bounded(primary, primaryBudgetMs, local => request('/models' + query, local))
         if (!Array.isArray(value.groups)) throw new Error('Malformed capability catalog.')
         return { groups: value.groups, failures: Array.isArray(value.failures) ? value.failures : [],
           providers: Array.isArray(value.providers) ? value.providers : [], learned: record(value.learned) ? value.learned : null,
           source: 'host', generatedAt: Number.isFinite(value.generatedAt) ? value.generatedAt : 0 }
       } catch (error) {
         signal.throwIfAborted()
+        // Preserve the original failure as the detail while the official
+        // catalog fills the list, provided this connection is still current.
         const response = await ctx.remote.session.modelCatalog()
         if (response?.ok !== true) throw new Error(failureText(response?.error?.message ?? 'Catalog unavailable.'))
         const value = response.value ?? {}
@@ -204,6 +253,8 @@ export function createCatalog(ctx, options) {
           models: Array.isArray(group.models) ? group.models.map((model) => Array.isArray(model.reasoning?.efforts) && model.reasoning.efforts.length > 0
             ? { ...model, requestReasoning: model.reasoning } : model) : [] })) : []
         return { groups, failures: Array.isArray(value.failures) ? value.failures : [], source: 'catalog', detailsError: failureText(error) }
+      } finally {
+        signal.removeEventListener('abort', cancelPrimary)
       }
     },
   })
@@ -272,7 +323,16 @@ export function createVerifyApi(options) {
     read: async (signal) => verifyValue(await request('/verify', signal)),
     cadence: ({ snapshot }) => snapshot?.state?.running || snapshot?.state?.pendingWrite ? 2_000 : 60_000,
   })
-  const post = (action, payload) => store.mutate(action, (signal) => request('/verify', signal, payload), verifyValue,
+  const post = (action, payload) => store.mutate(action, (signal) => request('/verify', signal, payload), (value) => {
+    const next = verifyValue(value)
+    const { runId, running, phase } = value.state
+    if (typeof running !== 'boolean' || typeof runId !== 'string' || !runId ||
+        (action === 'start' && value.accepted !== true) ||
+        (action === 'cancel' && (runId !== payload.runId || phase !== 'cancelled'))) {
+      throw new Error('Unconfirmed verification receipt.')
+    }
+    return next
+  },
     (error) => ({ ...store.getSnapshot(), status: 'error', error: failureText(error) })).catch((error) => {
     // Timeout does not mean the Host rejected the write. Refresh observed state; never replay a start/cancel.
     if (error?.name !== 'AbortError') void store.invalidate()
@@ -283,8 +343,8 @@ export function createVerifyApi(options) {
     cancel(runId) {
       const current = store.getSnapshot().snapshot?.state?.runId
       // Do not silently substitute the latest ID: the user clicked *their* displayed run.
-      if ((current ?? undefined) !== runId) return Promise.reject(Object.assign(new Error('The verification run changed.'), { status: 409 }))
-      return post('cancel', runId === undefined ? { cancel: true } : { cancel: true, runId })
+      if (typeof runId !== 'string' || !runId || current !== runId) return Promise.reject(Object.assign(new Error('The verification run changed.'), { status: 409 }))
+      return post('cancel', { cancel: true, runId })
     },
     dispose() { store.dispose(); bulk.dispose() },
   }

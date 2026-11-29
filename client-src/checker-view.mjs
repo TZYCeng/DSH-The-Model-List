@@ -5,7 +5,7 @@ import { BulkEffortsControl } from './checker-bulk.mjs'
 const React = require('react')
 const h = React.createElement
 
-const PICK_KEY = 'dsh-model-visibility:checker-pick:v1'
+const PICK_KEY = 'dsh-the-model-list:checker-pick:v1'
 const SOURCE_MODES = ['public', 'supplement', 'checker']
 const MAX_ACTIVE_BATCH_LINES = 3
 const MAX_ERROR_LINES = 3

@@ -41,6 +41,7 @@ export function BulkRows({ rows, preview = false, t }) {
         levels(row.efforts, 'bulk.levels'), row.status === 'pending' ? levels(row.additions, 'bulk.toFill') : null,
         row.status === 'written' ? levels(row.writtenEfforts, 'bulk.writtenLevels') : null, levels(row.unresolvedEfforts, 'bulk.unresolved'),
         typeof row.source === 'string' && row.source ? t('bulk.source', { source: row.source }) : null,
+        row.alias === true && typeof row.matchedId === 'string' && row.matchedId ? t('bulk.aliasMatch', { id: row.matchedId }) : null,
         stoppedBecause ? t('bulk.authorizationStopped', { reason: reasonText(stoppedBecause, t) }) : null]
       return h('li', { key: JSON.stringify([row.provider, row.model, i]) },
         h('div', { className: 'mvp_bulkKey' }, t('bulk.provider', { id: row.provider }), ' · ', t('bulk.model', { id: row.model })),

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { editHiddenRoutes, hiddenIndex, routeFields, routeKey } from '../client-src/visibility-codec.mjs'
-import { writeHiddenRoutes, canWriteHidden, queueVisibilityWrite, resetVisibilityWrites, visibilityEpoch } from '../client-src/visibility-identity.mjs'
+import { createVisibility } from '../client-src/catalog-store.mjs'
 import { hiddenSetOf, keyOf } from '../client-src/format.mjs'
 import { patchDirectoryStore } from '../client-src/composer-filter.mjs'
 import { toModelListCsv } from '../lib/export-csv.js'
@@ -61,95 +61,69 @@ test('a new exact hidden route writes an old-client shadow; stale metadata canno
   assert.equal(hiddenIndex(['mv2:hide:!malformed','legacy']).hasRoute('p', 'm'), false)
 })
 
-// A ConfigForm-shaped mirror of a CAS server. Separate forms simulate two
-// browsers, not merely two callbacks sharing a JS heap or an optimistic Set.
-function formFor(server, onSend = async () => {}) {
-  let mirror = { ...server, status: 'ready', writable: true }
+const envelope = value => Response.json({ ok: true, value })
+const tick = () => new Promise(setImmediate)
+const snapshot = (instance, revision, hidden = []) => ({ instance, revision, hidden, writable: true })
+
+function wire(t) {
   const calls = []
-  return { calls, getSnapshot: () => mirror,
-    async mutate(ops, revision) {
-      calls.push({ ops, revision }); await onSend()
-      assert.deepEqual(ops[0].path, ['hidden']); assert.equal(ops[0].op, 'set')
-      const accepted = revision === server.revision
-      if (accepted) { server.value = { ...server.value, hidden: ops[0].value }; server.revision++ }
-      mirror = { ...server, status: 'ready', writable: true }; return accepted
-    },
-  }
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    assert.equal(url, '/api/dsh-the-model-list/visibility')
+    const reply = Promise.withResolvers()
+    calls.push({ ...reply, init, body: init.body && JSON.parse(init.body) })
+    return reply.promise
+  })
+  const store = createVisibility()
+  const off = store.subscribe(() => {})
+  t.after(() => { off(); store.dispose() })
+  return { calls, store }
 }
-test('two simultaneous component edits queue intents and rebase on accepted form values', async () => {
-  const server = { revision: 8, value: { hidden: ['gone/old'], applyInput: true } }
-  const entered = Promise.withResolvers(), wait = Promise.withResolvers()
-  const form = formFor(server, () => { entered.resolve(); return wait.promise })
-  const a = writeHiddenRoutes(form, [left], false)
-  const b = writeHiddenRoutes(form, [other], false)
-  await entered.promise; assert.equal(form.calls.length, 1)
-  wait.resolve(); assert.deepEqual(await Promise.all([a, b]), [true, true])
-  assert.deepEqual(form.calls.map(x => x.revision), [8,9]); assert.deepEqual(states(server.value.hidden), [true,false,true]);
-  assert.ok(server.value.hidden.includes('gone/old')); assert.ok(server.value.applyInput)
+
+test('visibility sends only the reviewed route intent and refuses a concurrent conflict without replay', async t => {
+  const { calls, store } = wire(t)
+  calls[0].resolve(envelope(snapshot('host-a', 8, ['gone/old'])))
+  await store.load()
+  const displayed = store.getSnapshot()
+  const pending = store.writeRoutes([left], false, displayed)
+  assert.deepEqual(calls[1].body, { instance: 'host-a', expectedRevision: 8, visible: false, routes: [left] })
+  assert.equal(await store.writeRoutes([other], false, displayed), false)
+  calls[1].resolve(Response.json({ ok: false, error: { code: 'visibility/conflict' } }, { status: 409 }))
+  assert.equal(await pending, false); await tick()
+  assert.equal(calls.length, 3); assert.equal(calls[2].body, undefined)
+  calls[2].resolve(envelope(snapshot('host-a', 9, ['gone/old', 'other/m']))); await store.load()
+  assert.deepEqual(states(store.getSnapshot().value.hidden), [false, false, true])
+  assert.equal(await store.writeRoutes([left], false, displayed), false)
+  assert.equal(calls.length, 3)
 })
 
-test('a genuinely concurrent other browser edit between read and host commit survives CAS recovery', async () => {
-  const server = { revision: 0, value: { hidden: ['gone/old','a/b/c'] } }
-  const entered = Promise.withResolvers(), wait = Promise.withResolvers()
-  const a = formFor(server, () => { entered.resolve(); return wait.promise }), b = formFor(server)
-  const show = writeHiddenRoutes(a, [left], true)
-  await entered.promise; await writeHiddenRoutes(b, [other], false); wait.resolve(); assert.equal(await show, true)
-  assert.deepEqual(a.calls.map(x => x.revision), [0,1]); assert.deepEqual(states(server.value.hidden), [false,true,true])
-  assert.ok(server.value.hidden.includes('gone/old'))
+test('Host reset clears menu visibility immediately and new writes work while an old reply hangs', async t => {
+  const { calls, store } = wire(t)
+  calls[0].resolve(envelope(snapshot('host-a', 1, ['other/m'])))
+  await store.load()
+  const previous = store.getSnapshot()
+  const write = store.writeRoutes([left], false, previous)
+  const next = store.invalidate({ reset: true })
+  assert.equal(store.getSnapshot().value, null)
+  assert.equal(calls[1].init.signal.aborted, true)
+  assert.equal(await write, false)
+  calls[2].resolve(envelope(snapshot('host-b', 1))); await next
+  assert.equal(await store.writeRoutes([left], false, previous), false)
+  const current = store.writeRoutes([other], false, store.getSnapshot())
+  calls[3].resolve(envelope(snapshot('host-b', 2, ['other/m']))); assert.equal(await current, true)
+  calls[1].resolve(envelope(snapshot('host-a', 2, ['a/b/c']))); await tick()
+  assert.equal(store.getSnapshot().instance, 'host-b')
+  assert.deepEqual(store.getSnapshot().value.hidden, ['other/m'])
 })
 
-test('missing or refused CAS never falls back to a stale form.set; a failed queued edit does not poison successors', async () => {
-  const ready = { status:'ready', writable:true, revision:0, value:{ hidden:[] } }
-  for (const snapshot of [ready,{ ...ready, revision:undefined },{ ...ready, status:'unavailable' }]) {
-    let sets=0; const form = { getSnapshot:()=>snapshot, set(){sets++} }
-    assert.equal(canWriteHidden(form, snapshot), false); assert.equal(await writeHiddenRoutes(form,[left],false),false); assert.equal(sets,0)
-  }
-  let calls=0
-  const form = { getSnapshot:()=>ready, async mutate() { if (++calls === 1) throw Error('offline'); return false } }
-  const failed = writeHiddenRoutes(form,[left],false), refused = writeHiddenRoutes(form,[other],false)
-  await assert.rejects(failed,/offline/); assert.equal(await refused,false); assert.equal(calls,2)
-})
-
-test('Host reset fences both a refused CAS retry and queued clicks, even with a ready replacement form', async () => {
-  const ready = (revision, hidden) => ({ status: 'ready', writable: true, revision, value: { hidden } })
-  let frame = ready(4, ['old/only'])
-  const calls = [], dispatched = Promise.withResolvers(), oldReply = Promise.withResolvers()
-  const form = { getSnapshot: () => frame, mutate(ops, revision) {
-    calls.push({ revision, hidden: ops[0].value })
-    if (calls.length === 1) { dispatched.resolve(); return oldReply.promise }
-    frame = ready(revision + 1, ops[0].value)
-    return Promise.resolve(true)
-  } }
-  const oldEpoch = visibilityEpoch(form)
-  const first = writeHiddenRoutes(form, [left], false), queued = writeHiddenRoutes(form, [right], false)
-  await dispatched.promise
-  resetVisibilityWrites(form); frame = ready(17, ['new/only'])
-  const middleEpoch = visibilityEpoch(form)
-  assert.notEqual(middleEpoch, oldEpoch)
-  assert.equal(await writeHiddenRoutes(form, [left], false, oldEpoch), false, 'an old rendered click is refused too')
-  let preferenceWrites = 0
-  const middle = queueVisibilityWrite(form, middleEpoch, () => { preferenceWrites++; return true })
-  await Promise.resolve()
-  assert.equal(calls.length, 1); assert.equal(preferenceWrites, 0, 'never stack a second request in the official ConfigForm queue')
-  resetVisibilityWrites(form)
-  const current = writeHiddenRoutes(form, [other], false)
-  oldReply.resolve(false)
-  assert.deepEqual(await Promise.all([first, queued, middle, current]), [false, false, false, true])
-  assert.equal(preferenceWrites, 0, 'applyInput from an intermediate epoch must not dispatch on the next Host')
-  assert.deepEqual(calls.map(c => c.revision), [4, 17]); assert.deepEqual(frame.value.hidden, ['new/only', 'other/m'])
-})
-
-test('reset before the first dispatch drops the write; after dispatch a former Host acceptance is not rollback', async () => {
-  const oldHost = { revision: 7, value: { hidden: [] } }
-  const entered = Promise.withResolvers(), reply = Promise.withResolvers()
-  const form = formFor(oldHost, () => { entered.resolve(); return reply.promise })
-  const unsent = writeHiddenRoutes(form, [right], false)
-  resetVisibilityWrites(form)
-  assert.equal(await unsent, false); assert.equal(form.calls.length, 0)
-
-  const sent = writeHiddenRoutes(form, [left], false), queued = writeHiddenRoutes(form, [other], false)
-  await entered.promise
-  resetVisibilityWrites(form); reply.resolve()
-  assert.deepEqual(await Promise.all([sent, queued]), [true, false]); assert.equal(form.calls.length, 1)
-  assert.deepEqual(states(oldHost.value.hidden), [true, false, false], 'the accepted write remains on the previous Host')
+test('a visibility receipt must confirm requested targets and the same instance', async t => {
+  const { calls, store } = wire(t)
+  calls[0].resolve(envelope(snapshot('host-a', 1))); await store.load()
+  const pending = store.writeRoutes([left], false)
+  calls[1].resolve(envelope(snapshot('host-b', 2, ['a/b/c']))); assert.equal(await pending, false); await tick()
+  assert.equal(store.getSnapshot().instance, 'host-a')
+  calls[2].resolve(envelope(snapshot('host-a', 2))); await store.load()
+  const missing = store.writeRoutes([left], false)
+  calls[3].resolve(envelope(snapshot('host-a', 3))); assert.equal(await missing, false); await tick()
+  calls[4].resolve(envelope(snapshot('host-a', 3))); await store.load()
+  assert.deepEqual(store.getSnapshot().value.hidden, [])
 })

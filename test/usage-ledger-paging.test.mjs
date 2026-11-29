@@ -153,6 +153,73 @@ test('same-profile peer writers that read the same baseline preserve both settle
   assert.deepEqual(snap.byModel,{'relay/a':[5,2,1,3],'relay/b':[6,2,1,3],'check/same':[30,3,0,0]});await again.dispose()
 })
 
+test('checker flush during a blocked scan preserves peer overlap, distinct sessions, and both settlements', async t => {
+  const home = temp(t), file = path.join(home, 'shared.json')
+  const config = { home, file, profileScope: 'same', now: () => time, logger: { warn() {} } }
+  const current = storage([message('stale', 0, 2)])
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  const open = current.service.open
+  current.service.open = async (...args) => {
+    const h = await open(...args), read = h.read
+    h.read = async (...page) => { entered.resolve(); await release.promise; return read(...page) }
+    return h
+  }
+  const local = createUsageLedger({ ...config, sessionPersistence: current.service })
+  const peer = createUsageLedger({ ...config, sessionPersistence: {
+    async list() { return ['s', 'peer-only'].map(id => ({ header: { id }, revision: 'peer', eventCount: 1 })) },
+    async open(id) { return { header: { createdAt: time }, inheritedEventCount: 0,
+      async read() { return { events: [{ ...message(id, 0, id === 's' ? 10 : 20), seq: 0 }] } }, async close() {} } },
+  } })
+  const note = (l, inputTokens) => l.notePluginUsage({ provider: 'check', model: 'm', usage: { inputTokens, outputTokens: 0 } })
+  const scan = local.rescan()
+  try {
+    await entered.promise
+    note(peer, 3); await peer.rescan()
+    note(local, 7)
+    const deadline = Date.now() + 2_000
+    while (local.read().byModel['check/m']?.[0] !== 10 && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.equal(local.read().byModel['check/m']?.[0], 10, 'local checker flush absorbed the peer before the read resumes')
+  } finally { release.resolve(); await scan; await local.dispose(); await peer.dispose() }
+  const expected = { 'relay/s': [10, 2, 1, 3], 'relay/peer-only': [20, 2, 1, 3], 'check/m': [10, 0, 0, 0] }
+  assert.deepEqual(local.read().byModel, expected)
+  const reopened = createUsageLedger({ ...config, sessionPersistence: current.service })
+  assert.deepEqual(reopened.read().byModel, expected)
+  await reopened.dispose()
+})
+
+test('readForExport refreshes the append tail and sees peer checker deltas exactly once', async t => {
+  const home = temp(t), file = path.join(home, 'shared.json')
+  const events = [message('session', 0, 2)], localStore = storage(events)
+  const options = { home, file, profileScope: 'same', now: () => time, logger: { warn() {} } }
+  const local = createUsageLedger({ ...options, sessionPersistence: localStore.service })
+  const peer = createUsageLedger({ ...options, sessionPersistence: { async list() { return [] } } })
+  const note = (l, inputTokens) => l.notePluginUsage({ provider: 'check', model: 'm', usage: { inputTokens, outputTokens: 0 } })
+  assert.deepEqual((await local.readForExport()).ranges.total, [2, 2, 1, 3])
+  note(peer, 5); await peer.dispose(); note(local, 7)
+  events.push(message('session', 1, 3)); localStore.changed()
+  assert.deepEqual(local.read().ranges.total, [9, 2, 1, 3])
+  const exported = await local.readForExport()
+  assert.deepEqual(exported.ranges.total, [17, 4, 2, 6]); assert.equal(exported.error, undefined)
+  assert.deepEqual(localStore.bounds, [[0, 1], [1, 1]])
+  assert.deepEqual((await local.readForExport()).ranges.total, exported.ranges.total)
+  assert.deepEqual(localStore.bounds, [[0, 1], [1, 1]])
+  await local.dispose()
+})
+
+for (const version of [4, 'future']) test(`future ledger version ${version} is not replaced by a scan or checker flush`, async t => {
+  const s = storage([message('session', 0, 2)]), l = ledger(t, s)
+  const future = JSON.stringify({ version, futureHistory: { proof: ['must stay intact'] } })
+  fs.mkdirSync(path.dirname(l.file), { recursive: true })
+  fs.writeFileSync(l.file, future)
+  l.notePluginUsage({ provider: 'check', model: 'm', usage: { inputTokens: 3, outputTokens: 0 } })
+  const snapshot = await l.readForExport()
+  assert.deepEqual(snapshot.ranges.total, [5, 2, 1, 3]); assert.match(snapshot.error, /unsupported version/)
+  await l.dispose()
+  assert.equal(fs.readFileSync(l.file, 'utf8'), future)
+})
+
 test('failed reread does not overwrite or quarantine an existing ledger containing unverified history',async t=>{
   const home=temp(t),file=path.join(home,'bad.json');fs.writeFileSync(file,'existing-but-unreadable')
   const l=createUsageLedger({home,file,now:()=>time,logger:{warn(){}}});l.notePluginUsage({provider:'p',model:'q',usage:{inputTokens:1,outputTokens:0}})

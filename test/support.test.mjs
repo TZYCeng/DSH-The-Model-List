@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import manifest from '../package.json' with { type: 'json' }
 import { createDebugTrace, traceData } from '../lib/debug-trace.js'
-import { createVersionInfo, compareVersions } from '../lib/version-info.js'
+import { createVersionInfo } from '../lib/version-info.js'
 import { registerSupportRoutes, wrapConnection } from '../lib/host-http.js'
 import { profileDataFile, storageRoot } from '../lib/profile-store.js'
 import { withStoreLock } from '../lib/store-lock.js'
@@ -30,21 +30,13 @@ test('diagnostics are opt-in, bounded, independently redacted, persisted and rem
   journal.clear();assert.equal(fs.readFileSync(stop.file,'utf8'),'');journal.dispose();assert.equal(journal.setEnabled(true).enabled,false)
 })
 
-test('version status is local by default; a bounded anonymous lookup is shared and cached',async()=>{
-  let calls=0,now=0
-  const info=createVersionInfo({now:()=>now,fetch:async(url,init)=>{calls++;assert.equal(new URL(url).origin,'https://registry.npmjs.org');assert.equal(init.redirect,'error');assert.equal(init.credentials,'omit');return Response.json({name:manifest.name,version:'99.0.0'})}})
-  assert.equal((await info.read()).current,manifest.version);assert.equal(calls,0)
-  const [a,b]=await Promise.all([info.read({check:true}),info.read({check:true})]);assert.deepEqual(a,b);assert.equal(a.comparison,-1);assert.equal(calls,1)
-  now+=1000;await info.read({check:true});assert.equal(calls,1);info.dispose()
-  assert.equal(compareVersions('1.2.3-rc.10','1.2.3-rc.2'),1);assert.equal(compareVersions('1.2.3','1.2.3-beta'),1)
-  assert.equal(compareVersions('1.2.3+build','1.2.3'),0);assert.equal(compareVersions('1.2.3-01','1.2.3'),null)
-})
-
-test('version failure never fabricates latest and a stale success remains marked',async()=>{
-  let now=0, broken=false
-  const v=createVersionInfo({now:()=>now,fetch:async()=>broken?Response.json({name:'wrong',version:'8.8.8'}):Response.json({name:manifest.name,version:'2.0.0'})})
-  assert.equal((await v.read({check:true})).latest,'2.0.0');now+=7*3600000;broken=true;const stale=await v.read({check:true});assert.equal(stale.error,'unavailable');assert.equal(stale.latest,'2.0.0');v.dispose()
-  const offline=createVersionInfo({timeoutMs:20,fetch:async()=>new Promise(()=>{})});const r=await offline.read({check:true});assert.equal(r.latest,null);assert.equal(r.error,'unavailable');offline.dispose()
+test('the private bundle reports its local identity without a registry lookup', async t => {
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Version reads must stay local'))
+  const snapshot = await createVersionInfo().read({ check: true })
+  assert.equal(snapshot.current, manifest.version)
+  assert.equal(snapshot.package, manifest.name)
+  assert.equal(snapshot.source, 'local')
+  assert.equal(snapshot.latest, null)
 })
 
 test('support routes require explicit one-use scope tokens; preview/read do not dispatch writes',async t=>{

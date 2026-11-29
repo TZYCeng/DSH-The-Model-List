@@ -189,6 +189,8 @@ test('the checker overrides a public row field by field', () => {
   )
   assert.equal(answered[0].fact.contextWindow, 2000, 'checker wins')
   assert.deepEqual(answered[0].fact.input, ['text'], 'public fills the gap')
+  assert.deepEqual(answered[0].fact.checkerFields, ['contextWindow', 'reasoning'])
+  assert.equal(answered[0].fact.publicFacts.contextWindow, 1000)
   assert.deepEqual(answered[0].origins, ['public', 'checker'])
 })
 

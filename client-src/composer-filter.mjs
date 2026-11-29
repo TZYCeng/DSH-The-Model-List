@@ -157,5 +157,5 @@ export function installComposerFilter(scope, form) {
       stopForm()
       for (const record of records.values()) record.stop(true)
     }
-  }, 'model-visibility: filtered model directory')
+  }, 'the-model-list: filtered model directory')
 }

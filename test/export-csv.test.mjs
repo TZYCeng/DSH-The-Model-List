@@ -42,8 +42,8 @@ test('the model list exports a model that carries a reasoning ladder', () => {
   }
   const body = toModelListCsv(catalog, { hidden: [] })
   const [header, row] = rowsOf(body)
-  assert.equal(header, 'provider,model,hidden,kind,inputModalities,contextWindow,reasoning,reasoningSupported,sources')
-  assert.equal(row, 'relay,grok-4.7,0,chat,text|image,500000,low|high,yes,config;config;config')
+  assert.equal(header, 'provider,model,hidden,kind,inputModalities,contextWindow,requestReasoning,referenceReasoning,reasoningSupported,sources,warning')
+  assert.equal(row, 'relay,grok-4.7,0,chat,text|image,500000,low|high,,yes,config;config;config,')
 })
 
 test('a model without a ladder exports empty reasoning columns, not a crash', () => {
@@ -51,7 +51,8 @@ test('a model without a ladder exports empty reasoning columns, not a crash', ()
   const body = toModelListCsv(catalog, { hidden: [] })
   const [, row] = rowsOf(body)
   assert.equal(row.split(',')[6], '')
-  assert.equal(row.split(',')[7], 'no')
+  assert.equal(row.split(',')[7], '')
+  assert.equal(row.split(',')[8], 'no')
 })
 
 test('hidden models are marked and the column set is stable', () => {
@@ -59,7 +60,28 @@ test('hidden models are marked and the column set is stable', () => {
   const body = toModelListCsv(catalog, { hidden: ['relay/grok-4.7'] })
   const [, row] = rowsOf(body)
   assert.equal(row.split(',')[2], '1')
-  assert.equal(body.split('\r\n')[0].split(',').length, 9)
+  assert.equal(body.split('\r\n')[0].split(',').length, 11)
+})
+
+test('actual request levels stay separate from supplied and inferred reference levels', () => {
+  const models = [
+    model({ id: 'both', requestReasoning: { efforts: ['low', 'high'] }, reasoning: { efforts: ['manual'] },
+      referenceReasoning: { efforts: [{ id: 'max' }] } }),
+    model({ id: 'reference-only', requestReasoning: null, reasoning: { efforts: ['middle'] } }),
+    model({ id: 'legacy-reference', reasoning: { efforts: ['max'] }, sources: { reasoning: 'public' } }),
+  ]
+  const [, ...rows] = rowsOf(toModelListCsv({ groups: [{ id: 'relay', models }] }))
+  assert.deepEqual(rows.map(row => row.split(',').slice(6, 8)), [['low|high', 'max|manual'], ['', 'middle'], ['', 'max']])
+})
+
+test('catalog and model lookup failures are visible without dropping good rows', () => {
+  const catalog = { groups: [{ id: 'relay', models: [model({ infoError: 'resolution timed out' })] }],
+    failures: [{ id: 'broken', message: 'connection refused, try again' }] }
+  const [, modelRow, warning] = rowsOf(toModelListCsv(catalog))
+  assert.match(modelRow, /^relay,grok-4\.7,.*Model capability lookup failed: resolution timed out$/)
+  assert.equal(warning, 'broken,,,,,,,,,,"Catalog lookup failed: connection refused, try again"')
+  const [, globalWarning] = rowsOf(toModelListCsv({ failures: [{ id: '*', message: 'no provider registry' }] }))
+  assert.equal(globalWarning, ',,,,,,,,,,Catalog lookup failed: no provider registry')
 })
 
 test('usage CSV expands each window into the four numeric columns', () => {

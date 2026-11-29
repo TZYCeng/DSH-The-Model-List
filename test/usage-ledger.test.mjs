@@ -299,7 +299,7 @@ test('the ledger scans incrementally and persists its cache', async (t) => {
       frame(messageEvent({ time: Date.now(), turn: 0, step: 0, input: 11, output: 4 })),
     ]),
   )
-  const file = path.join(home, 'dsh-model-visibility', 'usage-ledger.json')
+  const file = path.join(home, 'dsh-the-model-list', 'usage-ledger.json')
   const ledger = createUsageLedger({ home, file, sessionsRoot: path.join(home, 'sessions') })
   await ledger.rescan()
   const first = ledger.read()
@@ -513,7 +513,7 @@ test('dispose joins the scan and prevents later persistence', async (t) => {
     path.join(sessions, 'session.v4.jsonl.zstd'),
     frame(messageEvent({ time: Date.now(), turn: 0, step: 0, input: 10, output: 5 })),
   )
-  const file = path.join(home, 'dsh-model-visibility', 'usage-ledger.json')
+  const file = path.join(home, 'dsh-the-model-list', 'usage-ledger.json')
   const ledger = createUsageLedger({ home, file, sessionsRoot: path.join(home, 'sessions') })
   const scan = ledger.rescan()
   await ledger.dispose()

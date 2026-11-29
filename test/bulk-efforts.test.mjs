@@ -1,12 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createBulkEffortService } from '../lib/bulk-efforts.js'
+import { PUBLIC_CATALOG_REVISION } from '../lib/learned-catalog.js'
 
 // Entire settings/adapter/config/learned fixture is in memory. Business and
 // discovery APIs deliberately throw if the planner touches them.
 const pub = (id, efforts = ['low','high'], time = 10) => ({ id, type: 'chat', origins: ['public'], publicFacts: {
   publicLookupId: id, reasoning: true, verifiedAt: time, fieldVerifiedAt: { reasoningEfforts: time }, reasoningCatalog: 'models.dev',
   fieldSources: { reasoningEfforts: 'models.dev/models.json' }, reasoningEfforts: efforts.map(id => ({ id })) } })
+const alias = (id, matchedId = 'example/one', efforts = ['high'], time = 10) => ({
+  id, origins: ['public'], publicAlias: true, publicCatalogRevision: PUBLIC_CATALOG_REVISION,
+  publicLookupId: matchedId, reasoning: true, reasoningCatalog: 'models.dev', reasoningEfforts: efforts,
+  verifiedAt: time, fieldVerifiedAt: { reasoningEfforts: time }, input: ['text', 'image'], contextWindow: 99999,
+})
 const route = (...ids) => ({ baseURL: 'https://gateway.invalid/v1', api: 'openai-completions', headers: { guard: 'private-marker' },
   models: ids.map(id => ({ id })) })
 const fixture = (providers = { relay: route('one','two') }) => {
@@ -65,6 +71,68 @@ test('preview is read-only, all confirmed IDs are reviewable, verified writes ar
   const last = f.bulk.disable(); const again = await f.bulk.preview(); assert.equal(again.eligible,0); assert.deepEqual(f.bulk.inspect(),last,'review is not a new receipt'); f.bulk.dispose()
 })
 
+test('reviewed catalog alias adds only mapped levels and identifies the match in its receipt', async () => {
+  const f = fixture({relay:route('one')}); const model = f.providers.relay.models[0]
+  model.reasoningEfforts = { low:'vendor-low', medium:null }
+  f.facts.set('one', alias('one', 'example/one', ['off','low','medium','high','custom']))
+  const preview = f.bulk.preview(); const row = select(preview,'one')
+  assert.equal(row.alias,true); assert.equal(row.matchedId,'example/one'); assert.deepEqual(row.additions,['high'])
+  assert.deepEqual(row.unresolvedEfforts,['off','medium','custom']); assert.equal(f.calls.length,0)
+  f.bulk.reconcile({modelIds:['one'],startedAt:1}); assert.equal(f.calls.length,0)
+  f.bulk.enable({ticket:preview.ticket}); const receipt = select(await f.bulk.whenSettled(),'one')
+  assert.equal(receipt.status,'written'); assert.equal(receipt.alias,true); assert.equal(receipt.matchedId,'example/one')
+  assert.deepEqual(receipt.writtenEfforts,['high']); assert.deepEqual(model.reasoningEfforts,{low:'vendor-low',medium:null,high:'high'})
+  assert.deepEqual(f.calls[0].ops.map(op => op.path.slice(4).join('.')).sort(),
+    ['compat.supportsReasoningEffort','compat.thinkingFormat','reasoningEfforts'])
+})
+
+test('a new, changed or ambiguous alias match never inherits another bulk grant', async () => {
+  const f = fixture({relay:route('one')}); f.bulk.enable({ticket:f.bulk.preview().ticket})
+  f.facts.set('one', alias('one','example/original',['high'],20))
+  f.bulk.reconcile({modelIds:['one'],startedAt:15})
+  assert.equal(select(await f.bulk.whenSettled(),'one').reason,'match-not-reviewed'); assert.equal(f.calls.length,0)
+  f.bulk.disable(); const old = f.bulk.preview()
+  f.facts.set('one', alias('one','example/replacement',['high'],20))
+  assert.throws(() => f.bulk.enable({ticket:old.ticket}),{code:'bulk-efforts/preview-stale'})
+  f.bulk.enable({ticket:f.bulk.preview().ticket}); await f.bulk.whenSettled(); assert.equal(f.calls.length,1)
+  f.facts.set('one', alias('one','example/replacement',['high','low'],30))
+  f.bulk.reconcile({modelIds:['one'],startedAt:29}); await f.bulk.whenSettled(); assert.equal(f.calls.length,2)
+  f.facts.set('one', alias('one','example/unreviewed',['high','max'],40))
+  f.bulk.reconcile({modelIds:['one'],startedAt:39}); const receipt = select(await f.bulk.whenSettled(),'one')
+  assert.equal(f.calls.length,2); assert.equal(receipt.matchedId,'example/replacement'); assert.equal(receipt.authorizationReason,'match-not-reviewed')
+  const duplicate = fixture({relay:route('one'),second:route('one')}); duplicate.facts.set('one', alias('one'))
+  assert.ok(duplicate.bulk.preview().rows.every(row => row.reason === 'reference-mismatch' && !row.authorized))
+})
+
+test('alias changes between confirmation and dispatch cannot write even with identical additions', async () => {
+  const f = fixture({relay:route('one')}); f.facts.set('one',alias('one','example/planned'))
+  f.bulk.enable({ticket:f.bulk.preview().ticket})
+  f.facts.set('one',alias('one','example/unreviewed'))
+  const receipt = select(await f.bulk.whenSettled(),'one')
+  assert.equal(receipt.matchedId,'example/planned'); assert.equal(receipt.reason,'evidence-changed'); assert.equal(f.calls.length,0)
+})
+
+test('alias fallback observes exact vetoes, scope and protocol protections', () => {
+  const f = fixture({relay:route('one')}); const aliasRow = alias('one')
+  const sidecar = { publicLookupId:'example/one', reasoningCatalog:'models.dev', reasoningEfforts:['high'], verifiedAt:20 }
+  const check = {id:'one',origins:['checker'],publicCatalogRevision:PUBLIC_CATALOG_REVISION,publicReasoning:sidecar}
+  for (const [fact, reason] of [
+    [{...aliasRow,legacyPublic:true},'reference-alias'], [{...aliasRow,publicCatalogRevision:0},'reference-alias'],
+    [{...aliasRow,fieldVerifiedAt:{}},'reference-alias'], [{...aliasRow,type:'image'},'non-chat'],
+    [{...check,reasoning:false},'reasoning-disabled'], [{...check,publicReasoning:{...sidecar,verifiedAt:undefined}},'reference-alias'],
+    [{...check,publicFacts:{publicLookupId:'one', reasoning:false}},'reasoning-disabled'],
+  ]) {
+    f.facts.set('one', fact); assert.equal(select(f.bulk.preview(),'one').reason,reason)
+  }
+  f.facts.set('one', check); assert.equal(select(f.bulk.preview(),'one').matchedId,'example/one')
+  f.facts.set('one', {...check, publicFacts:pub('one',['low']).publicFacts})
+  const exact = select(f.bulk.preview(),'one'); assert.equal(exact.alias,undefined); assert.deepEqual(exact.additions,['low'])
+  f.facts.set('one', aliasRow); f.providers.relay.api = 'anthropic-messages'
+  assert.equal(select(f.bulk.preview(),'one').reason,'protocol-unmapped')
+  f.providers.relay.api = 'openai-completions'; f.manual.set('one',{provider:'relay',model:'one',defaultEffort:'low'})
+  assert.equal(select(f.bulk.preview(),'one').reason,'manual-protected'); assert.equal(f.calls.length,0)
+})
+
 test('ticket expiry, stolen/overwritten review, ledger read failure and stale consent never dispatch any edit', () => {
   const f = fixture(); f.facts.set('one', pub('one'))
   const old = f.bulk.preview(); const next = f.bulk.preview(); assert.notEqual(old.ticket,next.ticket)
@@ -92,7 +160,7 @@ test('only currently owned, unique, writable chat records and reliable exact ref
   f.facts.set('pinned',pub('pinned')); f.facts.set('mismatch',{...pub('mismatch'),provider:'other'})
   f.facts.set('alias',{...pub('alias'),publicAlias:true}); f.facts.set('mixed',{id:'mixed',origins:['public','checker'],publicLookupId:'mixed',reasoningCatalog:'models.dev',reasoningEfforts:['high']})
   f.facts.set('uncited',{id:'uncited',origins:['checker'],reasoningEfforts:['high'],evidence:[{url:'https://docs.invalid/x',fields:['reasoning']}]})
-  f.facts.set('cited',{id:'cited',origins:['checker'],reasoning:true,reasoningEfforts:['max'],verifiedAt:18,evidence:[{url:'https://docs.invalid/x',fields:['reasoningEfforts']}]})
+  f.facts.set('cited',{id:'cited',provider:'relay',origins:['checker'],reasoning:true,reasoningEfforts:['max'],verifiedAt:18,evidence:[{url:'https://docs.invalid/x',fields:['reasoningEfforts']}]})
   f.facts.set('learned-manual',{...pub('learned-manual'),origins:['manual','public'],manualFields:['reasoningEfforts']})
   f.directory=f.llm.listConfigurableProviders().map(row => ({...row, declared:row.provider!=='native'})); f.adapters.delete('foreign')
   const preview=f.bulk.preview(); assert.equal(preview.eligible,2)
@@ -170,4 +238,24 @@ test('a fulfilled but unapplied/reordered/concurrently edited mutation is never 
     f.bulk.disable(); const again = f.bulk.preview()
     assert.equal(select(again,'one').authorized,false); assert.equal(select(again,'one').reason,'prior-write-unverified')
   }
+})
+
+test('bulk requires a current proven route for checker ladders and does not give old mixed rows checker authority', () => {
+  const f = fixture({ relay: route('one') })
+  const check = { id: 'one', origins: ['checker'], reasoningEfforts: ['high'], verifiedAt: 30,
+    fieldVerifiedAt: { reasoningEfforts: 10 }, evidence: [{ url: 'https://docs.invalid/checker', fields: ['reasoningEfforts'] }] }
+  f.facts.set('one', check)
+  assert.equal(select(f.bulk.preview(), 'one').verifiedAt, 10)
+  f.adapters.set('unlisted', { adapter: {} })
+  assert.equal(select(f.bulk.preview(), 'one').reason, 'reference-mismatch')
+  check.provider = 'relay'
+  check.legacyRouteScope = true
+  assert.equal(select(f.bulk.preview(), 'one').reason, 'reference-mismatch')
+  check.legacyRouteScope = false
+  check.origins = ['public', 'checker']
+  assert.equal(select(f.bulk.preview(), 'one').reason, 'awaiting-evidence')
+  check.checkerFields = ['reasoningEfforts']
+  assert.equal(select(f.bulk.preview(), 'one').source, 'checker')
+  f.facts.set('one', pub('one'))
+  assert.equal(select(f.bulk.preview(), 'one').source, 'models.dev/models.json')
 })
