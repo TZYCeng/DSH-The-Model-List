@@ -49,8 +49,24 @@ jobs:
           mkdir dist
           npm pack --json --ignore-scripts --pack-destination dist > "$RUNNER_TEMP/package.json"
           node scripts/check-package.mjs "$RUNNER_TEMP/package.json"
+          version='${{ steps.metadata.outputs.version }}'
+          archive="dsh-the-model-list-$version.tgz"
+          if registry_integrity=$(npm view "dsh-the-model-list@$version" dist.integrity --registry=https://registry.npmjs.org); then
+            comparison=$(mktemp -d)
+            mkdir "$comparison/registry" "$comparison/npm" "$comparison/git"
+            npm pack "dsh-the-model-list@$version" --ignore-scripts --pack-destination "$comparison/registry" --registry=https://registry.npmjs.org
+            registry_archive="$comparison/registry/$archive"
+            actual="sha512-$(openssl dgst -sha512 -binary "$registry_archive" | openssl base64 -A)"
+            test -n "$registry_integrity" && test "$actual" = "$registry_integrity"
+            tar -xzf "$registry_archive" -C "$comparison/npm"
+            tar -xzf "dist/$archive" -C "$comparison/git"
+            # A manual publish from Windows may differ in CRLF without changing source.
+            # Verify every unpacked file before adopting the registry archive.
+            git diff --no-index --ignore-cr-at-eol --exit-code -- "$comparison/git" "$comparison/npm"
+            cp "$registry_archive" "dist/$archive"
+          fi
           cd dist
-          sha256sum ./*.tgz > SHA256SUMS.txt
+          sha256sum "./$archive" > SHA256SUMS.txt
       - uses: actions/upload-artifact@v6
         with:
           name: release-package
