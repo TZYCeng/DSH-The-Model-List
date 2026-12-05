@@ -1,9 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Model visibility">
-  <rect width="64" height="64" rx="14" fill="#247bbf"/>
-  <rect x="10" y="15" width="44" height="11" rx="5.5" fill="#ffffff" fill-opacity="0.28"/>
-  <rect x="15" y="19" width="14" height="3" rx="1.5" fill="#ffffff"/>
-  <circle cx="46" cy="20.5" r="4.5" fill="#ffffff"/>
-  <rect x="10" y="38" width="44" height="11" rx="5.5" fill="#ffffff" fill-opacity="0.16"/>
-  <rect x="35" y="42" width="14" height="3" rx="1.5" fill="#ffffff" fill-opacity="0.55"/>
-  <circle cx="18" cy="43.5" r="4.5" fill="#ffffff" fill-opacity="0.55"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="The Model List">
+  <defs>
+    <linearGradient id="tml-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#16233a"/>
+      <stop offset="0.55" stop-color="#0e1626"/>
+      <stop offset="1" stop-color="#090d16"/>
+    </linearGradient>
+    <linearGradient id="tml-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#58a6ff"/>
+      <stop offset="0.55" stop-color="#8fb2e8"/>
+      <stop offset="1" stop-color="#d4e05a"/>
+    </linearGradient>
+    <linearGradient id="tml-hl" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e2ec6e"/>
+      <stop offset="1" stop-color="#c3d24e"/>
+    </linearGradient>
+    <radialGradient id="tml-sheen" cx="0.24" cy="0.14" r="0.95">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.13"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 底板 -->
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="url(#tml-bg)"/>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="url(#tml-sheen)"/>
+  <rect x="1.6" y="1.6" width="60.8" height="60.8" rx="14.4" fill="none" stroke="url(#tml-rim)" stroke-width="1.4" stroke-opacity="0.62"/>
+
+  <!-- 第 1 行：普通条目 -->
+  <rect x="12.5" y="14.5" width="39" height="9.5" rx="4.75" fill="#ffffff" fill-opacity="0.17"/>
+  <rect x="17" y="18.1" width="13" height="2.3" rx="1.15" fill="#ffffff" fill-opacity="0.62"/>
+  <circle cx="45.6" cy="19.25" r="2.5" fill="#ffffff" fill-opacity="0.42"/>
+
+  <!-- 第 2 行：已核验 / 选中（高亮） -->
+  <rect x="12.5" y="27.25" width="39" height="9.5" rx="4.75" fill="url(#tml-hl)"/>
+  <rect x="17" y="30.85" width="15" height="2.3" rx="1.15" fill="#0c111b" fill-opacity="0.82"/>
+  <path d="M43.4 32.1l1.85 1.9 3.5-3.75" fill="none" stroke="#0c111b" stroke-opacity="0.88" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- 第 3 行：隐藏条目 -->
+  <rect x="12.5" y="40" width="39" height="9.5" rx="4.75" fill="#ffffff" fill-opacity="0.10"/>
+  <rect x="17" y="43.6" width="9" height="2.3" rx="1.15" fill="#ffffff" fill-opacity="0.32"/>
+  <circle cx="45.6" cy="44.75" r="2.5" fill="#ffffff" fill-opacity="0.22"/>
 </svg>
