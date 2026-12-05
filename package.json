@@ -1,6 +1,6 @@
 {
   "name": "dsh-the-model-list",
-  "version": "2.0.1",
+  "version": "3.0.0",
   "type": "module",
   "engines": {
     "node": ">=24",
@@ -35,8 +35,7 @@
     "response-host.js",
     "locale/relay/*.json",
     "locale/response/*.json",
-    "THIRD-PARTY-NOTICES.md",
-    "licenses"
+    "THIRD-PARTY-NOTICES.md"
   ],
   "scripts": {
     "test": "node --import ./test/setup.mjs --test test/*.test.mjs",
@@ -72,7 +71,7 @@
     "model-selector",
     "model-visibility",
     "anthropic-messages",
-    "token-usage",
+    "csv-export",
     "llm"
   ],
   "author": "TZYCeng",

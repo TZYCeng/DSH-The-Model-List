@@ -22,7 +22,7 @@ test('simple keys are unchanged; exact route tags are injective and disjoint fro
     assert.deepEqual(routeFields(keys[i]), [r.provider, r.model]);
     if ([r.provider, r.model].some(x => x.includes('/'))) assert.equal(keys[i].includes('/'), false)
   }
-  assert.equal(routeFields('a/b/c'), null, 'unattributable old usage rows must not be split')
+  assert.equal(routeFields('a/b/c'), null, 'ambiguous legacy route keys must not be split')
 })
 
 test('old slash blankets retain all baseline routes even across partial catalogs; current selection alone is retained', () => {

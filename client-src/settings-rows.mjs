@@ -31,10 +31,10 @@ function ModelRowsFacts({ model, t, onClose }) {
 }
 
 /** Return host elements (not an intermediate component) so the page can interleave its single keyed editor with these rows. */
-function modelRow({ model, group, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, edit, toggle, facts, showFacts, editorId, t }) {
+function modelRow({ model, group, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t }) {
   const tags = capabilityTags(model, t)
   const kind = kindOf(model)
-  const tinted = ['image', 'video', 'embedding', 'rerank', 'audio', 'classifier', 'translation'].includes(kind)
+  const tinted = ['image', 'video', 'embedding', 'rerank', 'audio', 'classifier', 'translation', 'decision'].includes(kind)
   return h('div', { key: 'row:' + rowId, className: 'mvp_modelBlock' },
     h('div', { className: 'mvp_row' + (isGenerationKind(kind) ? ' mvp_row--gen' : '') + (shown ? '' : ' mvp_row--off') + (tinted ? ' mvp_row--kind-' + kind : '') },
       h('div', { className: 'mvp_rowText' },
@@ -48,7 +48,7 @@ function modelRow({ model, group, rowId, shown, isEditing, canOpenEditor, expose
         ),
       ),
       h('div', { className: 'mvp_rowActions' },
-        exposeEditor ? h('button', { type: 'button', className: 'mvp_button mvp_editButton', 'aria-expanded': isEditing,
+        exposeEditor ? h('button', { type: 'button', className: 'mvp_button mvp_editButton', ref: isEditing ? editRef : undefined, 'aria-expanded': isEditing,
           'aria-controls': isEditing ? editorId : undefined, 'aria-label': t('row.edit') + ': ' + (model.name || model.id),
           title: t(canOpenEditor || isEditing ? 'row.editTitle' : 'override.listNotReady'), disabled: editDisabled || (!canOpenEditor && !isEditing), onClick: edit,
         }, t('row.edit')) : null,

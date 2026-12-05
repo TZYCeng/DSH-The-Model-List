@@ -115,7 +115,6 @@ function createHarness() {
   const route = {
     models: null,
     overrides: null,
-    usage: null,
     export: null,
     verify: null,
     diagnostics: null,
@@ -167,6 +166,34 @@ function createHarness() {
     },
   }
 }
+
+test('Host omits the usage route and only exports the model catalog as CSV', async () => {
+  resetShadowStore()
+  const harness = createHarness()
+  apply(harness.ctx, { hidden: ['relay/mystery-model'], probe: false })
+  const base = 'http://local/api/dsh-the-model-list'
+
+  assert.equal(Object.hasOwn(harness.route, 'usage'), false)
+  const download = (query) => harness.route.export.fetch(new Request(`${base}/export${query}`))
+  for (const query of ['?type=usage', '']) {
+    const response = await download(query)
+    assert.equal(response.status, 400)
+    assert.equal((await response.json()).error.code, 'export/type')
+  }
+  assert.equal(harness.resolveCalls(), 0, 'an unsupported export must not read the catalog')
+
+  const csv = await download('?type=models')
+  assert.equal(csv.status, 200)
+  assert.equal(csv.headers.get('content-type'), 'text/csv; charset=utf-8')
+  assert.match(csv.headers.get('content-disposition'), /^attachment; filename="the-model-list-models-\d{4}-\d{2}-\d{2}\.csv"$/)
+  const body = await csv.text()
+  assert.match(body, /^provider,model,hidden,/)
+  assert.match(body, /^relay,mystery-model,1,chat,/m)
+
+  const catalog = await (await harness.route.models.fetch(new Request(`${base}/models`))).json()
+  assert.ok(catalog.value.learned.features.includes('verify'))
+  assert.ok(!catalog.value.learned.features.includes('usage'))
+})
 
 test('management routes refuse stale or unidentified cancellations and known non-chat checkers', async () => {
   resetShadowStore()
@@ -290,6 +317,33 @@ test('the override route persists manual capabilities without changing request i
   assert.equal(removed.ok, true)
   assert.deepEqual(removed.value.overrides, [])
   assert.deepEqual(harness.adapter.modelOf(harness.adapter.current(), 'relay', 'mystery-model').input, ['text'])
+})
+
+test('manual classification updates the catalog and CSV, and automatic clears only the kind', async () => {
+  resetShadowStore()
+  const harness = createHarness()
+  apply(harness.ctx, { hidden: { get: () => [] }, probe: false })
+  const base = 'http://local/api/dsh-the-model-list'
+  const identity = { provider: 'relay', model: 'mystery-model' }
+  const save = async body => (await (await harness.route.overrides.fetch(new Request(base + '/overrides', {
+    method: 'POST', body: JSON.stringify({ ...identity, applyToProvider: false, ...body }),
+  }))).json()).value
+  const listed = async () => {
+    const reply = await (await harness.route.models.fetch(new Request(base + '/models'))).json()
+    return reply.value.groups[0].models.find(model => model.id === identity.model)
+  }
+  const saved = await save({ kind: 'decision', contextWindow: 2048, expectedRevision: null })
+  assert.equal(saved.overrides[0].kind, 'decision')
+  assert.equal((await listed()).fieldEvidence.kind.source, 'manual')
+  assert.equal((await listed()).kind, 'decision')
+  assert.match(await (await harness.route.export.fetch(new Request(base + '/export?type=models'))).text(), /^relay,mystery-model,0,decision,/m)
+
+  const reset = await save({ contextWindow: 2048, expectedRevision: saved.revisions[0].revision })
+  assert.equal(reset.overrides[0].kind, undefined)
+  const automatic = await listed()
+  assert.equal(automatic.kind, 'chat')
+  assert.equal(automatic.contextWindow, 2048)
+  assert.equal(harness.settings.calls.length, 0)
 })
 
 test('a manual override is written through to the provider settings', async () => {

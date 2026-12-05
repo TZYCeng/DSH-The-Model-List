@@ -11,6 +11,7 @@ import * as diagnosticEvents from '../client-src/diagnostic-events.mjs'
 const DICT = { en: { ...BASE.en, ...CHECKER_EN }, zh: { ...BASE.zh, ...CHECKER_ZH } }
 import * as pure from '../client-src/pure.mjs'
 import * as format from '../client-src/format.mjs'
+import * as modelKinds from '../client-src/model-kinds.mjs'
 import * as constants from '../client-src/constants.mjs'
 import * as catalogStore from '../client-src/catalog-store.mjs'
 
@@ -708,69 +709,6 @@ test('receipts are inspectable in bounded pages without conflating same-name mod
   assert.equal(p.findAll(n => n.type === 'li').length, 43); assert.match(p.text(), /Provider: p42.*Model: same/)
 })
 
-function renderUsage(state, fetch) {
-  let cursor = 0
-  const slots = []
-  const React = {
-    createElement: (type, props, ...children) => ({ type, props: { ...props, children: children.flat(Infinity) } }),
-    useState(initial) {
-      const index = cursor++
-      if (!(index in slots)) slots[index] = initial
-      return [slots[index], (value) => { slots[index] = value }]
-    },
-    useRef(initial) { return slots[cursor++] ??= { current: initial } },
-    useEffect: () => {},
-  }
-  const modules = { react: React, constants, pure, hooks: { useSource: () => state } }
-  const { UsageToolbar } = loadComponent('usage-view', (name) => modules[name], {}, { fetch, AbortSignal, AbortController, setTimeout, clearTimeout })
-  const t = (key, params) => DICT.en[key].replace(/\{(\w+)\}/g, (_, name) => params[name])
-  return () => {
-    cursor = 0
-    const tree = UsageToolbar({ usage: { getSnapshot: () => state, subscribe: () => () => {} }, t, features: ['usage'] })
-    const elements = []
-    const visit = (node) => {
-      if (node && typeof node === 'object' && node.props) {
-        elements.push(node)
-        node.props.children.forEach(visit)
-      }
-    }
-    visit(tree)
-    return elements
-  }
-}
-
-test('usage distinguishes absent or cold data, measured zero, and scan errors', () => {
-  const state = { snapshot: null, error: null }
-  const render = renderUsage(state)
-  const values = () => render().filter((node) => node.props.className === 'mvp_statValue').map((node) => node.props.children[0])
-  assert.deepEqual(values(), ['—', '—', '—', '—'])
-  state.snapshot = { ranges: { today: [0, 0, 0, 0] }, computing: true }
-  assert.deepEqual(values(), ['—', '—', '—', '—'])
-  assert.ok(render().some((node) => node.props.role === 'status' && node.props.children.some(child => child?.props?.children.includes('scanning…'))))
-  state.snapshot.computing = false
-  assert.deepEqual(values(), ['0', '—', '—', '—'])
-  state.snapshot.error = 'could not read one log'
-  assert.deepEqual(values(), ['—', '—', '—', '—'])
-  assert.ok(render().some((node) => node.props.role === 'status' && node.props.title?.includes('one log')))
-})
-
-test('cold export shows progress and displays a same-origin CSV request failure', async () => {
-  const reply = Promise.withResolvers()
-  const calls = []
-  const render = renderUsage({ snapshot: null, error: null }, (url, init) => { calls.push({ url, init }); return reply.promise })
-  const button = render().find((node) => node.props.children[0] === 'Usage CSV')
-  button.props.onClick()
-  assert.match(calls[0].url, /\/export\?type=usage$/)
-  assert.equal(calls[0].init.credentials, 'same-origin')
-  assert.ok(render().some((node) => node.props.role === 'status' && node.props.title?.includes('preparing')))
-  reply.resolve(Response.json({ error: { message: 'scan failed' } }, { status: 500 }))
-  await new Promise(setImmediate)
-  const failed = render()
-  assert.ok(failed.some((node) => node.props.role === 'status' && node.props.title?.includes('scan failed')))
-  assert.equal(failed.find((node) => node.props.children[0] === 'Usage CSV').props.disabled, false)
-})
-
-
 test('override editor saves the captured revision and preserves untouched fields and ladder order', () => {
   const slots = []
   const saves = []
@@ -786,7 +724,7 @@ test('override editor saves the captured revision and preserves untouched fields
     useId: () => `test-id-${cursor++}`,
     useEffect: () => {},
   }
-  const modules = { react: React, format, 'diagnostic-events': diagnosticEvents }
+  const modules = { react: React, format, 'model-kinds': modelKinds, 'diagnostic-events': diagnosticEvents }
   const { ModelOverrideEditor } = loadComponent('override-editor', (name) => modules[name], {})
   const entry = { provider: 'relay', model: 'org/model', kind: 'chat', contextWindow: 32_000,
     input: ['image', 'text'], efforts: [{ id: 'custom' }, { id: 'high' }, { id: 'low' }], defaultEffort: 'high' }

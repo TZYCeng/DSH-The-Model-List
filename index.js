@@ -1,8 +1,8 @@
 /**
  * Host half of the the-model-list plugin.
  *
- * Wires the directory, verifier, guarded reasoning operations, diagnostics and
- * usage ledger. Visibility preferences have two additional lifecycle rules:
+ * Wires the directory, verifier, guarded reasoning operations and diagnostics.
+ * Visibility preferences have two additional lifecycle rules:
  *
  * 1. Own the `the-model-list` settings namespace: `hidden` is a volatile
  *    Config field, so the Host settings document persists the browser's choices
@@ -23,7 +23,6 @@
  * @module index.js
  */
 import fs from 'node:fs'
-import path from 'node:path'
 import z from '@deepseek-ai/schemastery'
 
 import { createModelInfoService } from './lib/model-info.js'
@@ -31,16 +30,20 @@ import { createLearnedCatalog } from './lib/learned-catalog.js'
 import { createOverrideStore } from './lib/model-overrides.js'
 import { createCapabilityVerifier } from './lib/check-catalog.js'
 import { createCheckerSearchBridge } from './lib/checker-search-bridge.js'
-import { createUsageLedger } from './lib/usage-ledger.js'
 import { createProviderProbe, readProviderProfiles } from './lib/provider-probe.js'
 import { registerCoreRoutes } from './lib/host-routes.js'
 import { registerSupportRoutes, wrapConnection } from './lib/host-http.js'
 import { createDebugTrace } from './lib/debug-trace.js'
 import { createVersionInfo } from './lib/version-info.js'
 import { createBulkEffortService } from './lib/bulk-efforts.js'
-import { profileDataFile, storageRoot } from './lib/profile-store.js'
+import { profileDataFile } from './lib/profile-store.js'
 import { withStoreLock } from './lib/store-lock.js'
 import { registerVisibilityRoute } from './lib/visibility-route.js'
+import { COMMAND_MODE_FIELD, registerCommandModePrompt, registerCommandModeRoute } from './lib/command-mode.js'
+import {
+  MAX_SUBAGENT_DESCRIPTION_LENGTH, MAX_SUBAGENT_DESCRIPTIONS, MAX_SUBAGENT_PROVIDER_LENGTH, MAX_SUBAGENT_MODEL_LENGTH,
+  SUBAGENT_DESCRIPTION_FIELDS, registerSubagentDescriptionsRoute, registerSubagentDescriptionHook, registerSubagentDescriptionPrompt,
+} from './lib/subagent-descriptions.js'
 
 /** Settings namespace this entry owns; also the loader row id. */
 const ENTRY = 'the-model-list'
@@ -96,6 +99,14 @@ const RESTORED = readStored()
 /** Model keys the composer must stop offering, in the order they were hidden. */
 export const Config = z.object({
   hidden: z.array(z.string()).default(RESTORED).volatile(),
+  [COMMAND_MODE_FIELD]: z.boolean().default(false).volatile(),
+  [SUBAGENT_DESCRIPTION_FIELDS.enabled]: z.boolean().default(false).volatile(),
+  [SUBAGENT_DESCRIPTION_FIELDS.injectIntoPrompt]: z.boolean().default(false).volatile(),
+  [SUBAGENT_DESCRIPTION_FIELDS.entries]: z.array(z.object({
+    provider: z.string().min(1).max(MAX_SUBAGENT_PROVIDER_LENGTH).required(),
+    model: z.string().min(1).max(MAX_SUBAGENT_MODEL_LENGTH).required(),
+    description: z.string().min(1).max(MAX_SUBAGENT_DESCRIPTION_LENGTH).required(),
+  })).max(MAX_SUBAGENT_DESCRIPTIONS).default([]).volatile(),
   /** Probe relay endpoints for capability metadata (set THE_MODEL_LIST_PROBE=0 to disable). */
   probe: z.boolean().default(true),
 })
@@ -108,6 +119,24 @@ export const Config = z.object({
 export function apply(ctx, config) {
   ctx.inject(['settings'], (child) => {
     child.effect(() => child.settings.configure({ auto: false }, ctx.fiber))
+  })
+  const optedIn = field => {
+    const value = config?.[field]
+    return (typeof value?.get === 'function' ? value.get() : value) === true
+  }
+  ctx.inject(['systemPrompt'], scope => {
+    registerCommandModePrompt(scope, () => optedIn(COMMAND_MODE_FIELD))
+  })
+  const descriptionServices = scope => ({
+    getSettings: () => scope.settings, namespace: ENTRY, tools: scope.tools, sessionProjections: scope.sessionProjections,
+  })
+  ctx.inject(['settings', 'tools', 'sessionProjections'], (scope) => {
+    registerSubagentDescriptionHook(scope, { ...descriptionServices(scope), isSharingEnabled: () => optedIn(SUBAGENT_DESCRIPTION_FIELDS.enabled) })
+  })
+  ctx.inject(['settings', 'tools', 'sessionProjections', 'systemPrompt'], (scope) => {
+    registerSubagentDescriptionPrompt(scope, {
+      ...descriptionServices(scope), isPromptEnabled: () => optedIn(SUBAGENT_DESCRIPTION_FIELDS.injectIntoPrompt),
+    })
   })
 
   const logger = ctx.logger ?? console
@@ -267,31 +296,21 @@ export function apply(ctx, config) {
       context: () => ({ ...localEnrichment(), overrides, learned: learnedService }),
     })
 
-    // Token-usage ledger behind the page's stats strip: session logs are read
-    // incrementally in a background pass, the check sweep records its own
-    // spend into the same buckets.
-    const usageLedger = createUsageLedger({ logger, trace, sessionPersistence: scope.get?.('sessionPersistence'),
-      getPreferredUsageSource: () => scope.get?.('modelListUsageSource'),
-      file: profileDataFile('usage-ledger.json', { importLegacy: false }), legacyFile: path.join(storageRoot().legacy, 'usage-ledger.json') })
-    let lastRescanAt = -Infinity
-    const nowMs = () => Date.now()
-    const maybeRescan = () => {
-      if (usageLedger.isScanning()) return
-      if (nowMs() - lastRescanAt < 60_000) return
-      lastRescanAt = nowMs()
-      usageLedger.rescan().catch(() => {})
-    }
-
     const refreshAfterWrite = () => {
       clearFallbackProfiles()
       probe?.noteSettingsChanged()
       service.invalidate()
     }
-    const versions = createVersionInfo({ trace })
+    const versions = createVersionInfo()
     const bulk = createBulkEffortService({ settings, llm: scope.llm, configEditor, learned: learnedService,
       overrides, readCatalog: service.peek, onApplied: refreshAfterWrite, trace })
     const traced = wrapConnection(connection, trace)
     registerVisibilityRoute(scope, { connection: traced, settings, namespace: ENTRY })
+    registerCommandModeRoute(scope, { connection: traced, namespace: ENTRY, getSettings: () => scope.get?.('settings') })
+    registerSubagentDescriptionsRoute(scope, {
+      connection: traced, namespace: ENTRY, getEntry: () => ctx.fiber?.entry,
+      getSettings: () => scope.get?.('settings'), getConfigEditor: () => scope.get?.('configEditor'),
+    })
     registerSupportRoutes(scope, { connection: traced, diagnostics, versions, bulk })
     // The online capability verifier: the user's chosen checker model plus
     // public directories fill the learned snapshot and (optionally) write
@@ -311,7 +330,6 @@ export function apply(ctx, config) {
         getSettings: () => scope.get?.('settings'),
       }),
       learned: learnedService,
-      ledger: usageLedger,
       logger,
       onApplied: refreshAfterWrite,
     })
@@ -320,14 +338,12 @@ export function apply(ctx, config) {
         // Stop new bulk dispatches before waiting on workers.
         bulk.dispose()
         versions.dispose()
-        const stopping = [probe?.dispose?.(), service.dispose?.(), verifier.dispose()]
-        try { await Promise.allSettled(stopping) } finally { await usageLedger.dispose() }
+        await Promise.allSettled([probe?.dispose?.(), service.dispose?.(), verifier.dispose()])
       },
-      'the-model-list: verifier and usage ledger',
+      'the-model-list: catalog and verifier cleanup',
     )
     registerCoreRoutes(scope, { connection: traced, service, probe, clearFallbackProfiles, overrides, learnedService,
-      usageLedger, maybeRescan, resetRescan: () => { lastRescanAt = -Infinity }, verifier,
-      settings, configEditor, logger, liveList, trace })
+      verifier, settings, configEditor, logger, liveList, trace })
 
     // A route/credential change invalidates both the capability cache and (when
     // it actually changed routing facts) the relay-probe cache. Ordinary

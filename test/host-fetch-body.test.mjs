@@ -24,12 +24,11 @@ test('every bodyless GET in the v1.16 exact routes uses buffered mode and reache
   registerSupportRoutes({ effect: fn => fn() }, deps)
   const service = { invalidate(){}, read: async () => ({groups:[],failures:[]}) }
   const overrideStore = { invalidate(){}, read:()=>({overrides:[],revisions:[]}) }
-  const usage = { read:()=>({ranges:{}}) }
   const verifier = { snapshot:()=>({phase:'idle'}), cancel:()=>({cancelled:false}), isRunning:()=>false, start:async()=>({}) }
   registerCoreRoutes({ effect: fn => fn() }, { connection:register, service, probe:null, clearFallbackProfiles(){}, overrides:overrideStore,
-    learnedService:{ invalidate(){}, meta:()=>({}), assertReadable(){}, getExact:()=>undefined }, imageInput:{refresh(){}}, usageLedger:usage,
-    maybeRescan(){}, resetRescan(){}, verifier, settings:{}, configEditor:{}, logger:{warn(){}}, liveList:()=>[], trace:()=>{} })
-  for (const name of ['version','diagnostics','bulk-efforts','models','overrides','usage','verify']) {
+    learnedService:{ invalidate(){}, meta:()=>({}), assertReadable(){}, getExact:()=>undefined }, imageInput:{refresh(){}},
+    verifier, settings:{}, configEditor:{}, logger:{warn(){}}, liveList:()=>[], trace:()=>{} })
+  for (const name of ['version','diagnostics','bulk-efforts','models','overrides','verify']) {
     const route=routes.get(name); assert.ok(route,name); assert.equal(route.requestBody,'buffered',name)
     const result=await bridge(route,'GET')
     assert.equal(result.status,200,name);assert.equal(result.handlerCalled,true,name)

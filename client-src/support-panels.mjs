@@ -77,17 +77,37 @@ export function DebugPanel({ t, features }) {
       h('div', { className: 'mvp_supportLine' }, button(t('support.copy'), copy, !entries.length), button(t('support.clear'), () => { setCopied(null); void s.call('diagnostics', { action: 'clear' }) }, !entries.length || s.busy), copied ? h('span', { role: 'status' }, t(copied)) : null)) : null)
 }
 
+function versionCheckLabel(state, t) {
+  if (state.busy) return t('support.checking')
+  const data = state.data
+  if (!state.error && !data) return null
+  if (!state.error && typeof data?.latest === 'string') {
+    const args = { version: data.latest }
+    if (data.comparison === 'up-to-date') return t('support.upToDate', args)
+    if (data.comparison === 'local-newer') return t('support.localNewer', args)
+    if (data.comparison === 'update-available') return t('support.updateAvailable', args)
+  }
+  return t(!state.error && data?.error === 'timeout' ? 'support.checkTimeout' : 'support.checkFailed')
+}
+
 export function AboutPanel({ t, features }) {
   const supported = has(features, 'versionInfo')
+  const canCheck = supported && has(features, 'versionCheck')
   const [open, setOpen] = React.useState(false)
   const s = useSupportRequest(supported)
+  const check = useSupportRequest(canCheck)
   React.useEffect(() => { if (open && supported) void s.call('version') }, [open, supported])
-  const current = typeof s.data?.current === 'string' ? s.data.current : null
+  const current = s.data?.current ?? check.data?.current
+  const updateAvailable = !check.busy && !check.error && check.data?.comparison === 'update-available'
   return h('details', { className: 'mvp_support mvp_supportAbout', open, onToggle: e => setOpen(e.currentTarget.open) },
     h('summary', null, t('support.about')), h('style', null, aboutCss), open ? h('div', { className: 'mvp_supportResult' },
-      supported ? h('div', { className: 'mvp_supportLine', role: 'status' },
-        h('span', null, t('support.current') + ': ' + (current ?? '—')),
-        s.error ? h('small', { role: 'alert' }, t('support.error')) : null) : h('p', null, t('support.old')),
+      supported ? h('div', { className: 'mvp_supportLine' },
+        h('span', null, t('support.current') + ': ' + (typeof current === 'string' ? current : '—')),
+        canCheck ? button(t('support.check'), () => { if (check.idle()) void check.call('version?check=1') }, check.busy) : null,
+        s.error && typeof current !== 'string' ? h('small', { role: 'alert' }, t('support.error')) : null) : h('p', null, t('support.old')),
+      canCheck ? h('div', { className: 'mvp_supportLine' },
+        h('span', { role: 'status' }, versionCheckLabel(check, t)),
+        updateAvailable ? externalLink(PROJECT_URL + '/releases', t('support.releases')) : null) : null,
       h('p', null, externalLink(PROJECT_URL, t('support.successor'))),
       h('p', null, externalLink(PROJECT_URL, t('support.star'))),
       h('p', null, externalLink(PROJECT_URL + '/issues', t('support.issues')))) : null)

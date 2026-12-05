@@ -331,12 +331,99 @@ window.__ModuleLoader__.load({
     const emptySnapshot = () => ({ status: 'idle', snapshot: null, error: null, pending: false })
     const snapshotOf = (value) => ({ status: 'ready', snapshot: value })
 
-    function createUsageApi(options) {
-      const store = mirror({ name: 'usage', initial: emptySnapshot(), timeoutMs: options?.timeoutMs,
-        read: async (signal) => snapshotOf(await request('/usage', signal)),
-        cadence: (state) => state.snapshot?.computing ? 3_000 : 30_000,
-      })
-      return { ...store, refresh: () => store.load() }
+    function createSubagentDescriptionsApi(options) {
+      const initial = emptySnapshot()
+      const path = '/subagent-descriptions'
+      const isRevision = value => Number.isSafeInteger(value) && value >= 0
+      const changed = () => Object.assign(new Error('The subagent settings changed.'), { status: 409 })
+      const decode = value => {
+        if (typeof value.instance !== 'string' || !value.instance || !isRevision(value.revision) ||
+            (value.nativeRevision !== null && !isRevision(value.nativeRevision)) || !Array.isArray(value.routes) ||
+            !['writable', 'enabled', 'nativeAvailable', 'nativeEnabled'].every(key => typeof value[key] === 'boolean') ||
+            (Object.hasOwn(value, 'injectIntoPrompt') && typeof value.injectIntoPrompt !== 'boolean')) {
+          throw new Error('Malformed subagent settings.')
+        }
+        const retained = value.retained ?? []
+        if (!Array.isArray(retained)) throw new Error('Malformed retained notes.')
+        const ids = new Set()
+        for (const route of [...value.routes, ...retained]) {
+          if (typeof route?.provider !== 'string' || !route.provider || typeof route.model !== 'string' || !route.model ||
+              typeof route.description !== 'string') throw new Error('Malformed subagent model.')
+          const id = overrideIdentity(route.provider, route.model)
+          if (ids.has(id)) throw new Error('Duplicate subagent model.')
+          ids.add(id)
+        }
+        return snapshotOf({ ...value, retained })
+      }
+      const store = mirror({ name: 'subagent-descriptions', initial, timeoutMs: options?.timeoutMs,
+        warnOnLost: action => action === 'save', read: async signal => decode(await request(path, signal)) })
+
+      return { ...store, async save(patch, displayed) {
+        const state = store.getSnapshot()
+        const current = state.snapshot
+        if (state.epoch !== displayed?.epoch || !current || current.instance !== displayed.snapshot?.instance ||
+            current.revision !== displayed.snapshot?.revision || current.nativeRevision !== displayed.snapshot?.nativeRevision) throw changed()
+        if (state.status !== 'ready' || state.refreshing || state.pending || !current.writable) throw new Error('Subagent settings are not ready.')
+        const { instance, revision: expectedRevision, nativeRevision: expectedNativeRevision } = current
+        const payload = { ...patch, instance, expectedRevision, expectedNativeRevision }
+        try {
+          return await store.mutate('save', signal => request(path, signal, payload), value => {
+            const next = decode(value)
+            const selected = new Map(value.routes.map(row => [overrideIdentity(row.provider, row.model), row.description]))
+            const retained = new Set(next.snapshot.retained.map(row => overrideIdentity(row.provider, row.model)))
+            if (value.instance !== instance || value.revision < expectedRevision || value.nativeRevision !== expectedNativeRevision ||
+                (typeof patch.enabled === 'boolean' && value.enabled !== patch.enabled) ||
+                (typeof patch.injectIntoPrompt === 'boolean' && value.injectIntoPrompt !== patch.injectIntoPrompt) || patch.edits?.some(row => {
+                  const key = overrideIdentity(row.provider, row.model)
+                  if (selected.has(key)) return selected.get(key) !== row.description
+                  return row.description !== '' || retained.has(key) || !current.retained.some(note => overrideIdentity(note.provider, note.model) === key)
+                })) {
+              throw new Error('Unconfirmed subagent settings receipt.')
+            }
+            return next
+          }, error => ({ ...store.getSnapshot(), status: 'error', error: failureText(error) }))
+        } catch (error) {
+          if (store.getSnapshot().epoch === state.epoch) {
+            void store.invalidate({ reset: error?.code === 'subagent-descriptions/instance' })
+          }
+          throw error
+        }
+      } }
+    }
+
+    function createCommandModeApi() {
+      const path = '/command-mode'
+      const decode = value => {
+        if (typeof value.instance !== 'string' || !value.instance || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+          typeof value.enabled !== 'boolean' || typeof value.writable !== 'boolean') throw new Error('Malformed command mode settings.')
+        return snapshotOf(value)
+      }
+      const store = mirror({ name: 'command-mode', initial: emptySnapshot(), warnOnLost: () => true,
+        read: async signal => decode(await request(path, signal)) })
+
+      return { ...store, async save(enabled, displayed) {
+        const state = store.getSnapshot()
+        const current = state.snapshot
+        if (state.status !== 'ready' || state.pending || state.refreshing || !current?.writable) return false
+        if (typeof enabled !== 'boolean' || state.epoch !== displayed?.epoch || current.instance !== displayed.snapshot?.instance ||
+            current.revision !== displayed.snapshot?.revision) return false
+        const { instance, revision: expectedRevision } = current
+        try {
+          await store.mutate('save', signal => request(path, signal, { instance, expectedRevision, enabled }), value => {
+            const next = decode(value)
+            if (value.instance !== instance || value.revision < expectedRevision || value.enabled !== enabled) {
+              throw new Error('Unconfirmed command mode settings receipt.')
+            }
+            return next
+          }, error => ({ ...store.getSnapshot(), error: failureText(error) }))
+          return true
+        } catch (error) {
+          if (store.getSnapshot().epoch === state.epoch) {
+            await store.invalidate({ reset: error?.code === 'command-mode/instance' })
+          }
+          return false
+        }
+      } }
     }
 
     function verifyValue(value) {
@@ -446,7 +533,8 @@ window.__ModuleLoader__.load({
     exports.createVisibility = createVisibility
     exports.createCatalog = createCatalog
     exports.createOverrides = createOverrides
-    exports.createUsageApi = createUsageApi
+    exports.createSubagentDescriptionsApi = createSubagentDescriptionsApi
+    exports.createCommandModeApi = createCommandModeApi
     exports.createVerifyApi = createVerifyApi
     exports.catalogAdvertisesBulk = catalogAdvertisesBulk
     exports.createBulkEffortsApi = createBulkEffortsApi
@@ -566,11 +654,11 @@ window.__ModuleLoader__.load({
         mayBeEnabled ? h('button', { type: 'button', className: 'mvp_button', disabled: pending, onClick: () => void send('disable') }, t('bulk.stop')) : null,
         state.lostReply ? h('div', { className: 'mvp_banner mvp_banner--warn', role: 'alert' }, t('bulk.previousHost'), ' ',
           h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', onClick: api.clearLostReply }, t('bulk.dismiss'))) : null,
-        ownError || state.error ? h('div', { className: 'mvp_usageHint mvp_usageHint--warn', role: 'alert' },
+        ownError || state.error ? h('div', { className: 'mvp_checkerNote mvp_checkerNote--warn', role: 'alert' },
           ownError ?? t('bulk.readError', { message: state.error }), ' ',
           h('button', { className: 'mvp_button mvp_button--quiet', type: 'button', disabled: pending || state.refreshing,
             onClick: () => { setError(null); void api.load() } }, t('bulk.retry'))) : null,
-        enabled && value.running ? h('div', { className: 'mvp_usageHint', role: 'status' }, t('bulk.running')) : null,
+        enabled && value.running ? h('div', { className: 'mvp_checkerNote', role: 'status' }, t('bulk.running')) : null,
         counts && (enabled || value.rows?.length || outcomes.some(k => counts[k] > 0)) ? h('div', null,
           h('div', { className: 'mvp_checkerProgressText', role: 'status' }, unverified ? t('bulk.receiptUnverified',
             { ...counts, failed: counts.failed - unverified, unverified }) : t('bulk.receipt', counts)),
@@ -800,6 +888,7 @@ window.__ModuleLoader__.load({
       const [fullScan, setFullScan] = React.useState(false)
       const modeGroup = React.useId()
       const modeHint = React.useId()
+      const panelId = React.useId()
 
       const features = Array.isArray(catalog?.learned?.features) ? catalog.learned.features : []
       const hasFeatureList = catalog?.source === 'host' && Array.isArray(catalog.learned?.features)
@@ -866,7 +955,10 @@ window.__ModuleLoader__.load({
       }, [latestWrite?.finishedAt, running, onFinished])
 
       if (!observeVerify && !running && !pending && !pendingWrite && !canEnableBulk && !showBulk) {
-        return h('div', { className: 'mvp_banner' }, t('checker.hostStale'))
+        return h('div', { className: 'mvp_card mvp_checker mvp_checker--unavailable' },
+          h('strong', { className: 'mvp_cardTitle' }, t('checker.title')),
+          h('p', { className: 'mvp_cardNote' }, t('checker.hostStale')),
+        )
       }
 
       const commit = (next) => {
@@ -966,9 +1058,9 @@ window.__ModuleLoader__.load({
         ),
       )
 
-      return h('div', { className: 'mvp_checker' },
+      return h('div', { className: 'mvp_card mvp_checker' },
         h('div', { className: 'mvp_checkerBar' },
-          h('button', { type: 'button', className: 'mvp_checkerHead', 'aria-expanded': open, onClick: () => setOpen(!open) },
+          h('button', { type: 'button', className: 'mvp_checkerHead', 'aria-expanded': open, 'aria-controls': open ? panelId : undefined, onClick: () => setOpen((previous) => !previous) },
             h('span', { className: 'mvp_chevron', 'aria-hidden': true }, open ? '▾' : '▸'),
             h('span', { className: 'mvp_checkerTitle' }, t('checker.title')),
             h('span', { className: 'mvp_checkerSummary', 'aria-live': 'polite', 'aria-atomic': true }, summary),
@@ -978,9 +1070,9 @@ window.__ModuleLoader__.load({
             title: t(requiresRunId && !runId ? 'checker.stopNoId' : 'checker.cancelTitle'), onClick: cancel }, t(stopping ? 'checker.stopping' : 'checker.cancel')) : null,
         ),
         showBulk ? h(BulkEffortsControl, { api: bulk, t, canEnable: canEnableBulk }) : null,
-        pendingWrite?.waitEnded != null ? h('div', { className: 'mvp_usageHint mvp_usageHint--warn mvp_checkerNotice', role: 'status' },
+        pendingWrite?.waitEnded != null ? h('div', { className: 'mvp_checkerNote mvp_checkerNote--warn mvp_checkerNotice', role: 'status' },
           t('checker.pendingWrite', { target: routeLabel(pendingWrite) })) : null,
-        open ? h('div', { className: 'mvp_checkerBody' },
+        open ? h('div', { id: panelId, className: 'mvp_checkerBody' },
           !canUse ? h('p', { className: 'mvp_checkerHint' }, t('checker.catalogNeeded')) : null,
           canSetSourceMode ? h('fieldset', { className: 'mvp_checkerModes', disabled: locked, 'aria-describedby': modeHint },
             h('legend', { className: 'mvp_fieldLabel' }, t('checker.sourceMode')),
@@ -1026,9 +1118,9 @@ window.__ModuleLoader__.load({
                 CONCURRENCY_CHOICES.map((count) => [String(count), t('checker.concurrencyValue', { count })]),
                 (concurrency) => commit({ ...pick, concurrency: Number(concurrency) }), { title: t('checker.concurrencyTitle') }) : null,
             ),
-            usesChecker ? h('div', { className: 'mvp_usageHint' }, t('checker.resultsScope')) : null,
+            usesChecker ? h('div', { className: 'mvp_checkerNote' }, t('checker.resultsScope')) : null,
             usesChecker && (running ? progress?.writeBack === true : writeBack) && !autoFullScan && !(running ? progress?.fullScan : fullScan)
-              ? h('div', { className: 'mvp_usageHint' }, t('checker.writeBackScope')) : null,
+              ? h('div', { className: 'mvp_checkerNote' }, t('checker.writeBackScope')) : null,
           ) : null,
           (running || finished) && counts.total > 0 ? h('div', { className: 'mvp_checkerProgress' },
             running ? h('div', { className: 'mvp_progressBar', role: 'progressbar', 'aria-label': t('checker.progressLabel'),
@@ -1043,17 +1135,17 @@ window.__ModuleLoader__.load({
               t('checker.webCalls', counts), ' · ', t('checker.tokens', counts),
               searchBackends.length > 0 ? ' · ' + t('checker.searchBreakdown', { breakdown: searchBackends.join(' · ') }) : null,
             ) : null,
-          sourceFailures > 0 ? h('div', { className: 'mvp_usageHint mvp_checkerNotice mvp_checkerOptionNote' },
+          sourceFailures > 0 ? h('div', { className: 'mvp_checkerNote mvp_checkerNotice mvp_checkerOptionNote' },
             t('checker.sourceFailures', { count: sourceFailures })) : null,
           (!Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0) || (progress?.aliasMatches ?? 0) > 0
             ? h('div', { className: 'mvp_checkerProgressText mvp_checkerNotice' }, [
               !Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0 ? t('checker.catalogResults', { count: progress.publicOnly }) : null,
               progress?.aliasMatches > 0 ? t('checker.aliasMatches', { count: progress.aliasMatches }) : null,
             ].filter(Boolean).join(' · ')) : null,
-          latestWrite?.finishedAt != null ? h('div', { className: 'mvp_usageHint mvp_checkerNotice',
+          latestWrite?.finishedAt != null ? h('div', { className: 'mvp_checkerNote mvp_checkerNotice',
             title: latestWrite.message || latestWrite.reason }, t(latestWrite.written === true
             ? 'checker.lateWriteApplied' : 'checker.lateWriteNotApplied', { target: routeLabel(latestWrite) })) : null,
-          writeBackSkipped ? h('div', { className: 'mvp_usageHint mvp_checkerNotice' },
+          writeBackSkipped ? h('div', { className: 'mvp_checkerNote mvp_checkerNotice' },
             t('checker.writeBackSkipped', { count: counts.skippedKnown })) : null,
           errors.length > 0 ? errorsView(errors, t, notices.length > 0) : null,
           activeBatches.length > 0 ? h('div', { className: 'mvp_sources', 'aria-label': t('checker.activeBatches') },
@@ -1064,7 +1156,7 @@ window.__ModuleLoader__.load({
                   ? t('checker.stage.' + batch.stage) : String(batch.stage ?? t('checker.stage.checker'))),
                 h('span', { className: 'mvp_sourceName' }, Array.isArray(batch.ids) ? batch.ids.map(String).join(', ') : ''),
               ))),
-            activeBatches.length > MAX_ACTIVE_BATCH_LINES ? h('div', { className: 'mvp_usageHint' },
+            activeBatches.length > MAX_ACTIVE_BATCH_LINES ? h('div', { className: 'mvp_checkerNote' },
               t('checker.activeMore', { count: activeBatches.length - MAX_ACTIVE_BATCH_LINES })) : null,
           ) : null,
           sources.length > 0 ? h('details', { className: 'mvp_checkerDetails' },
@@ -1087,6 +1179,55 @@ window.__ModuleLoader__.load({
 
 
     exports.VerifyPanel = VerifyPanel
+  })
+
+  // -------------------------------------------------------- command-mode-view
+  define("command-mode-view", function (require, module, exports) {
+    const { useSource } = require("hooks")
+
+    const React = require('react')
+    const h = React.createElement
+
+    function CommandModeSettings({ api, t }) {
+      const state = useSource(api)
+      const { snapshot, pending, refreshing, lostReply } = state
+      const [saveUnconfirmed, setSaveUnconfirmed] = React.useState(false)
+      const titleId = React.useId()
+      const helpId = React.useId()
+      const disabled = state.status !== 'ready' || pending || refreshing || !snapshot?.writable
+      const loadFailed = state.status === 'error'
+      const failed = lostReply || saveUnconfirmed || loadFailed
+      const readAgain = () => {
+        setSaveUnconfirmed(false)
+        api.clearLostReply()
+        void api.load({ supersede: true })
+      }
+      const toggle = async () => {
+        if (disabled || api.getSnapshot().pending) return
+        setSaveUnconfirmed(false)
+        api.clearLostReply()
+        const saved = await api.save(!snapshot.enabled, state)
+        if (!saved) setSaveUnconfirmed(true)
+      }
+      const status = pending ? 'commandMode.saving' : refreshing || state.status === 'idle' ? 'commandMode.loading'
+        : snapshot ? snapshot.enabled ? 'commandMode.enabled' : 'commandMode.disabled' : null
+      return h('section', { className: 'mvp_card', 'aria-labelledby': titleId },
+        h('div', { className: 'mvp_commandModeRow' },
+          h('strong', { className: 'mvp_cardTitle', id: titleId, title: t('commandMode.help') }, t('commandMode.title')),
+          h('button', { type: 'button', role: 'switch', className: 'mvp_switch', 'aria-labelledby': titleId,
+            'aria-describedby': helpId, 'aria-checked': snapshot?.enabled === true, disabled, onClick: toggle },
+          h('span', { className: 'mvp_thumb' }))),
+        h('span', { id: helpId, hidden: true }, t('commandMode.help')),
+        status ? h('p', { className: 'mvp_cardNote', role: 'status' }, t(status)) : null,
+        snapshot && !snapshot.writable ? h('p', { className: 'mvp_cardNote' }, t('commandMode.readOnly')) : null,
+        failed ? h('div', { className: 'mvp_commandModeActions', role: 'alert' },
+          h('span', { className: 'mvp_cardNote' }, t(lostReply ? 'commandMode.unconfirmed' : saveUnconfirmed ? 'commandMode.saveFailed' : 'commandMode.loadFailed')),
+          h('button', { type: 'button', className: 'mvp_button', disabled: pending || refreshing, onClick: readAgain }, t('commandMode.retry'))) : null,
+      )
+    }
+
+
+    exports.CommandModeSettings = CommandModeSettings
   })
 
   // -------------------------------------------------------- composer-filter
@@ -1266,8 +1407,8 @@ window.__ModuleLoader__.load({
     const ENTRY = 'the-model-list'
     /** Config field persisted by the Host settings document. */
     const FIELD = 'hidden'
-    /** Settings section id. */
-    const SECTION_ID = 'the-model-list'
+    /** Footer contribution belongs to the native Settings → Models section. */
+    const MODELS_FOOTER_SLOT = 'settings.models.footer'
     /**
      * Same-origin route the Host half registers through `connection.fetch`.
      * Resolved against the page base so a reverse-proxy prefix is preserved.
@@ -1285,23 +1426,97 @@ window.__ModuleLoader__.load({
     exports.NS = NS
     exports.ENTRY = ENTRY
     exports.FIELD = FIELD
-    exports.SECTION_ID = SECTION_ID
+    exports.MODELS_FOOTER_SLOT = MODELS_FOOTER_SLOT
     exports.API = API
   })
 
   // -------------------------------------------------------- css
   define("css", function (require, module, exports) {
+    /** Native Models layout. The host owns the settings dialog and its background. */
+    const MODELS_CSS = `
+    /* The official Models component renders its provider controls before its footer outlet. */
+    @scope ([data-slot="settings.section"] > :has(> [data-slot="settings.models.footer"] > .mvp_modelNav)) {
+      :scope { reading-flow: flex-visual; }
+      :scope > h2 { order: -2; }
+      :scope:has(> [data-slot="settings.models.footer"] > .mvp_modelNav[data-mvp-model-view]:not([data-mvp-model-view="providers"])) > :not(h2, [data-slot="settings.models.footer"]) {
+        display: none;
+      }
+      :scope > [data-slot="settings.models.footer"] > .mvp_modelNav {
+        order: -1;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding: 4px;
+        background: var(--dsw-alias-settings-card-fill);
+        border: 1px solid var(--dsw-alias-settings-card-stroke);
+        border-radius: var(--dsw-radius-sm, 8px);
+      }
+      .mvp_modelNav > button {
+        flex: 1 1 auto;
+        min-inline-size: 0;
+        min-block-size: 30px;
+        padding: 4px 10px;
+        border: 1px solid transparent;
+        border-radius: var(--dsw-radius-sm, 6px);
+        background: transparent;
+        color: var(--dsw-alias-label-secondary);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .mvp_modelNav > button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+      .mvp_modelNav > button[aria-pressed="true"] {
+        border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent);
+        background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
+        color: var(--dsw-alias-label-primary);
+      }
+      .mvp_modelNav > button:focus-visible {
+        outline: 2px solid var(--dsw-alias-brand-primary);
+        outline-offset: 1px;
+      }
+    }
+    `
+
     const CSS = `
     /* ---------------------------------------------------------------- shell */
-    .mvp_page{box-sizing:border-box;width:100%;height:100%;min-height:0;flex-direction:column;display:flex;overflow-y:auto;padding-bottom:24px}
+    :scope{box-sizing:border-box;min-inline-size:0;display:grid;gap:8px;margin-block-start:6px;container:mvp-catalog / inline-size;--mvp-card-fill:var(--dsw-alias-settings-card-fill);--mvp-card-stroke:var(--dsw-alias-settings-card-stroke);--mvp-inset-fill:var(--dsw-alias-bg-module-platform)}
+    :scope > *{min-inline-size:0}
+    .mvp_card,:scope .mvp_supportAbout{box-sizing:border-box;min-inline-size:0;padding:10px 12px;border:1px solid var(--mvp-card-stroke);border-radius:var(--dsw-radius-sm,8px);background-color:var(--mvp-card-fill)}
+    .mvp_cardTitle{margin:0;font-size:13px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary)}
+    .mvp_directory{scroll-margin-block-start:8px}
+    .mvp_diagnosticsCard .mvp_cardTitle{display:block;margin-block-end:2px}
+    .mvp_sad_input[aria-invalid=true]{border-color:var(--dsw-alias-state-warn-primary)}
+    .mvp_cardNote{margin:4px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+    .mvp_modelTools{display:grid;gap:8px}
+    .mvp_commandModeRow{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
+    .mvp_commandModeActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
+    :scope[hidden],.mvp_directory[hidden],.mvp_modelTools[hidden],.mvp_editor[hidden]{display:none}
+    :scope .mvp_supportAbout{margin:0}
+    .mvp_supportAbout summary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+    .mvp_sad_head{cursor:pointer;line-height:20px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+    .mvp_sad_head strong{font-size:13px;font-weight:600}
+    .mvp_sad_head .mvp_sad_status{margin-inline-start:8px}
+    .mvp_sad_body{display:grid;gap:8px;margin-block-start:9px;min-inline-size:0}
+    .mvp_sad_share{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--dsw-alias-label-primary)}
+    .mvp_sad_share .mvp_switch{flex:none}
+    .mvp_sad_status{margin:0;font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+    .mvp_sad_models{display:grid;gap:1px;min-inline-size:0}
+    .mvp_sad_row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:center;gap:8px;padding:6px 0;border-block-start:1px solid var(--dsw-alias-border-l1)}
+    .mvp_sad_model{display:grid;gap:2px;min-inline-size:0;overflow-wrap:anywhere;font-size:12px;color:var(--dsw-alias-label-primary)}
+    .mvp_sad_model small{font-size:11px;color:var(--dsw-alias-label-secondary)}
+    .mvp_sad_input{box-sizing:border-box;width:100%;min-inline-size:0;min-block-size:30px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);background:var(--mvp-inset-fill);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;padding:4px 8px}
+    .mvp_sad_input::placeholder{color:var(--dsw-alias-label-tertiary)}
+    .mvp_sad_actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;color:var(--dsw-alias-label-secondary);font-size:12px}
+    .mvp_sad_head:focus-visible,.mvp_sad_input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+    @container mvp-catalog (max-width:420px){.mvp_sad_row{grid-template-columns:minmax(0,1fr);gap:4px}}
 
     /* --------------------------------------------------------------- header */
-    .mvp_head{flex:none;align-items:center;gap:12px;padding:2px 0 10px;display:flex;flex-wrap:wrap}
-    .mvp_headMain{flex:1;min-width:0;align-items:baseline;gap:10px;display:flex;flex-wrap:wrap}
-    .mvp_title{color:var(--dsw-alias-label-primary);margin:0;font-size:16px;font-weight:500;line-height:24px}
-    .mvp_summary{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;white-space:nowrap}
+    .mvp_head{flex:none;align-items:center;gap:6px 12px;padding-block-end:6px;display:flex;flex-wrap:wrap}
+    .mvp_headMain{flex:1;min-width:0;align-items:baseline;gap:2px 10px;display:flex;flex-wrap:wrap}
+    .mvp_title{color:var(--dsw-alias-label-primary);margin:0;font-size:16px;font-weight:600;line-height:22px}
+    .mvp_summary{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;overflow-wrap:anywhere}
     .mvp_summary--dim{color:var(--dsw-alias-label-tertiary)}
-    .mvp_headActions{flex:none;align-items:center;gap:6px;display:flex;flex-wrap:wrap}
+    .mvp_headActions{flex:none;min-inline-size:0;max-inline-size:100%;align-items:center;gap:6px;display:flex;flex-wrap:wrap}
     .mvp_about{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);margin-bottom:10px;padding:8px 12px;background:transparent;background:color-mix(in srgb, var(--dsw-alias-label-primary) 2%, transparent)}
     .mvp_aboutP{color:var(--dsw-alias-label-secondary);margin:0 0 6px;font-size:12px;line-height:18px}
     .mvp_aboutP:last-child{margin-bottom:0}
@@ -1315,25 +1530,11 @@ window.__ModuleLoader__.load({
     .mvp_button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
     .mvp_button:disabled{color:var(--dsw-alias-label-tertiary);cursor:default;opacity:.6}
 
-    /* ---------------------------------------------------------------- usage */
-    .mvp_usage{flex:none;color:var(--dsw-alias-label-secondary);align-items:center;gap:3px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);padding:4px 0;font-size:12px;line-height:18px;display:flex;flex-wrap:wrap}
-    /* A permanent second line prevents a scan/export/error from moving every model below it.
-       Use scrollable overflow rather than clipping a long diagnostic at narrow widths / large text. */
-    .mvp_usageStatus{display:flex;flex:0 0 100%;height:1.6em;min-height:1.6em;min-width:0;overflow:auto;align-items:baseline;gap:0 1em;line-height:1.5;font-size:11px;scrollbar-width:thin;color:var(--dsw-alias-label-secondary)}
-    .mvp_usageStatusText{flex:none;white-space:nowrap}
-    .mvp_usage--off{color:var(--dsw-alias-label-tertiary)}
-    .mvp_usageLabel{color:var(--dsw-alias-label-tertiary);align-items:baseline;gap:6px;flex:none;display:inline-flex}
-    .mvp_usageComputing{color:var(--dsw-alias-brand-primary);font-size:11px}
-    .mvp_usageRanges{flex:1;min-width:0;align-items:baseline;gap:16px;display:flex;flex-wrap:wrap}
-    .mvp_stat{align-items:baseline;gap:5px;display:inline-flex;white-space:nowrap}
-    /* The dash on a cold read and the formatted count on the next read take the same slot. */
-    .mvp_usageRanges .mvp_statValue{display:inline-block;min-inline-size:5.2ch}
-    .mvp_statLabel{color:var(--dsw-alias-label-tertiary);font-size:11px}
-    .mvp_statValue{color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;font-size:13px;font-weight:500}
-    .mvp_stat--total .mvp_statValue{color:var(--dsw-alias-brand-primary)}
-    .mvp_usageActions{flex:none;align-items:center;gap:4px;display:flex}
-    .mvp_usageHint{width:100%;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
-    .mvp_usageHint--warn{color:var(--dsw-alias-state-error-primary)}
+    .mvp_exportStatus{flex:1 0 100%;font-size:11px;line-height:16px;overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary)}
+    .mvp_exportStatus:empty{position:absolute}
+    .mvp_exportStatus[role="alert"]{color:var(--dsw-alias-state-error-primary)}
+    .mvp_checkerNote{width:100%;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+    .mvp_checkerNote--warn{color:var(--dsw-alias-state-error-primary)}
 
     /* --------------------------------------------------------------- filters */
     .mvp_filters{flex:none;align-items:center;gap:8px;border-bottom:.5px solid var(--dsw-alias-border-l2);padding:8px 0;display:flex;flex-wrap:wrap}
@@ -1390,6 +1591,7 @@ window.__ModuleLoader__.load({
     .mvp_row--kind-audio{box-shadow:inset 2px 0 0 color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-state-error-primary))}
     .mvp_row--kind-classifier{box-shadow:inset 2px 0 0 color-mix(in srgb, var(--dsw-alias-state-error-secondary) 60%, transparent)}
     .mvp_row--kind-translation{box-shadow:inset 2px 0 0 var(--dsw-alias-border-l2)}
+    .mvp_row--kind-decision{box-shadow:inset 2px 0 0 var(--dsw-alias-brand-primary)}
     .mvp_rowText{flex-direction:column;gap:3px;min-width:0;display:flex}
     .mvp_rowHead{align-items:baseline;gap:8px;min-width:0;display:flex;flex-wrap:wrap}
     .mvp_rowTitle{color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
@@ -1419,6 +1621,7 @@ window.__ModuleLoader__.load({
     .mvp_tag--kind-audio{color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-state-error-primary));background:transparent;background:color-mix(in srgb, color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-state-error-primary)) 12%, transparent);border-color:color-mix(in srgb, color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-state-error-primary)) 50%, transparent)}
     .mvp_tag--kind-classifier{color:var(--dsw-alias-state-error-secondary);background:transparent;background:color-mix(in srgb, var(--dsw-alias-state-error-secondary) 12%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-error-secondary) 55%, transparent)}
     .mvp_tag--kind-translation{color:var(--dsw-alias-label-tertiary);border-color:var(--dsw-alias-border-l2)}
+    .mvp_tag--kind-decision{color:var(--dsw-alias-brand-primary);background:color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent)}
     .mvp_tag--kind-unknown{color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
     .mvp_tag--inferred{border-style:dashed}
     .mvp_tag--muted{color:var(--dsw-alias-label-tertiary);border-color:var(--dsw-alias-border-l1)}
@@ -1468,19 +1671,34 @@ window.__ModuleLoader__.load({
     .mvp_editor .mvp_editorActions,.mvp_dialog .mvp_editorActions{flex-wrap:wrap}
     .mvp_editor .mvp_editorFooter{align-items:center;gap:8px 12px}
     .mvp_editorNote{margin:4px 0}
-    .mvp_details summary:focus-visible,.mvp_factsButton:focus-visible,.mvp_sourcesLinks a:focus-visible,.mvp_editor :focus-visible,.mvp_dialog :focus-visible,.mvp_contextSelect:focus-visible,.mvp_usageStatus:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+    .mvp_details summary:focus-visible,.mvp_factsButton:focus-visible,.mvp_sourcesLinks a:focus-visible,.mvp_editor :focus-visible,.mvp_dialog :focus-visible,.mvp_contextSelect:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
     .mvp_targetList{max-height:11rem;overflow:auto}
     .mvp_dialog{box-sizing:border-box;width:min(32rem,calc(100% - 32px));max-height:80dvh;overflow:auto;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:16px 20px;font:inherit;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
     .mvp_dialog::backdrop{background:color-mix(in srgb,var(--dsw-alias-label-primary) 35%,transparent)}
     .mvp_dialogTitle{font-size:15px;line-height:1.5;margin:0}
     .mvp_dialog .mvp_editorActions{justify-content:flex-end;margin-top:12px}
     .mvp_debug,.mvp_aboutPanel{flex:none;min-width:0}
-    @media(max-width:520px){.mvp_row{gap:5px}.mvp_rowActions{gap:3px}.mvp_searchInput{width:100%;max-width:none;flex-basis:100%}.mvp_groupHead{gap:5px}.mvp_editor{padding:8px}.mvp_usageRanges{gap:4px 7px}}
+    @container mvp-catalog (max-width:420px){
+      .mvp_card,:scope .mvp_supportAbout{padding-inline:9px}
+      .mvp_card.mvp_checker{padding:0}
+      .mvp_card.mvp_checker--unavailable{padding:9px}
+      .mvp_headActions{flex:1 1 100%;min-inline-size:0}
+      .mvp_searchInput{inline-size:100%;min-inline-size:0;max-inline-size:none;flex-basis:100%}
+      .mvp_groupHead,.mvp_row{column-gap:5px;flex-wrap:wrap}
+      .mvp_groupTitle,.mvp_rowText{flex:1 1 9rem}
+      .mvp_rowActions{gap:4px;margin-inline-start:auto}
+      .mvp_editor{padding:8px}
+    }
+    @container mvp-catalog (max-width:280px){
+      .mvp_groupTitle,.mvp_rowText{flex-basis:100%}
+      .mvp_headActions .mvp_button,.mvp_listTools .mvp_button{white-space:normal;height:auto;min-height:26px}
+    }
     @media(prefers-reduced-motion:reduce){.mvp_thumb,.mvp_switch,.mvp_progressFill{transition:none}}
 
     /* --------------------------------------------------------------- checker */
-    .mvp_checker{flex:none;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);margin-top:12px;overflow:hidden}
-    .mvp_checkerBar{display:flex;align-items:center;gap:6px;padding-right:4px}
+    .mvp_card.mvp_checker{padding:0}
+    .mvp_card.mvp_checker--unavailable{padding:10px 12px}
+    .mvp_checkerBar{display:flex;align-items:center;gap:6px;padding-inline-end:6px}
     .mvp_checkerBar .mvp_button{flex-shrink:0}
     .mvp_checkerHead{box-sizing:border-box;flex:1;min-width:0;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;background:0 0;border:0;align-items:baseline;gap:4px 8px;padding:7px 10px;font-family:inherit;font-size:12px;line-height:18px;display:flex;flex-wrap:wrap}
     .mvp_checkerHead:hover{background:var(--dsw-alias-interactive-bg-hover)}
@@ -1533,6 +1751,7 @@ window.__ModuleLoader__.load({
     `
 
 
+    exports.MODELS_CSS = MODELS_CSS
     exports.CSS = CSS
   })
 
@@ -1617,8 +1836,22 @@ window.__ModuleLoader__.load({
   define("dict", function (require, module, exports) {
     const DICT = {
       zh: {
-        'nav': '模型显示',
-        'page.title': '模型显示',
+        'page.title': '模型目录',
+        'page.tools': '模型工具',
+        'commandMode.title': '注入指挥指令',
+        'commandMode.help': '从下一次模型请求起，为主 Agent 加入指挥指令。完全接管系统提示的预设（如极简模式）不接收附加指令。委派使用当前预设提供的工具。',
+        'commandMode.loading': '正在读取设置…',
+        'commandMode.saving': '正在保存…',
+        'commandMode.enabled': '已开启',
+        'commandMode.disabled': '已关闭',
+        'commandMode.readOnly': '当前设置只读。',
+        'commandMode.loadFailed': '无法读取指挥指令注入设置。',
+        'commandMode.saveFailed': '未能确认保存结果，请重新读取后核对。',
+        'commandMode.unconfirmed': '连接已切换，之前的保存结果未确认。',
+        'commandMode.retry': '重新读取',
+        'page.providers': '提供商管理',
+        'page.sections': '模型设置分区',
+        'page.diagnosticsTitle': '诊断',
         'page.clearFilters': '清除筛选',
         'page.showMatches': "显示匹配的 {count} 个",
         'page.expandMatches': '展开匹配组',
@@ -1712,27 +1945,10 @@ window.__ModuleLoader__.load({
         'page.probeSummaryTitle': '中转站探测结果；悬停分组上的标记可看具体诊断',
         'page.probeSummaryNone': '探测：未配置可探测的路由',
         'page.learnedNote': '学习快照 {models} 条（{date}）',
-        'usage.title': 'token',
-        'usage.computing': '统计中…',
-        'usage.none': '—',
-        'usage.exportingUsage': '正在扫描并准备使用量 CSV…',
-        'usage.exportingModels': '正在准备模型 CSV…',
-        'usage.readFailed': '用量数据可能不完整：{message}',
-        'usage.exportFailed': 'CSV 下载失败：{message}',
-        'usage.detail': '非缓存输入 {input} · 输出 {output} · 缓存读 {cacheRead} · 缓存写 {cacheWrite}',
-        'usage.today': '今天',
-        'usage.todayTitle': '本地自然日（今天 0 点起）',
-        'usage.week': '本周',
-        'usage.weekTitle': '本周一 0 点起',
-        'usage.month': '本月',
-        'usage.monthTitle': '本月 1 日 0 点起',
-        'usage.total': '总计',
-        'usage.totalTitle': '保留期内按事件发生日统计；缺少时间时回退到会话创建日。',
-        'usage.exportUsage': '用量 CSV',
-        'usage.exportUsageTitle': '下载按天分桶、含每模型 token 分解的 CSV',
-        'usage.exportModels': '模型 CSV',
-        'usage.exportModelsTitle': '下载全部提供商模型的可见性与能力表',
-        'usage.hostStale': '宿主半尚未提供用量统计，重启 DSH 即可启用。',
+        'export.preparing': '正在准备模型 CSV…',
+        'export.failed': 'CSV 下载失败：{message}',
+        'export.models': '模型 CSV',
+        'export.modelsTitle': '下载全部提供商模型的可见性与能力表',
         'checker.title': '能力校验',
         'checker.sourceMode': '校验来源',
         'checker.mode.public': '只用公开目录',
@@ -1742,7 +1958,7 @@ window.__ModuleLoader__.load({
         'checker.hint.supplement': '先比对公开目录，再由校验员联网查找未匹配的模型。可能消耗联网额度和 Token。',
         'checker.hint.checker': '跳过公开目录，由校验员联网重查全部符合条件的模型。可能消耗更多额度和 Token。',
         'checker.description': '先比对公开目录，再用校验员补漏。请在高级选项里确认是否允许联网。',
-        'checker.resultsScope': '校验依据目录和资料，不实测目标模型。校验员用量计入上方统计，联网不可用时会报告错误。',
+        'checker.resultsScope': '校验依据目录和资料，不实测目标模型。联网不可用时会报告错误。',
         'checker.useChecker': '使用校验员模型',
         'checker.useCheckerTitle': '关闭后只读取公开目录，不调用校验员或搜索网页。',
         'checker.fuzzyMatch': '允许后缀和别名匹配',
@@ -1885,6 +2101,9 @@ window.__ModuleLoader__.load({
         'page.filter.chat': '对话',
         'page.filter.image': '生图',
         'page.filter.video': '生视频',
+        'page.filter.audio': '音频',
+        'page.filter.embedding': '向量嵌入',
+        'page.filter.decision': '决策模型',
         'page.filter.other': '其它',
         'page.visibility.label': "聊天菜单可见性",
         'page.visibility.all': "不限可见性",
@@ -1897,6 +2116,7 @@ window.__ModuleLoader__.load({
         'group.hideFiltered': '隐藏匹配的 {count} 个',
         'group.collapseNamed': '折叠 {name} 分组',
         'group.expandNamed': '展开 {name} 分组',
+        'group.draftPending': '有未保存的编辑',
         'group.probeOk': '{models} 个模型 · {caps} 带能力',
         'group.probeNoCaps': '{models} 个模型 · 无能力字段',
         'group.probePartial': '价格接口 {models} 个',
@@ -1920,9 +2140,10 @@ window.__ModuleLoader__.load({
         'tag.modalityUnknown': "输入未知",
         'tag.kind.image': '生图',
         'tag.kind.video': '生视频',
-        'tag.kind.embedding': '嵌入',
+        'tag.kind.embedding': '向量嵌入',
         'tag.kind.rerank': '重排',
         'tag.kind.audio': '音频',
+        'tag.kind.decision': '决策模型',
         'tag.kind.classifier': '审核',
         'tag.kind.translation': '翻译',
         'tag.kind.unknown': '模型',
@@ -1966,6 +2187,8 @@ window.__ModuleLoader__.load({
         'override.hint': '这里填写的项会覆盖自动探测结果；留空或选「自动」的项继续按原规则判断。',
         'override.kind': '模型类型',
         'override.kindAuto': '自动判断',
+        'override.kindAutoCurrent': '自动判断（{kind}）',
+        'override.kindScope': '仅本地分类',
         'override.context': '上下文窗口',
         'override.contextPlaceholder': '留空 = 自动',
         'override.contextInvalid': '上下文窗口必须是大于 0 的整数。',
@@ -2043,8 +2266,22 @@ window.__ModuleLoader__.load({
         'provider.account': 'DeepSeek 账号',
       },
       en: {
-        'nav': 'Model visibility',
-        'page.title': 'Model visibility',
+        'page.title': 'Model directory',
+        'page.tools': 'Model tools',
+        'commandMode.title': 'Inject command instructions',
+        'commandMode.help': 'Add command instructions to the main Agent’s system prompt on the next request. Presets that supply a complete system prompt ignore additions. Delegation uses the current preset’s tools.',
+        'commandMode.loading': 'Reading settings…',
+        'commandMode.saving': 'Saving…',
+        'commandMode.enabled': 'Enabled',
+        'commandMode.disabled': 'Disabled',
+        'commandMode.readOnly': 'These settings are read-only.',
+        'commandMode.loadFailed': 'Could not read the setting for command instructions.',
+        'commandMode.saveFailed': 'Could not confirm the save. Reload and check the setting.',
+        'commandMode.unconfirmed': 'The connection changed before the save was confirmed.',
+        'commandMode.retry': 'Reload',
+        'page.providers': 'Model providers',
+        'page.sections': 'Model settings sections',
+        'page.diagnosticsTitle': 'Diagnostics',
         'page.clearFilters': 'Clear filters',
         'page.showMatches': "Show {count} matches",
         'page.expandMatches': 'Expand matching groups',
@@ -2138,27 +2375,10 @@ window.__ModuleLoader__.load({
         'page.probeSummaryTitle': 'Relay probe result; hover a group badge for its diagnostics',
         'page.probeSummaryNone': 'Probe: no route configured to probe',
         'page.learnedNote': 'Learned {models} facts ({date})',
-        'usage.title': 'tokens',
-        'usage.computing': 'scanning…',
-        'usage.none': '—',
-        'usage.exportingUsage': 'Scanning and preparing the usage CSV…',
-        'usage.exportingModels': 'Preparing the models CSV…',
-        'usage.readFailed': 'Usage data may be incomplete: {message}',
-        'usage.exportFailed': 'CSV download failed: {message}',
-        'usage.detail': 'Uncached input {input} · output {output} · cache read {cacheRead} · cache write {cacheWrite}',
-        'usage.today': 'Today',
-        'usage.week': 'Week',
-        'usage.month': 'Month',
-        'usage.total': 'Total',
-        'usage.todayTitle': 'Local calendar day',
-        'usage.weekTitle': 'Since Monday 00:00 local',
-        'usage.monthTitle': 'Since the 1st local',
-        'usage.totalTitle': 'Usage in the retention window by event date; session creation date is used only when a timestamp is missing.',
-        'usage.exportUsage': 'Usage CSV',
-        'usage.exportUsageTitle': 'Download a day-bucketed CSV with per-model breakdown',
-        'usage.exportModels': 'Models CSV',
-        'usage.exportModelsTitle': 'Download visibility and capability table of every provider model',
-        'usage.hostStale': 'The Host half does not provide usage stats yet; restart DSH to enable it.',
+        'export.preparing': 'Preparing the models CSV…',
+        'export.failed': 'CSV download failed: {message}',
+        'export.models': 'Models CSV',
+        'export.modelsTitle': 'Download visibility and capability table of every provider model',
         'checker.title': 'Capability verification',
         'checker.sourceMode': 'Verification source',
         'checker.mode.public': 'Public catalogs only',
@@ -2168,7 +2388,7 @@ window.__ModuleLoader__.load({
         'checker.hint.supplement': 'Compare against public catalogs first. The checker searches the web for unmatched models. Uses web quota and model tokens if needed.',
         'checker.hint.checker': 'The checker searches the web for all eligible models, bypassing public catalogs. May use more quota and model tokens.',
         'checker.description': 'Read public catalogs first and use a checker for the rest. See Advanced options for web access.',
-        'checker.resultsScope': 'Results are based on catalogs and references, without direct tests of target models. The usage strip includes checker tokens. Unavailable web access is reported as an error.',
+        'checker.resultsScope': 'Results are based on catalogs and references, without direct tests of target models. Unavailable web access is reported as an error.',
         'checker.useChecker': 'Use checker model',
         'checker.useCheckerTitle': 'Turn off to read public catalogs without checker calls or web search.',
         'checker.fuzzyMatch': 'Allow suffix and alias matching',
@@ -2312,6 +2532,9 @@ window.__ModuleLoader__.load({
         'page.filter.chat': 'Chat',
         'page.filter.image': 'Image',
         'page.filter.video': 'Video',
+        'page.filter.audio': 'Audio',
+        'page.filter.embedding': 'Embedding',
+        'page.filter.decision': 'Decision models',
         'page.filter.other': 'Other',
         'page.visibility.label': "Chat picker visibility",
         'page.visibility.all': "Any visibility",
@@ -2324,6 +2547,7 @@ window.__ModuleLoader__.load({
         'group.hideFiltered': 'Hide {count} matches',
         'group.collapseNamed': 'Collapse the {name} group',
         'group.expandNamed': 'Expand the {name} group',
+        'group.draftPending': 'Unsaved edits',
         'group.probeOk': '{models} models · {caps} with caps',
         'group.probeNoCaps': '{models} models · no cap fields',
         'group.probePartial': 'pricing {models} models',
@@ -2350,6 +2574,7 @@ window.__ModuleLoader__.load({
         'tag.kind.embedding': 'Embedding',
         'tag.kind.rerank': 'Rerank',
         'tag.kind.audio': 'Audio',
+        'tag.kind.decision': 'Decision model',
         'tag.kind.classifier': 'Moderation',
         'tag.kind.translation': 'Translation',
         'tag.kind.unknown': 'Model',
@@ -2396,6 +2621,8 @@ window.__ModuleLoader__.load({
           'Anything filled in here overrides automatic detection; blank fields and “Automatic” keep the normal rules.',
         'override.kind': 'Model kind',
         'override.kindAuto': 'Automatic',
+        'override.kindAutoCurrent': 'Automatic ({kind})',
+        'override.kindScope': 'Local classification only',
         'override.context': 'Context window',
         'override.contextPlaceholder': 'Blank = automatic',
         'override.contextInvalid': 'The context window must be a whole number greater than 0.',
@@ -2665,11 +2892,16 @@ window.__ModuleLoader__.load({
       return model && typeof model.kind === 'string' && model.kind !== '' ? model.kind : 'chat'
     }
 
-    /** Filter bucket: chat / image / video / other. */
+    function kindLabel(kind, t) {
+      if (kind === 'chat') return t('page.filter.chat')
+      const key = 'tag.kind.' + kind
+      const label = t(key)
+      return label === key ? t('tag.kind.unknown') : label
+    }
+
+    /** Remaining catalog types share the Other filter. */
     function bucketOf(kind) {
-      if (kind === 'image') return 'image'
-      if (kind === 'video') return 'video'
-      if (kind === 'chat') return 'chat'
+      if (kind === 'chat' || kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'embedding' || kind === 'decision') return kind
       return 'other'
     }
 
@@ -2726,6 +2958,7 @@ window.__ModuleLoader__.load({
     exports.sourceOf = sourceOf
     exports.isInferredSource = isInferredSource
     exports.kindOf = kindOf
+    exports.kindLabel = kindLabel
     exports.bucketOf = bucketOf
     exports.isGenerationKind = isGenerationKind
     exports.resolutionOf = resolutionOf
@@ -2769,12 +3002,120 @@ window.__ModuleLoader__.load({
 
   })
 
+  // -------------------------------------------------------- model-export
+  define("model-export", function (require, module, exports) {
+    const React = require('react')
+    const h = React.createElement
+
+    const { API } = require("constants")
+
+    async function download(signal, save) {
+      const response = await fetch(API + '/export?type=models', {
+        headers: { accept: 'text/csv' }, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+      })
+      signal.throwIfAborted()
+      if (!response.ok) {
+        let detail = ''
+        try { detail = (await response.json())?.error?.message ?? '' } catch { /* use the HTTP status */ }
+        throw new Error('HTTP ' + response.status + (detail ? ': ' + detail : ''))
+      }
+      if (!/^text\/csv(?:;|$)/i.test(response.headers.get('content-type') ?? '')) throw new Error('Expected a CSV response.')
+      const filename = /filename="([A-Za-z0-9_.-]+\.csv)"/i.exec(response.headers.get('content-disposition') ?? '')?.[1]
+      const blob = await response.blob()
+      signal.throwIfAborted()
+      save(blob, filename ?? 'the-model-list-models.csv')
+    }
+
+    // A stalled body must not block retrying, even if the transport ignores abort.
+    async function boundedDownload(controller, save) {
+      const { signal } = controller
+      const timer = setTimeout(() => controller.abort(new Error('CSV download timed out')), 120_000)
+      let stop
+      const aborted = new Promise((_, reject) => {
+        stop = () => reject(signal.reason)
+        signal.addEventListener('abort', stop, { once: true })
+      })
+      try {
+        signal.throwIfAborted()
+        await Promise.race([download(signal, save), aborted])
+      } finally {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', stop)
+      }
+    }
+
+    function ModelCsvExport({ catalog, epoch, t }) {
+      const [pending, setPending] = React.useState(false)
+      const [error, setError] = React.useState(null)
+      const active = React.useRef(null)
+      const link = React.useRef(null)
+      React.useEffect(() => () => { active.current?.cancel() }, [])
+
+      const start = () => {
+        if (active.current || catalog.getSnapshot().epoch !== epoch) return
+        const controller = new AbortController()
+        let unsubscribe
+        const release = () => { active.current = null; unsubscribe?.() }
+        const job = { cancel() { release(); controller.abort() } }
+        active.current = job
+        unsubscribe = catalog.subscribe(() => {
+          if (catalog.getSnapshot().epoch === epoch) return
+          job.cancel()
+          setPending(false)
+          setError(null)
+        })
+        setPending(true)
+        setError(null)
+        void boundedDownload(controller, (blob, filename) => {
+          const anchor = link.current
+          if (!anchor || active.current !== job || catalog.getSnapshot().epoch !== epoch) return
+          const href = URL.createObjectURL(blob)
+          try {
+            anchor.href = href
+            anchor.download = filename
+            anchor.click()
+          } finally {
+            anchor.removeAttribute('href')
+            setTimeout(() => URL.revokeObjectURL(href), 1000)
+          }
+        }).catch(error => {
+          if (active.current === job) setError(String(error?.message ?? error))
+        }).finally(() => {
+          if (active.current !== job) return
+          release()
+          setPending(false)
+        })
+      }
+
+      return h(React.Fragment, null,
+        h('a', { hidden: true, ref: link, rel: 'noopener' }),
+        h('button', { type: 'button', className: 'mvp_button', disabled: pending,
+          title: t('export.modelsTitle'), onClick: start }, t('export.models')),
+        h('span', { className: 'mvp_exportStatus', role: 'status' }, pending ? t('export.preparing') : ''),
+        error ? h('span', { className: 'mvp_exportStatus', role: 'alert' }, t('export.failed', { message: error })) : null,
+      )
+    }
+
+
+    exports.ModelCsvExport = ModelCsvExport
+  })
+
+  // -------------------------------------------------------- model-kinds
+  define("model-kinds", function (require, module, exports) {
+    /** Catalog types shared by the editor and the Host's validation. */
+    const MODEL_KINDS = Object.freeze(['chat', 'image', 'video', 'embedding', 'rerank', 'audio', 'classifier', 'translation', 'decision'])
+
+
+    exports.MODEL_KINDS = MODEL_KINDS
+  })
+
   // -------------------------------------------------------- override-editor
   define("override-editor", function (require, module, exports) {
     const React = require('react')
     const h = React.createElement
 
-    const { modalityLabel, effortLabel, OVERRIDE_MODALITIES, OVERRIDE_EFFORTS } = require("format")
+    const { kindLabel, modalityLabel, effortLabel, OVERRIDE_MODALITIES, OVERRIDE_EFFORTS } = require("format")
+    const { MODEL_KINDS } = require("model-kinds")
     const { clientTrace } = require("diagnostic-events")
 
     function toggleItem(set, item) {
@@ -2786,6 +3127,7 @@ window.__ModuleLoader__.load({
 
     function ModelOverrideEditor({
       id, entry, revision, epoch, hasOverride, blocked, stale, detached, missing, name, t, overrides, onClose, onSaved, onDirty,
+      folded = false, rootRef,
       canDirect = false, canMap = false, canReferencePrefill = false, routeKind, referenceEfforts = [], referenceSource = '', referenceAlias = false,
     }) {
       const [kind, setKind] = React.useState(entry.kind ?? '')
@@ -2812,6 +3154,7 @@ window.__ModuleLoader__.load({
       const previewId = React.useId()
       const advancedId = React.useId()
       const hintId = React.useId()
+      const kindHintId = React.useId()
 
       // Focus only when opening the draft, never when a filter/collapse moves its row.
       React.useEffect(() => { title.current?.focus() }, [])
@@ -2836,12 +3179,24 @@ window.__ModuleLoader__.load({
       const skipped = suggested.filter((id) => !merged.includes(id))
       const levels = (ids) => ids.map((id) => effortLabel(id, t)).join(' / ')
       const selectedDefault = !efforts.size || efforts.has(defaultEffort) ? defaultEffort : ''
-      const hasFields = Boolean(kind || context.trim() || input.size || noReasoning || selected.length || selectedDefault)
+      const hasProviderFields = Boolean(context.trim() || input.size || noReasoning || selected.length)
+      const hasFields = Boolean(kind || hasProviderFields || selectedDefault)
       // With an entirely blank *untouched* draft, the adjacent, visible levels are the explicit
       // one-click reference action. Never refill a ladder the user removed, or add it to an unrelated edit.
       const directReference = !hasOverride && !touched && !hasFields && suggested.length > 0 && canReferencePrefill
       const directAllowed = canDirect && (!referenceApplied || canReferencePrefill)
-      const locked = busy || blocked || stale || missing
+      const mappable = !noReasoning && directAllowed && canMap ? selected.filter((id) => OVERRIDE_EFFORTS.includes(id)) : []
+      const hasMappings = mappable.some((id) => wireValues[id]?.trim() || (id === 'off' && omitOff))
+      const value = context.trim() ? Number(context) : undefined
+      const priorInput = entry.input ?? [], priorEfforts = entry.efforts ?? []
+      // Existing local values do not make a change to the catalog type a provider edit.
+      const providerEdited = value !== entry.contextWindow || hasMappings ||
+        input.size !== priorInput.length || priorInput.some(modality => !input.has(modality)) ||
+        noReasoning !== (entry.reasoningSupported === false) || selected.length !== priorEfforts.length ||
+        selected.some((id, index) => id !== priorEfforts[index].id)
+      const onlyKind = (kind !== (entry.kind ?? '') && !providerEdited) || (!hasProviderFields && Boolean(kind || entry.kind))
+      const canWriteProvider = directAllowed && !onlyKind && (hasProviderFields || directReference)
+      const locked = folded || busy || blocked || stale || missing
       const editingLocked = locked || preview
       const target = { provider: entry.provider, model: entry.model }
       const source = referenceSource || t('source.unknown')
@@ -2869,8 +3224,7 @@ window.__ModuleLoader__.load({
       const submit = (mode) => {
         if (editingLocked || saving.current || overrides.getSnapshot().epoch !== epoch || (mode === 'reset' && !hasOverride)) return
         const direct = mode === 'provider'
-        if (direct && (!directAllowed || (!hasFields && !directReference))) return
-        const value = context.trim() ? Number(context) : undefined
+        if (direct && !canWriteProvider) return
         if (mode !== 'reset' && value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) {
           setError(t('override.contextInvalid')); contextInput.current?.focus(); return
         }
@@ -2912,16 +3266,14 @@ window.__ModuleLoader__.load({
         key: id, type: 'button', className: 'mvp_chip', 'aria-pressed': pressed, disabled, onClick: () => { dirty(); action() },
       }, label)
       const labelField = (label, control) => h('label', { className: 'mvp_field' }, h('span', { className: 'mvp_fieldLabel' }, label), control)
-      const select = (label, value, options, setter) => h('select', {
-        className: 'mvp_select', 'aria-label': t(label), value, disabled: editingLocked,
+      const select = (label, value, options, setter, description) => h('select', {
+        className: 'mvp_select', 'aria-label': t(label), 'aria-describedby': description, value, disabled: editingLocked,
         onChange: (event) => { dirty(); setter(event.target.value) },
       }, options.map(([id, name]) => h('option', { key: id, value: id }, name)))
-      const kinds = [['', t('override.kindAuto')], ...['chat', 'image', 'video', 'embedding', 'rerank', 'audio', 'classifier', 'translation']
-        .map((id) => [id, id === 'chat' ? t('page.filter.chat') : t('tag.kind.' + id)])]
+      const automatic = !entry.kind && routeKind ? t('override.kindAutoCurrent', { kind: kindLabel(routeKind, t) }) : t('override.kindAuto')
+      const kinds = [['', automatic], ...MODEL_KINDS.map((id) => [id, kindLabel(id, t)])]
       const defaults = [['', t('override.defaultEffortAuto')], ...[...standalone, ...selected].map((id) => [id, effortLabel(id, t)])]
-      const mappable = !noReasoning && directAllowed && canMap ? selected.filter((id) => OVERRIDE_EFFORTS.includes(id)) : []
-      const hasMappings = mappable.some((id) => wireValues[id]?.trim() || (id === 'off' && omitOff))
-      return h('section', { id, className: 'mvp_editor', 'aria-labelledby': titleId,
+      return h('section', { id, ref: rootRef, className: 'mvp_editor', hidden: folded, 'aria-labelledby': titleId,
         onKeyDown: (event) => {
           if (event.key === 'Escape' && preview) { event.preventDefault(); event.stopPropagation(); togglePreview(false) }
         } },
@@ -2932,6 +3284,14 @@ window.__ModuleLoader__.load({
         detached ? h('p', { className: 'mvp_editorNote' }, t('override.detached')) : null,
         missing ? h('p', { className: 'mvp_editorError', role: 'alert' }, t('override.missingRoute')) : null,
         h('div', { className: 'mvp_editorGrid' },
+          h('label', { className: 'mvp_field' },
+            h('span', { className: 'mvp_fieldLabel' }, t('override.kind')),
+            select('override.kind', kind, kinds, setKind, kindHintId),
+            h('span', { id: kindHintId, className: 'mvp_editorNote' }, t('override.kindScope'))),
+          labelField(t('override.context'), h('input', { className: 'mvp_number', type: 'number', min: '1', step: '1', ref: contextInput,
+            'aria-label': t('override.context'), value: context, disabled: editingLocked, placeholder: t('override.contextPlaceholder'),
+            onInput: (event) => { dirty(); setContext(event.target.value) },
+          })),
           h('fieldset', { className: 'mvp_field mvp_field--wide' },
             h('legend', { className: 'mvp_fieldLabel' }, t('override.efforts')),
             h('div', { className: 'mvp_chips' },
@@ -2958,11 +3318,6 @@ window.__ModuleLoader__.load({
             referenceApplied && !preview ? h('span', { className: 'mvp_editorNote', role: 'status' }, t('override.referenceApplied')) : null,
           ),
           !noReasoning && (selected.length || defaultEffort) ? labelField(t('override.defaultEffort'), select('override.defaultEffort', selectedDefault, defaults, setDefaultEffort)) : null,
-          labelField(t('override.kind'), select('override.kind', kind, kinds, setKind)),
-          labelField(t('override.context'), h('input', { className: 'mvp_number', type: 'number', min: '1', step: '1', ref: contextInput,
-            'aria-label': t('override.context'), value: context, disabled: editingLocked, placeholder: t('override.contextPlaceholder'),
-            onInput: (event) => { dirty(); setContext(event.target.value) },
-          })),
           h('fieldset', { className: 'mvp_field mvp_field--wide' }, h('legend', { className: 'mvp_fieldLabel' }, t('override.input')),
             h('span', { className: 'mvp_editorNote' }, t('override.inputHelp')),
             h('div', { className: 'mvp_chips' }, OVERRIDE_MODALITIES.map((id) => chip(id, modalityLabel(id, t), input.has(id), editingLocked, () => setInput(toggleItem(input, id))))),
@@ -2992,7 +3347,7 @@ window.__ModuleLoader__.load({
         ) : null),
         stale || error ? h('div', { className: 'mvp_editorError', role: 'alert' }, stale ? t('override.conflict') : error) : null,
         h('div', { className: 'mvp_editorFooter' },
-          h('div', { id: hintId, className: 'mvp_editorNote' },
+          onlyKind ? null : h('div', { id: hintId, className: 'mvp_editorNote' },
             !directAllowed ? t('override.directOldHost') : directReference
               ? t('override.directReference', { levels: levels(merged) }) : t('override.directScope'),
             hasMappings ? h('div', null, t('override.mappingScope')) : null,
@@ -3001,10 +3356,10 @@ window.__ModuleLoader__.load({
             hasOverride ? h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', title: t('override.resetTitle'),
               disabled: editingLocked, onClick: () => submit('reset') }, t('override.reset')) : null,
             h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', disabled: busy || preview, onClick: onClose }, t('override.cancel')),
-            h('button', { type: 'button', className: 'mvp_button', disabled: editingLocked || (!hasFields && !hasOverride),
+            h('button', { type: 'button', className: onlyKind ? 'mvp_button mvp_button--accent' : 'mvp_button', disabled: editingLocked || (!hasFields && !hasOverride),
               onClick: () => submit('local') }, t('override.saveLocal')),
-            h('button', { type: 'button', className: 'mvp_button mvp_button--accent', 'aria-describedby': hintId,
-              disabled: editingLocked || !directAllowed || (!hasFields && !directReference), onClick: () => submit('provider') }, t('override.saveProvider')),
+            h('button', { type: 'button', className: onlyKind ? 'mvp_button' : 'mvp_button mvp_button--accent', 'aria-describedby': onlyKind ? kindHintId : hintId,
+              disabled: editingLocked || !canWriteProvider, onClick: () => submit('provider') }, t('override.saveProvider')),
             busy ? h('span', { className: 'mvp_editorNote', role: 'status' }, t('override.saving')) : null,
           ),
         ),
@@ -3044,26 +3399,6 @@ window.__ModuleLoader__.load({
         return Number.isInteger(thousands) ? `${thousands}K` : thousands.toFixed(1) + 'K'
       }
       return String(tokens)
-    }
-
-    /** Local-calendar `YYYY-MM-DD` stamp used by the ledger's day buckets. */
-    function dayKeyOf(time) {
-      const date = new Date(Number.isFinite(time) ? time : Date.now())
-      if (Number.isNaN(date.getTime())) return ''
-      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-    }
-
-    /** First day (Monday) of the local ISO week of `time`. */
-    function weekKeyOf(time) {
-      const date = new Date(Number.isFinite(time) ? time : Date.now())
-      const weekday = (date.getDay() + 6) % 7
-      date.setDate(date.getDate() - weekday)
-      return dayKeyOf(date.getTime())
-    }
-
-    /** Local calendar month prefix of `time`. */
-    function monthPrefixOf(time) {
-      return dayKeyOf(time).slice(0, 7)
     }
 
     /**
@@ -3108,13 +3443,13 @@ window.__ModuleLoader__.load({
 
     function bucket(model) {
       // One implementation lives in `format.mjs` as `bucketOf`; duplicating the
-      // four branches here meant the filter and the tag colours could drift apart.
+      // logic here would let the filter and its counts drift apart.
       return bucketOf(kindOf(model))
     }
 
     /** Counts per kind bucket for the whole list. */
     function countKinds(models) {
-      const counts = { chat: 0, image: 0, video: 0, other: 0 }
+      const counts = { chat: 0, image: 0, video: 0, audio: 0, embedding: 0, decision: 0, other: 0 }
       for (const model of models ?? []) counts[bucket(model)] += 1
       return counts
     }
@@ -3192,9 +3527,6 @@ window.__ModuleLoader__.load({
 
     exports.bucketTotalOf = bucketTotalOf
     exports.formatTokens = formatTokens
-    exports.dayKeyOf = dayKeyOf
-    exports.weekKeyOf = weekKeyOf
-    exports.monthPrefixOf = monthPrefixOf
     exports.computeFilteredGroups = computeFilteredGroups
     exports.countKinds = countKinds
     exports.checkerModelsOf = checkerModelsOf
@@ -3274,10 +3606,10 @@ window.__ModuleLoader__.load({
     }
 
     /** Return host elements (not an intermediate component) so the page can interleave its single keyed editor with these rows. */
-    function modelRow({ model, group, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, edit, toggle, facts, showFacts, editorId, t }) {
+    function modelRow({ model, group, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t }) {
       const tags = capabilityTags(model, t)
       const kind = kindOf(model)
-      const tinted = ['image', 'video', 'embedding', 'rerank', 'audio', 'classifier', 'translation'].includes(kind)
+      const tinted = ['image', 'video', 'embedding', 'rerank', 'audio', 'classifier', 'translation', 'decision'].includes(kind)
       return h('div', { key: 'row:' + rowId, className: 'mvp_modelBlock' },
         h('div', { className: 'mvp_row' + (isGenerationKind(kind) ? ' mvp_row--gen' : '') + (shown ? '' : ' mvp_row--off') + (tinted ? ' mvp_row--kind-' + kind : '') },
           h('div', { className: 'mvp_rowText' },
@@ -3291,7 +3623,7 @@ window.__ModuleLoader__.load({
             ),
           ),
           h('div', { className: 'mvp_rowActions' },
-            exposeEditor ? h('button', { type: 'button', className: 'mvp_button mvp_editButton', 'aria-expanded': isEditing,
+            exposeEditor ? h('button', { type: 'button', className: 'mvp_button mvp_editButton', ref: isEditing ? editRef : undefined, 'aria-expanded': isEditing,
               'aria-controls': isEditing ? editorId : undefined, 'aria-label': t('row.edit') + ': ' + (model.name || model.id),
               title: t(canOpenEditor || isEditing ? 'row.editTitle' : 'override.listNotReady'), disabled: editDisabled || (!canOpenEditor && !isEditing), onClick: edit,
             }, t('row.edit')) : null,
@@ -3320,9 +3652,11 @@ window.__ModuleLoader__.load({
     const { modelRow } = require("settings-rows")
     const { SettingsConfirm } = require("settings-confirm")
     const { useHidden, useSource } = require("hooks")
-    const { UsageToolbar } = require("usage-view")
+    const { ModelCsvExport } = require("model-export")
     const { VerifyPanel } = require("checker-view")
     const { DebugPanel, AboutPanel } = require("support-panels")
+    const { SubagentDescriptions } = require("subagent-view")
+    const { CommandModeSettings } = require("command-mode-view")
     const { clientTrace } = require("diagnostic-events")
 
     function affectedRoutes(groups, hidden, visible) {
@@ -3330,16 +3664,17 @@ window.__ModuleLoader__.load({
         .map((model) => ({ provider: group.id, model: model.id })))
     }
 
-    function focusOrFallback(target, fallback) {
-      if (target && target.isConnected !== false && !target.disabled) target.focus?.()
-      else fallback?.focus?.()
+    function focusFirstAvailable(...targets) {
+      const target = targets.find(node => typeof node?.focus === 'function' && node.isConnected !== false && !node.disabled && !node.closest?.('[hidden]'))
+      target?.focus()
     }
 
-    function makeSection(visibilityStore, catalog, overrides, usage, verify) {
+    function makeSection(visibilityStore, catalog, overrides, verify, subagentDescriptions, commandMode) {
       function ModelVisibilitySection({ t }) {
         const { hidden, snapshot } = useHidden(visibilityStore)
         const state = useSource(catalog)
         const overrideState = useSource(overrides)
+        const [activeSection, setActiveSection] = React.useState('providers')
         const [operation, setOperation] = React.useState(null)
         const [writeError, setError] = React.useState(null)
         const writeEpoch = snapshot.epoch
@@ -3360,16 +3695,20 @@ window.__ModuleLoader__.load({
         const [reasoningOnly, setReasoningOnly] = React.useState(false)
         const [minContext, setMinContext] = React.useState(0)
         const editTrigger = React.useRef(null)
+        const editGroupTrigger = React.useRef(null)
+        const editorRoot = React.useRef(null)
         const pendingFocus = React.useRef(null)
         const searchInput = React.useRef(null)
         const writeLock = React.useRef(false)
+        const directoryId = React.useId()
+        const toolsId = React.useId()
         const editorId = React.useId()
         const groupId = React.useId()
 
         React.useEffect(() => {
           if (!confirm && pendingFocus.current) {
-            const target = pendingFocus.current; pendingFocus.current = null
-            focusOrFallback(target, searchInput.current)
+            const targets = pendingFocus.current; pendingFocus.current = null
+            focusFirstAvailable(...targets, searchInput.current)
           }
         }, [confirm, editing?.id])
 
@@ -3433,7 +3772,7 @@ window.__ModuleLoader__.load({
           runWrite(() => visibilityStore.writeRoutes(routes, visible, snapshot), 'page.visibilityFailed')
         }
         const startConfirm = (spec, event) => { setConfirm({ ...spec, epoch: state.epoch, visibilityInstance: snapshot.instance, visibilityRevision: snapshot.revision, trigger: event?.currentTarget ?? null }) }
-        const cancelConfirm = () => { pendingFocus.current = confirm?.trigger || searchInput.current; setConfirm(null) }
+        const cancelConfirm = () => { pendingFocus.current = [confirm?.trigger]; setConfirm(null) }
         const openEditor = (group, model, trigger) => {
           if (!canOpenEditor) return
           const id = overrideIdentity(group.id, model.id)
@@ -3441,7 +3780,11 @@ window.__ModuleLoader__.load({
           setEditing({ id, epoch: overrideState.epoch, revision: overrideState.revisions.get(id) ?? null, entry: entryById.get(id) ?? { provider: group.id, model: model.id }, model, dirty: false })
           clientTrace('editor', 'open', { provider: group.id, model: model.id })
         }
-        const closeEditor = () => { pendingFocus.current = editTrigger.current || searchInput.current; setEditing(null); editTrigger.current = null }
+        const closeEditor = (restoreFocus = true) => {
+          pendingFocus.current = restoreFocus ? [editTrigger.current, editGroupTrigger.current] : null
+          setEditing(null)
+          editTrigger.current = null
+        }
         const askEditor = (group, model, event) => {
           if (!canOpenEditor || overrideState.pending) return
           const id = overrideIdentity(group.id, model.id)
@@ -3460,7 +3803,9 @@ window.__ModuleLoader__.load({
         const activeGroup = editing ? catalogById.get(editing.entry.provider) : null
         const currentModel = activeGroup?.models?.find((model) => model.id === editing.entry.model)
         const editorModel = currentModel || editing?.model
-        const editedShown = Boolean(editing && !effectiveFold.has(editing.entry.provider) && filtered.some((group) => group.id === editing.entry.provider && group.models.some((model) => model.id === editing.entry.model)))
+        const editorGroup = editing ? filtered.find(group => group.id === editing.entry.provider) : undefined
+        const editorFolded = Boolean(editorGroup && effectiveFold.has(editorGroup.id))
+        const editedShown = Boolean(!editorFolded && editorGroup?.models.some(model => model.id === editing.entry.model))
         const currentRevision = editing ? overrideState.revisions?.get(editing.id) ?? null : null
         const reference = editorModel?.referenceReasoning
         const evidence = editorModel?.fieldEvidence
@@ -3473,15 +3818,18 @@ window.__ModuleLoader__.load({
           // even when the row is filtered out, folded, removed or re-ordered by a background catalog read.
           key: 'draft:' + editing.id, id: editorId, entry: editing.entry, revision: editing.revision, epoch: editing.epoch, hasOverride: editing.revision !== null,
           stale: editing.epoch !== overrideState.epoch || (overridesReady && currentRevision !== editing.revision), blocked: !canOpenEditor,
-          detached: !editedShown, missing: state.status === 'ready' && !currentModel, name: editorModel.name || editorModel.id,
+          folded: editorFolded, detached: !editedShown && !editorFolded, rootRef: editorRoot,
+          missing: state.status === 'ready' && !currentModel, name: editorModel.name || editorModel.id,
           routeKind: kindOf(editorModel), t, overrides, canMap: features.includes('reasoningMappings'),
           canDirect: features.includes('effortDirect'), canReferencePrefill: features.includes('referencePrefill'),
           referenceEfforts: kindOf(editorModel) === 'chat' ? (reference || editorModel.reasoning)?.efforts : [],
           referenceSource: referenceLabel, referenceAlias: proof?.alias === true || (Boolean(reference) && editorModel.referenceReasoningAlias === true),
           onDirty: () => setEditing((previous) => previous?.id === editing.id && !previous.dirty ? { ...previous, dirty: true } : previous),
-          onClose: closeEditor,
+          onClose: () => closeEditor(),
           onSaved: (result, action) => {
-            closeEditor()
+            const node = editorRoot.current
+            const focused = document.activeElement
+            closeEditor(Boolean(node && !node.closest('[hidden]') && (!focused || focused === document.body || node.contains(focused))))
             setReceipt({ route: editing.id, epoch: state.epoch, name: editing.entry.provider + ' / ' + editing.entry.model, message: providerWriteNote(result?.provider, t, action, result) })
             void catalog.afterChange({ fresh: false })
           },
@@ -3490,35 +3838,40 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', onClick: () => setReceipt(null) }, t('page.dismissReceipt'))) : null
         let placedReceipt = false
         const rows = []
-        if (editor && !editedShown) rows.push(editor)
+        if (editor && !editorGroup) rows.push(editor)
         for (const [index, group] of filtered.entries()) {
           const models = group.models
           const allCount = catalogById.get(group.id)?.models?.length ?? models.length
           const name = providerLabel(group, t) || group.id
           const folded = effectiveFold.has(group.id)
           const countId = groupId + '-' + index
+          const ownsEditor = editorGroup === group
+          const draftHintId = ownsEditor && folded && editing.dirty ? countId + '-draft' : undefined
           const off = affectedRoutes([group], hidden, true)
           const visible = off.length > 0
           const routes = visible ? off : affectedRoutes([group], hidden, false)
           const actionKey = visible ? activeFilters ? 'group.showFiltered' : 'group.showAll' : activeFilters ? 'group.hideFiltered' : 'group.hideAll'
           rows.push(h('div', { key: 'head:' + group.id, className: 'mvp_groupHead' },
-            h('button', { type: 'button', className: 'mvp_groupTitle', 'aria-expanded': !folded, 'aria-describedby': countId,
+            h('button', { type: 'button', className: 'mvp_groupTitle', ref: ownsEditor ? editGroupTrigger : undefined,
+              'aria-expanded': !folded, 'aria-describedby': draftHintId ? countId + ' ' + draftHintId : countId,
               'aria-label': t(folded ? 'group.expandNamed' : 'group.collapseNamed', { name }), onClick: () => foldOne(group.id) },
               h('span', { className: 'mvp_chevron', 'aria-hidden': true }, folded ? '▸' : '▾'),
               h('span', { className: 'mvp_groupName' }, name),
               h('span', { className: 'mvp_groupCount', id: countId }, activeFilters
                 ? t('group.matchCount', { matches: models.length, total: allCount, enabled: models.length - off.length })
                 : t('group.count', { enabled: allCount - off.length, total: allCount })),
+              draftHintId ? h('span', { className: 'mvp_groupCount', id: draftHintId }, t('group.draftPending')) : null,
             ),
             h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', disabled: disabled || !routes.length,
               onClick: (event) => startConfirm({ kind: 'visibility', routes, visible, group: group.id, scope: name }, event) }, t(actionKey, { count: routes.length })),
           ))
+          if (ownsEditor && !editedShown) rows.push(editor)
           if (!folded) for (const model of models) {
             const id = overrideIdentity(group.id, model.id)
             const shown = !hidden.has(keyOf(group.id, model.id))
             rows.push(modelRow({ group, model, rowId: id, editorId, t, shown, disabled,
               exposeEditor: supportsOverrides && overrideState.available !== false, canOpenEditor, editDisabled: busy || overrideState.pending,
-              isEditing: editing?.id === id, edit: (event) => askEditor(group, model, event),
+              isEditing: editing?.id === id, editRef: editTrigger, edit: (event) => askEditor(group, model, event),
               toggle: () => changeVisibility([{ provider: group.id, model: model.id }], !shown), facts: facts === id, showFacts: (open) => setFacts(open ? id : null),
             }))
             if (editor && editing.id === id) rows.push(editor)
@@ -3527,7 +3880,7 @@ window.__ModuleLoader__.load({
         }
         if (note && !placedReceipt) rows.unshift(note)
         const loading = state.status === 'loading' || state.status === 'idle'
-        const options = [['all', total], ['chat', allKinds.chat], ['image', allKinds.image], ['video', allKinds.video], ['other', allKinds.other]]
+        const options = [['all', total], ...Object.entries(allKinds)]
         const failed = (state.providers ?? []).filter((provider) => provider && (provider.status === 'failed' || provider.status === 'unauthorized'))
         const filterButton = (key, label, pressed, action, tooltip) => h('button', { key, type: 'button', className: 'mvp_filter', 'aria-pressed': pressed, title: tooltip,
           onClick: () => { action(); clientTrace('filters', 'change', { status: key }) } }, label)
@@ -3552,16 +3905,17 @@ window.__ModuleLoader__.load({
             onCancel: cancelConfirm, onConfirm: () => { if (overrideState.pending) return; setConfirm(null); if (confirm.next) openEditor(confirm.next.group, confirm.next.model, confirm.trigger); else closeEditor() },
           })
         }
-        return h('div', { className: 'mvp_page' },
+        const directory = h('section', {
+          className: 'mvp_card mvp_directory', id: directoryId, 'aria-label': t('page.title'), hidden: activeSection !== 'catalog',
+        },
           h('div', { className: 'mvp_head' }, h('div', { className: 'mvp_headMain' }, h('h2', { className: 'mvp_title' }, t('page.title')),
-            h('span', { className: 'mvp_summary' }, total ? t('page.summary', { visible: total - hiddenCount, total }) : t(loading ? 'page.loading' : 'page.empty'))),
+            h('span', { className: 'mvp_summary', role: loading ? 'status' : undefined }, total ? t('page.summary', { visible: total - hiddenCount, total }) : t(loading ? 'page.loading' : 'page.empty'))),
             h('div', { className: 'mvp_headActions' },
+              h(ModelCsvExport, { catalog, epoch: state.epoch, t }),
               actionButton(refreshing ? 'page.refreshing' : 'page.refresh', 'page.refreshTitle', () => runCatalogAction(false), busy || refreshing || reloading),
               actionButton(reloading ? 'page.reloading' : 'page.reload', features.includes('reload') ? 'page.reloadTitle' : 'page.reloadUnavailable', () => runCatalogAction(true), busy || reloading || !features.includes('reload')),
             ),
           ),
-          h(DebugPanel, { key: 'debug:' + state.epoch, t, features }),
-          featuresKnown && !features.includes('usage') ? h('div', { className: 'mvp_usage mvp_usage--off' }, t('usage.hostStale'), h('div', { className: 'mvp_usageStatus' })) : h(UsageToolbar, { usage, t, features }),
           h('div', { className: 'mvp_filters' },
             h('input', { className: 'mvp_searchInput', type: 'search', value: query, ref: searchInput, placeholder: t('page.searchPlaceholder'), 'aria-label': t('page.searchPlaceholder'),
               onInput: (event) => setQuery(event.target.value) }),
@@ -3597,9 +3951,30 @@ window.__ModuleLoader__.load({
           h('div', { className: 'mvp_groups' }, rows),
           !matchCount && !loading && !state.error ? h('p', { className: 'mvp_note' }, t(total && activeFilters ? 'page.filterEmpty' : 'page.empty')) : null,
           confirmation,
+        )
+        const tools = h('section', {
+          className: 'mvp_modelTools', id: toolsId, 'aria-label': t('page.tools'), hidden: activeSection !== 'tools',
+        },
+          activeSection === 'tools' && features.includes('commandMode') && commandMode ? h(CommandModeSettings, { api: commandMode, t }) : null,
+          features.includes('subagentDescriptions') && subagentDescriptions ? h(SubagentDescriptions, { api: subagentDescriptions, t }) : null,
+          features.includes('diagnostics') ? h('section', { className: 'mvp_card mvp_diagnosticsCard', 'aria-label': t('page.diagnosticsTitle') },
+            h('strong', { className: 'mvp_cardTitle' }, t('page.diagnosticsTitle')),
+            h(DebugPanel, { key: 'debug:' + state.epoch, t, features }),
+          ) : null,
           h(VerifyPanel, { verify, catalog: state, t, observeVerify, canUse: featuresKnown && state.status === 'ready' && supportsVerify, onFinished: catalog.afterChange,
             canFullScan: supportsVerify && features.includes('verifyFullScan'), canSetMode: features.includes('verifyModes'), canSetSourceMode }),
           h(AboutPanel, { key: 'about:' + state.epoch, t, features }),
+        )
+        const sections = [['providers', 'page.providers'], ['catalog', 'page.title', directoryId], ['tools', 'page.tools', toolsId]]
+        // Keep the official provider editor and both plugin sections mounted while navigating.
+        return h(React.Fragment, null,
+          h('nav', { className: 'mvp_modelNav', 'aria-label': t('page.sections'), 'data-mvp-model-view': activeSection },
+            sections.map(([id, label, panel]) => h('button', {
+              key: id, type: 'button', 'aria-pressed': id === activeSection, 'aria-controls': panel,
+              onClick: () => setActiveSection(id),
+            }, t(label))),
+          ),
+          h('div', { className: 'mvp_page', hidden: activeSection === 'providers' }, directory, tools),
         )
       }
       return function HostModelVisibilitySection({ t }) {
@@ -3610,6 +3985,224 @@ window.__ModuleLoader__.load({
 
     exports.makeSection = makeSection
 
+  })
+
+  // -------------------------------------------------------- subagent-view
+  define("subagent-view", function (require, module, exports) {
+    const { overrideIdentity } = require("catalog-store")
+    const { useSource } = require("hooks")
+
+    const React = require('react')
+    const h = React.createElement
+    const DESCRIPTION_LIMIT = 160
+
+    const SUBAGENT_DICT = {
+      zh: {
+        'subagent.title': '子智能体模型描述',
+        'subagent.nativeOn': '原生选择已开启',
+        'subagent.nativeOff': '原生选择已关闭',
+        'subagent.nativeUnavailable': '原生模型选择不可用',
+        'subagent.deliveryPaused': '已暂停：原生模型选择不可用。',
+        'subagent.models': '已选 {count} 个模型',
+        'subagent.loading': '正在读取设置…',
+        'subagent.loadFailed': '无法读取子智能体设置。',
+        'subagent.retry': '重新读取',
+        'subagent.sharing': '在工具结果中显示描述',
+        'subagent.shareHelp': '将描述附在 list_subagent_models 的查询结果中。',
+        'subagent.promptInjection': '调用前注入上下文',
+        'subagent.promptHelp': '将描述放入主 Agent 的系统提示，无需先查询工具。',
+        'subagent.sessionScope': '模型授权随新会话生效。',
+        'subagent.nativeSetup': '在「插件 → 子智能体设置 → 模型选择」开启并选择模型。',
+        'subagent.description': '{provider} / {model} 的擅长任务',
+        'subagent.placeholder': '擅长任务，例如代码审查、版式设计',
+        'subagent.save': '保存描述',
+        'subagent.saving': '正在保存…',
+        'subagent.saved': '已保存',
+        'subagent.discard': '放弃草稿',
+        'subagent.discardStale': '清除冲突草稿',
+        'subagent.retained': '未选模型的描述（{count}）',
+        'subagent.remove': '删除描述',
+        'subagent.removeNamed': '删除 {provider} / {model} 的描述',
+        'subagent.limit': '描述数量已达上限。请清理旧描述后再保存。',
+        'subagent.stale': '设置有变动，请核对最新内容。',
+        'subagent.draftStale': '{count} 条草稿对应的模型或描述已变动。',
+        'subagent.saveFailed': '未能确认保存结果，请重新读取后核对。',
+        'subagent.previousHost': '连接已切换，之前的保存结果未确认。',
+        'subagent.readOnly': '当前设置只读。',
+      },
+      en: {
+        'subagent.title': 'Subagent model notes',
+        'subagent.nativeOn': 'Native selection on',
+        'subagent.nativeOff': 'Native selection off',
+        'subagent.nativeUnavailable': 'Native model selection unavailable',
+        'subagent.deliveryPaused': 'Paused: native model selection is unavailable.',
+        'subagent.models': '{count} selected',
+        'subagent.loading': 'Reading settings…',
+        'subagent.loadFailed': 'Could not read subagent settings.',
+        'subagent.retry': 'Reload',
+        'subagent.sharing': 'Show notes in tool results',
+        'subagent.shareHelp': 'Include notes in list_subagent_models results.',
+        'subagent.promptInjection': 'Inject notes before tool calls',
+        'subagent.promptHelp': 'Include notes in the main Agent’s system prompt without a tool lookup.',
+        'subagent.sessionScope': 'Model authorizations apply to new sessions.',
+        'subagent.nativeSetup': 'Open Plugins → Subagent settings → Model selection to enable and select models.',
+        'subagent.description': 'Task strengths for {provider} / {model}',
+        'subagent.placeholder': 'Task strengths, e.g. code review or layout design',
+        'subagent.save': 'Save notes',
+        'subagent.saving': 'Saving…',
+        'subagent.saved': 'Saved',
+        'subagent.discard': 'Discard draft',
+        'subagent.discardStale': 'Clear conflicting drafts',
+        'subagent.retained': 'Notes for deselected models ({count})',
+        'subagent.remove': 'Delete note',
+        'subagent.removeNamed': 'Delete the note for {provider} / {model}',
+        'subagent.limit': 'The note limit is reached. Delete old notes before saving.',
+        'subagent.stale': 'Settings changed. Review the current values.',
+        'subagent.draftStale': 'The model or note changed for {count} drafts.',
+        'subagent.saveFailed': 'Could not confirm the save. Reload and check the result.',
+        'subagent.previousHost': 'The connection changed before the save was confirmed.',
+        'subagent.readOnly': 'These settings are read-only.',
+      },
+    }
+
+    function draftRows(draft, state) {
+      if (!draft || draft.epoch !== state.epoch || draft.instance !== state.snapshot?.instance) return null
+      return draft.rows
+    }
+
+    function SubagentDescriptions({ api, t }) {
+      const state = useSource(api)
+      const { snapshot } = state
+      const [open, setOpen] = React.useState(false)
+      const [draft, setDraft] = React.useState(null)
+      const [feedback, setFeedback] = React.useState(null)
+      const shareId = React.useId()
+      const promptId = React.useId()
+      const edits = draftRows(draft, state)
+      const routes = snapshot?.routes ?? []
+      const retained = snapshot?.retained ?? []
+      const rows = new Map(routes.map(row => [overrideIdentity(row.provider, row.model), row]))
+      const conflicts = new Set()
+      const updates = []
+      for (const [key, edit] of edits ?? []) {
+        const current = rows.get(key)?.description
+        const description = edit.description.trim()
+        if (current === description) continue
+        if (current !== edit.before) conflicts.add(key)
+        else updates.push({ provider: edit.provider, model: edit.model, description })
+      }
+      const locked = state.status !== 'ready' || state.pending || state.refreshing || !snapshot?.writable
+      const flags = snapshot?.nativeAvailable
+        ? [t(snapshot.nativeEnabled ? 'subagent.nativeOn' : 'subagent.nativeOff'), t('subagent.models', { count: routes.length })]
+        : snapshot ? [t('subagent.nativeUnavailable')] : []
+      if (snapshot?.nativeEnabled) {
+        if (snapshot.enabled) flags.push(t('subagent.sharing'))
+        if (snapshot.injectIntoPrompt === true) flags.push(t('subagent.promptInjection'))
+      }
+      const notice = feedback && feedback.epoch === state.epoch && feedback.instance === snapshot?.instance ? feedback.key : null
+
+      const editRow = (row, next) => {
+        const key = overrideIdentity(row.provider, row.model)
+        if (locked || conflicts.has(key)) return
+        setFeedback(null)
+        setDraft(previous => {
+          const updated = new Map(draftRows(previous, state) ?? [])
+          if (next === row.description) updated.delete(key)
+          else updated.set(key, { provider: row.provider, model: row.model, description: next, before: row.description })
+          return updated.size ? { epoch: state.epoch, instance: snapshot.instance, rows: updated } : null
+        })
+      }
+
+      const forget = keys => setDraft(previous => {
+        const current = draftRows(previous, state)
+        if (!current) return previous
+        const remaining = new Map(current)
+        for (const key of keys) {
+          if (remaining.get(key) === edits?.get(key)) remaining.delete(key)
+        }
+        return remaining.size ? { ...previous, rows: remaining } : null
+      })
+
+      const save = async patch => {
+        if (locked || api.getSnapshot().pending) return
+        const identity = { epoch: state.epoch, instance: snapshot.instance }
+        setFeedback(null)
+        try {
+          await api.save(patch, state)
+          if (patch.edits) forget(patch.edits.map(row => overrideIdentity(row.provider, row.model)))
+          setFeedback({ ...identity, key: 'subagent.saved' })
+        } catch (error) {
+          const key = error?.code === 'subagent-descriptions/limit' ? 'subagent.limit'
+            : error?.status === 409 ? 'subagent.stale' : 'subagent.saveFailed'
+          setFeedback({ ...identity, key })
+        }
+      }
+
+      const reload = () => { setFeedback(null); void api.load({ supersede: true }) }
+      const deliverySwitch = (id, label, help, field) => {
+        const checked = snapshot[field]
+        const disabled = locked || (!checked && !snapshot.nativeAvailable)
+        return h('div', { className: 'mvp_sad_share' },
+          h('span', { id, title: t(help) }, t(label)),
+          h('span', { id: id + '-help', hidden: true }, t(help)),
+          h('button', { type: 'button', role: 'switch', className: 'mvp_switch', 'aria-labelledby': id,
+            'aria-describedby': id + '-help', 'aria-checked': checked, disabled,
+            onClick: () => { if (!disabled) void save({ [field]: !checked }) } }, h('span', { className: 'mvp_thumb' })))
+      }
+      return h('details', { className: 'mvp_card', open, onToggle: event => setOpen(event.currentTarget.open) },
+        h('summary', { className: 'mvp_sad_head' },
+          h('strong', null, t('subagent.title')),
+          flags.length ? h('span', { className: 'mvp_sad_status' }, flags.join(' · ')) : null),
+        open ? h('div', { className: 'mvp_sad_body' },
+          !snapshot && state.status !== 'error' ? h('p', { className: 'mvp_sad_status', role: 'status' }, t('subagent.loading')) : null,
+          snapshot ? deliverySwitch(shareId, 'subagent.sharing', 'subagent.shareHelp', 'enabled') : null,
+          typeof snapshot?.injectIntoPrompt === 'boolean'
+            ? deliverySwitch(promptId, 'subagent.promptInjection', 'subagent.promptHelp', 'injectIntoPrompt') : null,
+          snapshot ? h('p', { className: 'mvp_sad_status' },
+            t(!snapshot.nativeAvailable
+              ? snapshot.enabled || snapshot.injectIntoPrompt ? 'subagent.deliveryPaused' : 'subagent.nativeUnavailable'
+              : snapshot.nativeEnabled ? 'subagent.sessionScope' : 'subagent.nativeSetup')) : null,
+          snapshot && !snapshot.writable ? h('p', { className: 'mvp_sad_status' }, t('subagent.readOnly')) : null,
+          routes.length ? h('div', { className: 'mvp_sad_models' }, routes.map(row => {
+            const { provider, model, description } = row
+            const key = overrideIdentity(provider, model)
+            const conflicted = conflicts.has(key)
+            return h('label', { key, className: 'mvp_sad_row' },
+              h('span', { className: 'mvp_sad_model' }, h('strong', null, model), h('small', null, provider)),
+              h('input', { type: 'text', className: 'mvp_sad_input', 'aria-label': t('subagent.description', { provider, model }),
+                maxLength: DESCRIPTION_LIMIT, placeholder: t('subagent.placeholder'), disabled: locked || conflicted,
+                'aria-invalid': conflicted || undefined,
+                value: edits?.get(key)?.description ?? description, onChange: event => editRow(row, event.currentTarget.value) }))
+          })) : null,
+          retained.length ? h('details', { className: 'mvp_details' },
+            h('summary', null, t('subagent.retained', { count: retained.length })),
+            h('div', { className: 'mvp_sad_models' }, retained.map(({ provider, model, description }) =>
+              h('div', { className: 'mvp_sad_row', key: overrideIdentity(provider, model) },
+                h('span', { className: 'mvp_sad_model' }, h('strong', null, model), h('small', null, provider), h('span', null, description)),
+                h('div', { className: 'mvp_sad_actions' }, h('button', { type: 'button', className: 'mvp_button',
+                  'aria-label': t('subagent.removeNamed', { provider, model }), disabled: locked,
+                  onClick: () => { void save({ edits: [{ provider, model, description: '' }] }) } }, t('subagent.remove'))),
+              )))) : null,
+          conflicts.size ? h('div', { className: 'mvp_sad_actions' },
+            h('span', { role: 'alert' }, t('subagent.draftStale', { count: conflicts.size })),
+            h('button', { type: 'button', className: 'mvp_button', disabled: state.pending,
+              onClick: () => forget(conflicts) }, t('subagent.discardStale'))) : null,
+          state.status === 'error' ? h('div', { className: 'mvp_sad_actions', role: 'alert' }, t('subagent.loadFailed'),
+            h('button', { type: 'button', className: 'mvp_button', onClick: reload }, t('subagent.retry'))) : null,
+          state.lostReply ? h('div', { className: 'mvp_sad_actions', role: 'alert' }, t('subagent.previousHost'),
+            h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', onClick: api.clearLostReply }, t('page.dismissReceipt'))) : null,
+          routes.length || edits?.size || state.pending || notice ? h('div', { className: 'mvp_sad_actions' },
+            routes.length ? h('button', { type: 'button', className: 'mvp_button mvp_button--accent',
+              disabled: locked || !updates.length, onClick: () => { if (updates.length) void save({ edits: updates }) } }, t('subagent.save')) : null,
+            edits?.size ? h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', disabled: state.pending,
+              onClick: () => { setDraft(null); setFeedback(null) } }, t('subagent.discard')) : null,
+            state.pending || notice ? h('span', { className: 'mvp_sad_status', role: notice && notice !== 'subagent.saved' ? 'alert' : 'status' },
+              t(state.pending ? 'subagent.saving' : notice)) : null) : null) : null)
+    }
+
+
+    exports.SUBAGENT_DICT = SUBAGENT_DICT
+    exports.SubagentDescriptions = SubagentDescriptions
   })
 
   // -------------------------------------------------------- support-dict
@@ -3623,6 +4216,11 @@ window.__ModuleLoader__.load({
         'support.empty': '本轮还没有记录。开启后重做一次要排查的操作。', 'support.file': '本轮本机日志：{path}',
         'support.diskError': '本机日志未能写入，仍可复制内存中的记录。', 'support.dropped': '有 {count} 条较早或超限记录未显示。',
         'support.error': '操作未完成，请重试。', 'support.about': '关于插件', 'support.current': '当前版本',
+        'support.check': '检查更新', 'support.checking': '正在查询 npm…',
+        'support.upToDate': '已是最新版（npm：{version}）。', 'support.updateAvailable': '发现新版本（npm：{version}）。',
+        'support.localNewer': '当前版本高于 npm 最新版（{version}）。',
+        'support.checkTimeout': '查询 npm 超时，请重试。', 'support.checkFailed': '未能获取 npm 最新版本，请重试。',
+        'support.releases': '查看发布说明',
         'support.successor': '项目主页：DSH-The-Model-List', 'support.old': '当前宿主未提供版本信息。',
         'support.star': '给作者点一个 Star，作者会开心一整天！', 'support.issues': '问题反馈：GitHub Issues',
       },
@@ -3634,6 +4232,11 @@ window.__ModuleLoader__.load({
         'support.empty': 'No events yet. Turn on recording and repeat the operation.', 'support.file': 'Local log for this run: {path}',
         'support.diskError': 'Could not write the local log. In-memory events can still be copied.', 'support.dropped': '{count} earlier or excess events are not shown.',
         'support.error': 'The action did not complete. Please retry.', 'support.about': 'About the plugin', 'support.current': 'Installed version',
+        'support.check': 'Check for updates', 'support.checking': 'Checking npm…',
+        'support.upToDate': 'Up to date (npm: {version}).', 'support.updateAvailable': 'Update available (npm: {version}).',
+        'support.localNewer': 'Installed version is newer than npm ({version}).',
+        'support.checkTimeout': 'The npm check timed out. Please try again.', 'support.checkFailed': 'Could not check the latest npm version. Please try again.',
+        'support.releases': 'View release notes',
         'support.successor': 'Visit DSH-The-Model-List', 'support.old': 'This Host does not report version information.',
         'support.star': 'Give the project a star and make the author’s day!', 'support.issues': 'Report an issue on GitHub',
       },
@@ -3724,17 +4327,37 @@ window.__ModuleLoader__.load({
           h('div', { className: 'mvp_supportLine' }, button(t('support.copy'), copy, !entries.length), button(t('support.clear'), () => { setCopied(null); void s.call('diagnostics', { action: 'clear' }) }, !entries.length || s.busy), copied ? h('span', { role: 'status' }, t(copied)) : null)) : null)
     }
 
+    function versionCheckLabel(state, t) {
+      if (state.busy) return t('support.checking')
+      const data = state.data
+      if (!state.error && !data) return null
+      if (!state.error && typeof data?.latest === 'string') {
+        const args = { version: data.latest }
+        if (data.comparison === 'up-to-date') return t('support.upToDate', args)
+        if (data.comparison === 'local-newer') return t('support.localNewer', args)
+        if (data.comparison === 'update-available') return t('support.updateAvailable', args)
+      }
+      return t(!state.error && data?.error === 'timeout' ? 'support.checkTimeout' : 'support.checkFailed')
+    }
+
     function AboutPanel({ t, features }) {
       const supported = has(features, 'versionInfo')
+      const canCheck = supported && has(features, 'versionCheck')
       const [open, setOpen] = React.useState(false)
       const s = useSupportRequest(supported)
+      const check = useSupportRequest(canCheck)
       React.useEffect(() => { if (open && supported) void s.call('version') }, [open, supported])
-      const current = typeof s.data?.current === 'string' ? s.data.current : null
+      const current = s.data?.current ?? check.data?.current
+      const updateAvailable = !check.busy && !check.error && check.data?.comparison === 'update-available'
       return h('details', { className: 'mvp_support mvp_supportAbout', open, onToggle: e => setOpen(e.currentTarget.open) },
         h('summary', null, t('support.about')), h('style', null, aboutCss), open ? h('div', { className: 'mvp_supportResult' },
-          supported ? h('div', { className: 'mvp_supportLine', role: 'status' },
-            h('span', null, t('support.current') + ': ' + (current ?? '—')),
-            s.error ? h('small', { role: 'alert' }, t('support.error')) : null) : h('p', null, t('support.old')),
+          supported ? h('div', { className: 'mvp_supportLine' },
+            h('span', null, t('support.current') + ': ' + (typeof current === 'string' ? current : '—')),
+            canCheck ? button(t('support.check'), () => { if (check.idle()) void check.call('version?check=1') }, check.busy) : null,
+            s.error && typeof current !== 'string' ? h('small', { role: 'alert' }, t('support.error')) : null) : h('p', null, t('support.old')),
+          canCheck ? h('div', { className: 'mvp_supportLine' },
+            h('span', { role: 'status' }, versionCheckLabel(check, t)),
+            updateAvailable ? externalLink(PROJECT_URL + '/releases', t('support.releases')) : null) : null,
           h('p', null, externalLink(PROJECT_URL, t('support.successor'))),
           h('p', null, externalLink(PROJECT_URL, t('support.star'))),
           h('p', null, externalLink(PROJECT_URL + '/issues', t('support.issues')))) : null)
@@ -3747,7 +4370,7 @@ window.__ModuleLoader__.load({
 
   // -------------------------------------------------------- tags
   define("tags", function (require, module, exports) {
-    const { kindOf, sourceOf, sourceLabel, isInferredSource, formatContext, effortNames, defaultEffortName, modalityNames, modalityLabel, resolutionOf, manualFieldsOf } = require("format")
+    const { kindLabel, kindOf, sourceOf, sourceLabel, isInferredSource, formatContext, effortNames, defaultEffortName, modalityNames, modalityLabel, resolutionOf, manualFieldsOf } = require("format")
 
     // Evidence belongs to a field, never to a whole row: a context alias is not proof of a ladder.
     function withEvidence(tag, model, field, t) {
@@ -3774,14 +4397,14 @@ window.__ModuleLoader__.load({
     function generationTags(model, t) {
       const kind = kindOf(model)
       const kindSource = sourceOf(model, 'kind')
-      const kindLabel = t('tag.kind.' + kind) === 'tag.kind.' + kind ? t('tag.kind.unknown') : t('tag.kind.' + kind)
+      const label = kindLabel(kind, t)
       const titleKey = kind === 'image' ? 'tag.kindImageTitle' : kind === 'video' ? 'tag.kindVideoTitle' : 'tag.kindTitle'
       const tags = [
         {
           key: 'kind',
           tone: 'kind-' + kind,
-          label: kindLabel,
-          title: t(titleKey, { kind: kindLabel, source: sourceLabel(kindSource, t) }),
+          label,
+          title: t(titleKey, { kind: label, source: sourceLabel(kindSource, t) }),
           inferred: isInferredSource(kindSource),
         },
       ]
@@ -3821,6 +4444,11 @@ window.__ModuleLoader__.load({
       if (kind !== 'chat') return generationTags(model, t)
 
       const tags = []
+      if (sourceOf(model, 'kind') === 'manual') {
+        const label = kindLabel(kind, t)
+        tags.push(withEvidence({ key: 'kind', tone: 'neutral', label,
+          title: t('tag.kindTitle', { kind: label, source: sourceLabel('manual', t) }) }, model, 'kind', t))
+      }
       const reasoning = model.reasoning
       const reasoningSource = sourceOf(model, 'reasoning')
       const requestReasoning = Object.hasOwn(model, 'requestReasoning') ? model.requestReasoning
@@ -3965,203 +4593,6 @@ window.__ModuleLoader__.load({
     exports.capabilityTags = capabilityTags
     exports.tagClassOf = tagClassOf
 
-  })
-
-  // -------------------------------------------------------- usage-view
-  define("usage-view", function (require, module, exports) {
-    /**
-     * Token-usage strip with the two CSV exports.
-     *
-     * One line, four numbers, two icon-sized buttons: the strip is context, not
-     * the point of the page, so it must not push the model list down. Exact
-     * numbers live in the tooltip; the visible figure is the total.
-     */
-
-    const React = require('react')
-    const h = React.createElement
-
-    const { API } = require("constants")
-    const { bucketTotalOf, formatTokens } = require("pure")
-    const { useSource } = require("hooks")
-
-    /** Detail line for one window: input / output / cache split. */
-    function detailOf(range, t) {
-      if (!Array.isArray(range)) return t('usage.none')
-      // Exactly the four non-overlapping buckets exported to CSV, unrounded.
-      return t('usage.detail', {
-        input: range[0] ?? 0,
-        output: range[1] ?? 0,
-        cacheRead: range[2] ?? 0,
-        cacheWrite: range[3] ?? 0,
-      })
-    }
-
-    /** Download only a successful CSV response, not a Host JSON error document. */
-    async function download(type, signal) {
-      const response = await fetch(API + '/export?type=' + type, {
-        headers: { accept: 'text/csv' }, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
-      })
-      signal.throwIfAborted()
-      if (!response.ok) {
-        let detail = ''
-        try { detail = (await response.json())?.error?.message ?? '' } catch (_error) { /* status is enough */ }
-        throw new Error('HTTP ' + response.status + (detail ? ': ' + detail : ''))
-      }
-      if (!/^text\/csv(?:;|$)/i.test(response.headers.get('content-type') ?? '')) throw new Error('Expected a CSV response.')
-      const filename = /filename="([A-Za-z0-9_.-]+\.csv)"/i.exec(response.headers.get('content-disposition') ?? '')?.[1]
-      const blob = await response.blob()
-      signal.throwIfAborted() // A fetch shim may ignore abort and still resolve its body.
-      const href = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      try {
-        anchor.href = href
-        anchor.rel = 'noopener'
-        anchor.download = filename ?? 'the-model-list-' + type + '.csv'
-        document.body.appendChild(anchor)
-        anchor.click()
-      } finally {
-        anchor.remove()
-        // Leave time for the browser to acquire the blob before releasing the URL.
-        setTimeout(() => URL.revokeObjectURL(href), 1000)
-      }
-    }
-
-    // Cover headers, error documents and the final blob. Release the UI even if
-    // a nonconforming transport ignores abort; download guards its side effects.
-    async function boundedDownload(type, controller) {
-      const { signal } = controller
-      const timer = setTimeout(() => controller.abort(new Error('CSV download timed out')), 120_000)
-      let stop
-      const aborted = new Promise((_, reject) => {
-        stop = () => reject(signal.reason)
-        signal.addEventListener('abort', stop, { once: true })
-      })
-      try {
-        signal.throwIfAborted()
-        await Promise.race([download(type, signal), aborted])
-      } finally {
-        clearTimeout(timer)
-        signal.removeEventListener('abort', stop)
-      }
-    }
-
-    function UsageToolbar({ usage, t, features }) {
-      const state = useSource(usage)
-      const supported = features.length === 0 || features.includes('usage')
-      const ranges = state.snapshot?.ranges
-      const computing = state.snapshot?.computing === true
-      const scanError = state.snapshot?.error
-      const [exporting, setExporting] = React.useState(null)
-      const [exportError, setExportError] = React.useState(null)
-      const activeExport = React.useRef(null)
-      React.useEffect(() => () => {
-        activeExport.current?.cancel()
-      }, [])
-
-      const startExport = (type) => {
-        if (activeExport.current !== null || usage.getSnapshot().epoch !== state.epoch) return
-        const controller = new AbortController()
-        let unsubscribe
-        const job = { cancel() {
-          activeExport.current = null
-          unsubscribe?.()
-          controller.abort()
-        } }
-        activeExport.current = job
-        unsubscribe = usage.subscribe(() => {
-          if (usage.getSnapshot().epoch === state.epoch) return
-          job.cancel()
-          setExporting(null)
-          setExportError(null)
-        })
-        setExporting(type)
-        setExportError(null)
-        void boundedDownload(type, controller).catch(error => {
-          if (activeExport.current === job) setExportError(String(error?.message ?? error))
-        }).finally(() => {
-          if (activeExport.current !== job) return
-          activeExport.current = null
-          unsubscribe?.()
-          setExporting(null)
-        })
-      }
-
-      if (!supported) {
-        return h('div', { className: 'mvp_usage mvp_usage--off' }, t('usage.hostStale'))
-      }
-
-      const windows = [
-        ['today', 'usage.today', 'usage.todayTitle'],
-        ['week', 'usage.week', 'usage.weekTitle'],
-        ['month', 'usage.month', 'usage.monthTitle'],
-        ['total', 'usage.total', 'usage.totalTitle'],
-      ]
-
-      const notices = [
-        computing && t('usage.computing'),
-        exporting !== null && t(exporting === 'usage' ? 'usage.exportingUsage' : 'usage.exportingModels'),
-        (state.error || scanError) && t('usage.readFailed', { message: state.error || scanError }),
-        exportError !== null && t('usage.exportFailed', { message: exportError }),
-      ].filter(Boolean)
-
-      return h(
-        'div',
-        { className: 'mvp_usage' },
-        h('span', { className: 'mvp_usageLabel' }, t('usage.title')),
-        h(
-          'span',
-          { className: 'mvp_usageRanges' },
-          windows.map(([key, labelKey, titleKey]) => {
-            const range = ranges?.[key]
-            const total = bucketTotalOf(range)
-            // Zero from a cold or failed scan isn't yet a confirmed zero.
-            const known = Array.isArray(range) && (total > 0 || (!computing && !scanError && !state.error))
-            return h(
-              'span',
-              {
-                key,
-                className: 'mvp_stat' + (key === 'total' ? ' mvp_stat--total' : ''),
-                title: t(titleKey) + '\n' + (known ? detailOf(range, t) : t('usage.none')),
-              },
-              h('span', { className: 'mvp_statLabel' }, t(labelKey)),
-              h('span', { className: 'mvp_statValue' }, known ? formatTokens(total) : t('usage.none')),
-            )
-          }),
-        ),
-        h(
-          'span',
-          { className: 'mvp_usageActions' },
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'mvp_button mvp_button--quiet',
-              title: t('usage.exportUsageTitle'),
-              disabled: exporting !== null,
-              onClick: () => startExport('usage'),
-            },
-            t('usage.exportUsage'),
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'mvp_button mvp_button--quiet',
-              title: t('usage.exportModelsTitle'),
-              disabled: exporting !== null,
-              onClick: () => startExport('models'),
-            },
-            t('usage.exportModels'),
-          ),
-        ),
-        h('span', { className: 'mvp_usageStatus', role: 'status', 'aria-live': 'polite', 'aria-atomic': true,
-          title: notices.length ? notices.join('\n') : undefined, tabIndex: exporting || state.error || scanError || exportError ? 0 : undefined },
-          notices.map((text, i) => h('span', { key: i, className: 'mvp_usageStatusText' }, text))),
-      )
-    }
-
-
-    exports.UsageToolbar = UsageToolbar
   })
 
   // -------------------------------------------------------- visibility-codec
@@ -4309,6 +4740,154 @@ window.__ModuleLoader__.load({
     exports.editHiddenRoutes = editHiddenRoutes
   })
 
+  // -------------------------------------------------------- wallpaper-style
+  define("wallpaper-style", function (require, module, exports) {
+    /**
+     * Wallpaper Engine 1.5.2 sets data-we-adapter in the main client and removes it
+     * during disposal. The marker is independent of the wallpaper and glass toggles.
+     * The settings dialog owns its background in either mode.
+     */
+    const WALLPAPER_MODELS_CSS = `
+    @scope (body[data-we-adapter] [data-slot="settings.section"] > :has(> [data-slot="settings.models.footer"] > .mvp_modelNav)) {
+      :scope {
+        --mvp-we-accent: var(--we-accent-src, var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)));
+        /* The ordinary card token stays solid when wallpaper makes bg-base transparent. */
+        --mvp-we-tone: var(--dsw-alias-card-fill, var(--dsw-alias-bg-layer-1));
+        --mvp-we-card: rgb(from var(--mvp-we-tone) r g b / 1);
+        --mvp-we-inset: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--mvp-we-card));
+        --mvp-we-control: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, var(--mvp-we-card));
+        --mvp-we-track: color-mix(in srgb, var(--dsw-alias-label-primary) 11%, var(--mvp-we-card));
+        --mvp-we-edge: color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent);
+        --mvp-we-rim: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
+        --mvp-we-hover: color-mix(in srgb, var(--dsw-alias-label-primary) 13%, var(--mvp-we-card));
+        --dsw-alias-settings-card-fill: var(--mvp-we-card);
+        --dsw-alias-settings-card-stroke: var(--mvp-we-edge);
+        --dsw-alias-bg-module-platform: var(--mvp-we-inset);
+      }
+
+      :scope:where(body[data-ds-dark-theme] *) {
+        --mvp-we-card: oklch(from var(--mvp-we-tone) calc(l * .82) c h / 1);
+      }
+
+      :scope > h2 {
+        padding-block-end: 10px;
+        border-block-end: 1px solid var(--mvp-we-edge);
+        font-weight: 650;
+      }
+
+      /* Native provider rows and the add form use the overridden DSH tokens. */
+      :scope > ul > li,
+      :scope > ul + div > div:has(> div),
+      .mvp_page .mvp_card,
+      .mvp_page .mvp_support.mvp_supportAbout {
+        border: 1px solid var(--mvp-we-edge);
+        border-radius: 12px;
+        box-shadow: inset 0 1px 0 var(--mvp-we-rim);
+      }
+
+      :scope > ul + div > div > button {
+        background-color: var(--mvp-we-card);
+        border-color: var(--mvp-we-edge);
+        border-radius: 10px;
+      }
+
+      :scope > ul + div > div > button:hover:not(:disabled) {
+        background-color: var(--mvp-we-inset);
+      }
+
+      :scope > ul > li > div:first-child > span > button {
+        background-color: var(--mvp-we-control);
+        border-radius: 7px;
+      }
+
+      :scope > ul > li > div:first-child > span > button:hover:not(:disabled) {
+        background-color: var(--mvp-we-hover);
+      }
+
+      :scope > [data-slot="settings.models.footer"] > .mvp_modelNav {
+        background-color: var(--mvp-we-track);
+        border-color: var(--mvp-we-edge);
+        border-radius: 10px;
+        box-shadow: inset 0 1px 0 var(--mvp-we-rim);
+      }
+
+      .mvp_modelNav > button {
+        flex: 1 1 0;
+        padding-inline: 8px;
+        border-radius: 7px;
+        overflow-wrap: anywhere;
+      }
+
+      .mvp_modelNav > button[aria-pressed="true"] {
+        background-color: color-mix(in srgb, var(--mvp-we-accent) 19%, var(--mvp-we-track));
+        border-color: color-mix(in srgb, var(--mvp-we-accent) 72%, var(--mvp-we-edge));
+        color: var(--dsw-alias-label-primary);
+        font-weight: 650;
+        box-shadow: inset 0 1px 0 var(--mvp-we-rim);
+      }
+
+      .mvp_modelNav > button:not([aria-pressed="true"]):hover {
+        background-color: var(--mvp-we-hover);
+      }
+
+      .mvp_page .mvp_modelTools { gap: 12px; }
+
+      .mvp_page .mvp_directory .mvp_head {
+        padding-block-end: 10px;
+        border-block-end: 1px solid var(--mvp-we-edge);
+      }
+
+      .mvp_page .mvp_groupHead {
+        margin-block-start: 8px;
+        padding: 6px 8px;
+        background-color: var(--mvp-we-inset);
+        border-block-end: 0;
+        border-radius: 8px;
+      }
+
+      .mvp_page :is(.mvp_title, .mvp_cardTitle, .mvp_checkerTitle, .mvp_sad_head > strong, .mvp_supportAbout > summary)::before {
+        content: "";
+        display: inline-block;
+        inline-size: 3px;
+        block-size: .85em;
+        margin-inline-end: 7px;
+        border-radius: 999px;
+        background-color: var(--mvp-we-accent);
+        vertical-align: -.05em;
+      }
+
+      .mvp_page :is(.mvp_editor, .mvp_facts) {
+        background-color: var(--mvp-we-inset);
+        border-color: var(--mvp-we-edge);
+      }
+
+      .mvp_page :is(.mvp_searchInput, .mvp_select, .mvp_number, .mvp_contextSelect, .mvp_sad_input, .mvp_button:not(.mvp_button--quiet)) {
+        background-color: var(--mvp-we-control);
+      }
+
+      .mvp_page .mvp_button:not(.mvp_button--quiet):hover:not(:disabled) {
+        background-color: var(--mvp-we-hover);
+      }
+
+      .mvp_page .mvp_dialog {
+        background-color: var(--mvp-we-card);
+        border-color: var(--mvp-we-edge);
+      }
+
+      .mvp_page .mvp_switch[aria-checked="true"] {
+        background-color: color-mix(in srgb, var(--mvp-we-accent) 42%, var(--mvp-we-control));
+      }
+
+      .mvp_page .mvp_switch[aria-checked="true"] .mvp_thumb {
+        background-color: var(--dsw-alias-label-primary);
+      }
+    }
+    `
+
+
+    exports.WALLPAPER_MODELS_CSS = WALLPAPER_MODELS_CSS
+  })
+
   // -------------------------------------------------------- entry
   define("entry", function (require, module, exports) {
     /**
@@ -4322,39 +4901,42 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
 
-    const { NS, SECTION_ID } = require("constants")
+    const { ENTRY, MODELS_FOOTER_SLOT, NS } = require("constants")
     const { DICT } = require("dict")
     const { CHECKER_EN, CHECKER_ZH } = require("checker-dict")
     const { SUPPORT_DICT } = require("support-dict")
-    const { CSS } = require("css")
+    const { CSS, MODELS_CSS } = require("css")
     const { CHECKER_CSS } = require("checker-style")
+    const { WALLPAPER_MODELS_CSS } = require("wallpaper-style")
     const { setClientTraceSession } = require("diagnostic-events")
-    const { catalogAdvertisesBulk, createCatalog, createOverrides, createUsageApi, createVerifyApi, createVisibility } = require("catalog-store")
+    const { catalogAdvertisesBulk, createCatalog, createCommandModeApi, createOverrides, createSubagentDescriptionsApi, createVerifyApi, createVisibility } = require("catalog-store")
     const { makeSection } = require("settings-section")
     const { installComposerFilter } = require("composer-filter")
+    const { SUBAGENT_DICT } = require("subagent-view")
 
     const inject = ['slots', 'locale', 'remote', 'remote.session']
 
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, {
-        ...DICT, en: { ...DICT.en, ...CHECKER_EN, ...SUPPORT_DICT.en }, zh: { ...DICT.zh, ...CHECKER_ZH, ...SUPPORT_DICT.zh },
+        ...DICT,
+        en: { ...DICT.en, ...CHECKER_EN, ...SUPPORT_DICT.en, ...SUBAGENT_DICT.en },
+        zh: { ...DICT.zh, ...CHECKER_ZH, ...SUPPORT_DICT.zh, ...SUBAGENT_DICT.zh },
       }), 'the-model-list: dictionaries')
 
       ctx.effect(() => {
         const tag = document.createElement('style')
         tag.dataset.plugin = 'dsh-model-visibility'
-        tag.textContent = CSS + CHECKER_CSS
+        tag.textContent = MODELS_CSS + '\n@scope (.mvp_page) {\n' + CSS + CHECKER_CSS + '\n}\n' + WALLPAPER_MODELS_CSS
         document.head.appendChild(tag)
-        return () => {
-          tag.remove()
-        }
-      }, 'the-model-list: styles')
+        return () => { tag.remove() }
+      }, 'the-model-list: models styles')
 
       const visibility = createVisibility()
       const catalog = createCatalog(ctx)
       const overrides = createOverrides()
-      const usage = createUsageApi()
       const verify = createVerifyApi({ canEnableBulk: () => catalogAdvertisesBulk(catalog.getSnapshot()) })
+      const subagentDescriptions = createSubagentDescriptionsApi()
+      const commandMode = createCommandModeApi()
 
       ctx.effect(() => {
         const disposers = []
@@ -4365,31 +4947,34 @@ window.__ModuleLoader__.load({
             // A different Host may now own the same URL; fence queued visibility
             // intents before publishing the reset or reading the replacement Host.
             visibility.invalidate({ reset: true })
-            for (const store of [catalog, overrides, usage, verify, verify.bulk]) void store.invalidate({ reset: true })
+            for (const store of [catalog, overrides, verify, verify.bulk, subagentDescriptions, commandMode]) void store.invalidate({ reset: true })
           }),
         )
         if (ctx.remote !== undefined && typeof ctx.remote.$on === 'function') {
           for (const event of ['llm/adapters-updated', 'llm/models-updated']) {
-            disposers.push(ctx.remote.$on(event, () => { void catalog.invalidate({ fresh: true }); void verify.bulk.invalidate() }))
+            disposers.push(ctx.remote.$on(event, () => {
+              void catalog.invalidate({ fresh: true })
+              void verify.bulk.invalidate()
+              void subagentDescriptions.invalidate()
+            }))
           }
-          for (const event of [
-            'settings/document-updated',
-            'credentials/record-updated',
-            'credentials/reference-updated',
-          ]) {
-            disposers.push(
-              ctx.remote.$on(event, () => {
-                // Supersede a stale browser GET, but do not force new relay probes
-                // for unrelated settings edits (for example a visibility toggle).
-                void catalog.invalidate()
-                if (event === 'settings/document-updated') { void visibility.invalidate(); void verify.bulk.invalidate() }
-              }),
-            )
+          disposers.push(ctx.remote.$on('settings/document-updated', (namespace) => {
+            // Supersede stale reads without forcing relay probes on unrelated writes.
+            void catalog.invalidate()
+            void visibility.invalidate()
+            void verify.bulk.invalidate()
+            if (namespace === undefined || namespace === ENTRY) void commandMode.invalidate()
+            if (namespace === undefined || namespace === ENTRY || namespace === 'subagent-model-selection-settings') {
+              void subagentDescriptions.invalidate()
+            }
+          }))
+          for (const event of ['credentials/record-updated', 'credentials/reference-updated']) {
+            disposers.push(ctx.remote.$on(event, () => { void catalog.invalidate() }))
           }
         }
         return () => {
           setClientTraceSession(null)
-          for (const store of [visibility, catalog, overrides, usage, verify]) store.dispose()
+          for (const store of [visibility, catalog, overrides, verify, subagentDescriptions, commandMode]) store.dispose()
           for (const dispose of disposers) {
             try {
               dispose()
@@ -4400,23 +4985,14 @@ window.__ModuleLoader__.load({
         }
       }, 'the-model-list: catalog refresh')
 
-      const Section = makeSection(visibility, catalog, overrides, usage, verify)
-      ctx.effect(
-        () =>
-          ctx.slots.inject('settings.section', () =>
-            ctx.slots.register(
-              {
-                name: 'settings.section',
-                id: SECTION_ID,
-                order: 12,
-                locale: NS,
-                label: () => ctx.locale.bind(NS)('nav'),
-              },
-              Section,
-            ),
-          ),
-        'the-model-list: settings section',
-      )
+      const Section = makeSection(visibility, catalog, overrides, verify, subagentDescriptions, commandMode)
+      // The slot declaration follows the official Models plugin. No parallel
+      // section or shadow registration is needed for provider management.
+      ctx.slots.inject(MODELS_FOOTER_SLOT, () => ctx.slots.register({
+        name: MODELS_FOOTER_SLOT,
+        id: ENTRY,
+        locale: NS,
+      }, Section))
 
       ctx.inject(['modelDirectories'], (scope) => {
         installComposerFilter(scope, visibility)

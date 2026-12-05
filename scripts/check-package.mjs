@@ -12,4 +12,9 @@ if (forbidden.length) throw new Error('Unpublishable paths: ' + forbidden.join('
 for (const path of ['client.js', 'index.js', 'relay-host.js', 'response-host.js', 'cordis.patch.yml', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'lib/response-compat/LICENSE', 'locale/zh.json', 'locale/relay/zh.json', 'locale/response/zh.json']) {
   if (!paths.has(path)) throw new Error('Missing package file: ' + path)
 }
+const screenshots = JSON.parse(readFileSync(new URL('../screenshots.json', import.meta.url), 'utf8'))
+if (!paths.has('screenshots.json') || !Array.isArray(screenshots)) throw new Error('Missing or invalid screenshot manifest')
+for (const asset of screenshots) {
+  if (!paths.has(asset)) throw new Error('Missing package screenshot: ' + asset)
+}
 console.log(`${pack.name}@${pack.version}: ${paths.size} files checked`)

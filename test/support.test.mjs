@@ -30,13 +30,61 @@ test('diagnostics are opt-in, bounded, independently redacted, persisted and rem
   journal.clear();assert.equal(fs.readFileSync(stop.file,'utf8'),'');journal.dispose();assert.equal(journal.setEnabled(true).enabled,false)
 })
 
-test('the private bundle reports its local identity without a registry lookup', async t => {
-  t.mock.method(globalThis, 'fetch', () => assert.fail('Version reads must stay local'))
-  const snapshot = await createVersionInfo().read({ check: true })
+test('opening About only reads the local plugin version', async () => {
+  let calls = 0
+  const versions = createVersionInfo({ fetchImpl: () => { calls++ } })
+  const snapshot = await versions.read()
   assert.equal(snapshot.current, manifest.version)
   assert.equal(snapshot.package, manifest.name)
   assert.equal(snapshot.source, 'local')
   assert.equal(snapshot.latest, null)
+  assert.equal(calls, 0)
+})
+
+test('explicit checks read the public npm latest tag and compare SemVer', async () => {
+  for (const [current, latest, comparison] of [
+    ['2.0.2', '2.0.10', 'update-available'],
+    ['2.0.2-rc.2', '2.0.2-rc.10', 'update-available'],
+    ['2.0.2-rc.2', '2.0.2', 'update-available'],
+    ['2.0.2+local', '2.0.2', 'up-to-date'],
+    ['2.1.0-alpha', '2.0.10', 'local-newer'],
+  ]) {
+    const calls = []
+    const versions = createVersionInfo({ current, fetchImpl: async (url, options) => {
+      calls.push({ url, options })
+      return Response.json({ latest, next: '9.0.0' })
+    } })
+    assert.deepEqual(await versions.read({ check: true }), { current, package: manifest.name, source: 'npm', latest, comparison, error: null })
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].url, 'https://registry.npmjs.org/-/package/dsh-the-model-list/dist-tags')
+    assert.equal(calls[0].options.credentials, 'omit')
+    assert.equal(calls[0].options.redirect, 'error')
+  }
+})
+
+test('version lookup rejects invalid metadata, limits time and shares concurrent checks', async () => {
+  const responses = [() => new Response(null, { status: 503 }), () => Response.json({ next: '9.0.0' }),
+    () => Response.json({ latest: '2.0.2-rc.02' }), () => new Response('not json'),
+    () => new Response(' '.repeat(16 * 1024 + 1)), () => Response.json({ latest: '9.0.0' })]
+  const versions = createVersionInfo({ fetchImpl: () => responses.shift()() })
+  for (const error of ['unavailable', 'invalid-version', 'invalid-version', 'unavailable', 'unavailable', null]) {
+    const status = await versions.read({ check: true })
+    assert.equal(status.error, error)
+    assert.equal(status.latest, error === null ? '9.0.0' : null)
+  }
+
+  let calls = 0, signal
+  const stalled = createVersionInfo({ timeoutMs: 20, fetchImpl: (_, options) => {
+    calls++
+    signal = options.signal
+    return new Promise(() => {})
+  } })
+  const first = stalled.read({ check: true }), second = stalled.read({ check: true })
+  assert.equal((await stalled.read()).source, 'local')
+  assert.deepEqual((await Promise.all([first, second])).map(status => status.error), ['timeout', 'timeout'])
+  assert.equal(calls, 1)
+  assert.equal(signal.aborted, true)
+  stalled.dispose()
 })
 
 test('support routes accept a direct switch action and GET does not dispatch',async t=>{
@@ -60,6 +108,23 @@ test('support routes accept a direct switch action and GET does not dispatch',as
   const before=journal.snapshot().count;await req('diagnostics');assert.equal(journal.snapshot().count,before)
   const stopped = (await (await req('diagnostics',{action:'toggle',enabled:false,detail:true})).json()).value
   assert.equal(stopped.enabled,false);assert.ok(stopped.events.some(e=>e.step==='recording.off'));assert.ok(stopped.events.some(e=>e.step==='response.sent'))
+})
+
+test('version route dispatches only an explicit check=1', async () => {
+  const routes = new Map(), checks = []
+  const versions = createVersionInfo({ fetchImpl: async url => {
+    checks.push(url)
+    return Response.json({ latest: manifest.version })
+  } })
+  const connection = { fetch: { register: route => routes.set(route.path, route) } }
+  registerSupportRoutes({ effect: register => register() }, { connection, versions })
+  const route = routes.get('/api/dsh-the-model-list/version')
+  const get = async query => (await (await route.fetch(new Request(`http://local${route.path}${query}`))).json()).value
+  assert.equal((await get('')).latest, null)
+  assert.equal((await get('?check=0')).latest, null)
+  assert.deepEqual(checks, [])
+  assert.equal((await get('?check=1')).comparison, 'up-to-date')
+  assert.equal(checks.length, 1)
 })
 
 test('profile migration creates independent copies, never overwrites legacy; lock covers the read/merge/write', t=>{

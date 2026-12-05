@@ -57,6 +57,47 @@ test('protected routes keep local adapter declarations and visibility but skip l
   assert.deepEqual(checkerScopeOf(groups), { routes: 1, ids: 1 })
 })
 
+test('protected routes label specialist tasks locally without borrowing capability facts', async () => {
+  const { llm, configEditor } = topology()
+  llm.adapters.delete('our-free-model-region')
+  llm.discoverModels = () => assert.fail('discovery must not run')
+  llm.resolveModelInfo = async () => ({ inputModalities: ['text'] })
+  const cases = [
+    { id: 'openrouter/vendor/gpt-image-2', kind: 'image' },
+    { id: 'openrouter/google/lyria-3-clip-preview', kind: 'audio' },
+    { id: 'jev-1.13-free', kind: 'decision' },
+    { id: 'opencode/jev-1.13-free', kind: 'decision' },
+    { id: 'gpt-decision-helper', kind: 'chat' },
+    { id: 'vendor/veo-3', kind: 'video' },
+    { id: 'vendor/image-embedding', kind: 'embedding' },
+    { id: 'opaque-id', name: 'Acme Video Generator', kind: 'video' },
+    { id: 'claude-sonnet-4-6', kind: 'chat' },
+    { id: 'gpt-image-manually-classified', kind: 'audio', manual: true },
+  ]
+  llm.listModels = async () => cases.map(({ id, name }) => ({ id, name }))
+  const { groups } = await describeCatalog(llm, {
+    configEditor,
+    learned: { get: () => assert.fail('protected routes must not read learned evidence') },
+    overrides: { get: (provider, model) => model === 'gpt-image-manually-classified' ? { provider, model, kind: 'audio' } : undefined },
+  })
+  assert.deepEqual(groups.map(group => group.id), ['custom-route', 'dynamic-route'])
+  assert.deepEqual(checkerScopeOf(groups), { routes: 0, ids: 0 })
+  assert.deepEqual(checkerRoutesOf(groups), [])
+  for (const group of groups) {
+    assert.equal(group.verificationExcluded, true)
+    assert.deepEqual(group.models.map(row => row.kind), cases.map(row => row.kind))
+    for (const [index, row] of group.models.entries()) {
+      assert.equal(row.sources.kind, cases[index].manual ? 'manual' : row.kind === 'chat' ? 'unknown' : 'inferred')
+      assert.deepEqual(row.inputModalities, ['text'])
+      if (!cases[index].manual) assert.equal(row.outputModalities, undefined)
+      assert.equal(row.contextWindow, undefined)
+      assert.equal(row.requestReasoning, null)
+      assert.equal(row.referenceReasoning, undefined)
+      assert.equal(row.standardEffort, undefined)
+    }
+  }
+})
+
 test('verification skips protected listings and checker dispatch, and provider writes refuse them', async () => {
   const { llm, configEditor } = topology()
   llm.adapters.delete('our-free-model-region')

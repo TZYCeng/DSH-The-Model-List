@@ -1,4 +1,4 @@
-import { kindOf, sourceOf, sourceLabel, isInferredSource, formatContext, effortNames, defaultEffortName, modalityNames, modalityLabel, resolutionOf, manualFieldsOf } from './format.mjs'
+import { kindLabel, kindOf, sourceOf, sourceLabel, isInferredSource, formatContext, effortNames, defaultEffortName, modalityNames, modalityLabel, resolutionOf, manualFieldsOf } from './format.mjs'
 
 // Evidence belongs to a field, never to a whole row: a context alias is not proof of a ladder.
 function withEvidence(tag, model, field, t) {
@@ -25,14 +25,14 @@ function manualTag(model, t) {
 function generationTags(model, t) {
   const kind = kindOf(model)
   const kindSource = sourceOf(model, 'kind')
-  const kindLabel = t('tag.kind.' + kind) === 'tag.kind.' + kind ? t('tag.kind.unknown') : t('tag.kind.' + kind)
+  const label = kindLabel(kind, t)
   const titleKey = kind === 'image' ? 'tag.kindImageTitle' : kind === 'video' ? 'tag.kindVideoTitle' : 'tag.kindTitle'
   const tags = [
     {
       key: 'kind',
       tone: 'kind-' + kind,
-      label: kindLabel,
-      title: t(titleKey, { kind: kindLabel, source: sourceLabel(kindSource, t) }),
+      label,
+      title: t(titleKey, { kind: label, source: sourceLabel(kindSource, t) }),
       inferred: isInferredSource(kindSource),
     },
   ]
@@ -72,6 +72,11 @@ function capabilityTags(model, t) {
   if (kind !== 'chat') return generationTags(model, t)
 
   const tags = []
+  if (sourceOf(model, 'kind') === 'manual') {
+    const label = kindLabel(kind, t)
+    tags.push(withEvidence({ key: 'kind', tone: 'neutral', label,
+      title: t('tag.kindTitle', { kind: label, source: sourceLabel('manual', t) }) }, model, 'kind', t))
+  }
   const reasoning = model.reasoning
   const reasoningSource = sourceOf(model, 'reasoning')
   const requestReasoning = Object.hasOwn(model, 'requestReasoning') ? model.requestReasoning

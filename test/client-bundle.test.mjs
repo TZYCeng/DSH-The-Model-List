@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path'
 import vm from 'node:vm'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { MODELS_CSS } from '../client-src/css.mjs'
+import { WALLPAPER_MODELS_CSS } from '../client-src/wallpaper-style.mjs'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
@@ -24,6 +26,7 @@ const react = {
 /** Evaluate client.js against a fake `window.__ModuleLoader__`. */
 function loadClient() {
   const registered = []
+  const styles = []
   let exported
   const sandbox = {
     window: {
@@ -37,14 +40,19 @@ function loadClient() {
         },
       },
     },
-    document: { baseURI: 'http://127.0.0.1:1/' },
+    document: {
+      baseURI: 'http://127.0.0.1:1/',
+      createElement: () => ({ dataset: {}, remove() { styles.splice(styles.indexOf(this), 1) } }),
+      head: { appendChild: (node) => styles.push(node) },
+    },
     URL,
     console,
     setTimeout,
     clearTimeout,
+    clearInterval,
   }
   vm.runInNewContext(code, sandbox, { filename: 'client.js' })
-  return { registered, exported }
+  return { registered, exported, styles }
 }
 
 test('client.js registers under the exact package name', () => {
@@ -58,4 +66,50 @@ test('client.js factory returns a usable module', () => {
   assert.ok(exported.inject.includes('slots'))
   assert.ok(exported.inject.includes('locale'))
   assert.equal(typeof exported.apply, 'function')
+})
+
+test('model directory contributes only to the native Models footer', () => {
+  const { exported, styles } = loadClient()
+  const registrations = []
+  const effects = []
+  const watched = []
+  exported.apply({
+    effect: (fn) => { effects.push(fn()) },
+    on: () => () => {},
+    inject: () => {},
+    locale: { register: () => () => {} },
+    remote: {},
+    slots: {
+      inject: (key, mount) => { watched.push(key); effects.push(mount()) },
+      register: (options, component) => {
+        registrations.push({ options: { ...options }, component })
+        return () => { registrations.pop() }
+      },
+    },
+  })
+
+  assert.deepEqual(watched, ['settings.models.footer'])
+  assert.deepEqual(registrations.map((entry) => entry.options), [
+    { name: 'settings.models.footer', id: 'the-model-list', locale: 'the-model-list' },
+  ])
+  assert.equal(typeof registrations[0].component, 'function')
+  assert.match(styles[0].textContent, /@scope \(\.mvp_page\)/)
+  assert.match(styles[0].textContent, /\.mvp_modelNav\[data-mvp-model-view\]:not\(\[data-mvp-model-view="providers"\]\)/)
+  // The bundle writer indents multiline templates as part of the module body.
+  const withoutIndent = text => text.trim().replace(/^[ \t]+/gm, '')
+  assert.ok(withoutIndent(styles[0].textContent).endsWith(withoutIndent(WALLPAPER_MODELS_CSS)))
+  for (const dispose of effects.reverse()) dispose?.()
+  assert.equal(registrations.length, 0)
+  assert.equal(styles.length, 0)
+})
+
+test('Wallpaper Engine styles stay in Models and leave the settings backdrop to DSH', () => {
+  assert.match(WALLPAPER_MODELS_CSS.trimStart(), /^@scope \(body\[data-we-adapter\] \[data-slot="settings\.section"\] > :has\(> \[data-slot="settings\.models\.footer"\] > \.mvp_modelNav\)\) \{/)
+  assert.doesNotMatch(WALLPAPER_MODELS_CSS, /data-we-glass|data-we-wallpaper|data-shortcut-modal|var\(--dsw-alias-bg-base\)/)
+  assert.doesNotMatch(MODELS_CSS, /data-shortcut-modal|data-we-adapter|--dsw-alias-[\w-]+\s*:/)
+  assert.match(WALLPAPER_MODELS_CSS, /--dsw-alias-settings-card-fill:\s*var\(--mvp-we-card\)/)
+  assert.match(WALLPAPER_MODELS_CSS, /--dsw-alias-bg-module-platform:\s*var\(--mvp-we-inset\)/)
+  assert.match(WALLPAPER_MODELS_CSS, /\.mvp_dialog\s*\{\s*background-color:\s*var\(--mvp-we-card\)/)
+  assert.match(WALLPAPER_MODELS_CSS, /\.mvp_thumb\s*\{\s*background-color:\s*var\(--dsw-alias-label-primary\)/)
+  assert.ok(!pkg.dsh.client.inject.includes('dsh-plugin-wallpaper-engine'))
 })

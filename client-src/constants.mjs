@@ -4,8 +4,8 @@ export const NS = 'the-model-list'
 export const ENTRY = 'the-model-list'
 /** Config field persisted by the Host settings document. */
 export const FIELD = 'hidden'
-/** Settings section id. */
-export const SECTION_ID = 'the-model-list'
+/** Footer contribution belongs to the native Settings → Models section. */
+export const MODELS_FOOTER_SLOT = 'settings.models.footer'
 /**
  * Same-origin route the Host half registers through `connection.fetch`.
  * Resolved against the page base so a reverse-proxy prefix is preserved.

@@ -17,7 +17,6 @@ import {
   createCapabilityVerifier,
 } from '../lib/check-catalog.js'
 import { createLearnedCatalog } from '../lib/learned-catalog.js'
-import { createUsageLedger } from '../lib/usage-ledger.js'
 
 function tempHome() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'mv-verify-'))
@@ -119,7 +118,7 @@ function configEditorFor(settings) {
   } }
 }
 
-function verifierSetup({ replies, settings = defaultSettings(), learnedFile, ledger }) {
+function verifierSetup({ replies, settings = defaultSettings(), learnedFile }) {
   const llm = fakeLlm(replies)
   const learned = createLearnedCatalog({ file: learnedFile ?? path.join(tempHome(), 'learned.json') })
   const publicFetch = async (url) => ({
@@ -136,7 +135,6 @@ function verifierSetup({ replies, settings = defaultSettings(), learnedFile, led
     settings,
     configEditor: configEditorFor(settings),
     learned,
-    ledger,
     fetch: publicFetch,
     logger: { warn() {} },
   })
@@ -292,38 +290,25 @@ test('no checker route, no sweep', async () => {
   assert.equal(verifier.isRunning(), false)
 })
 
-test('the sweep records its own token spend into the ledger', async () => {
+test('checker token feedback is scoped to the current sweep', async (t) => {
   const home = tempHome()
-  const recorded = []
-  const ledger = {
-    notePluginUsage(entry) {
-      recorded.push(entry)
-    },
-  }
-  // The batch asks about every routable model except the checker, so the reply
-  // must cover both or the strict format check retries once (which is correct,
-  // but would double the spend this test is measuring).
-  const { verifier } = verifierSetup({
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  const { verifier, llm } = verifierSetup({
     replies: [
       '{"models":[{"id":"model-a","kind":"chat","input":["text","image"],"contextWindow":222000},' +
         '{"id":"model-b","kind":"chat","contextWindow":90000}]}',
     ],
-    ledger,
     learnedFile: path.join(home, 'learned.json'),
   })
-  await verifier.start({ checker: { provider: 'relay', model: 'checker-x' } })
-  assert.ok(recorded.length >= 1)
-  assert.equal(recorded[0].provider, 'relay')
-  assert.equal(recorded[0].model, 'checker-x')
-  assert.ok(recorded[0].usage.inputTokens > 0)
-  assert.equal(recorded.length, 1, 'one well-formed reply must not be retried')
-
-  // And a real ledger aggregates the same note into the day buckets.
-  const realLedger = createUsageLedger({ home, file: path.join(home, 'ledger.json'), sessionsRoot: path.join(home, 'sessions') })
-  for (const entry of recorded) realLedger.notePluginUsage(entry)
-  assert.deepEqual(realLedger.read().ranges.total.slice(0, 2), [100, 20])
+  const options = { checker: { provider: 'relay', model: 'checker-x' }, fullScan: true }
+  const first = await verifier.start(options)
+  const second = await verifier.start(options)
+  assert.equal(llm.calls.length, 2, 'each sweep must make one checker call')
+  for (const snapshot of [first, second]) {
+    assert.equal(snapshot.done, 2)
+    assert.deepEqual(snapshot.tokenUsage, [100, 20, 0, 0])
+  }
 })
-
 
 test('public-only mode never invokes checker or web and never writes alias-derived fields', async () => {
   const { llm, learned } = verifierSetup({ replies: [] })

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { toModelListCsv, toUsageCsv } from '../lib/export-csv.js'
+import { toModelListCsv } from '../lib/export-csv.js'
 
 /** Split a CRLF CSV body into rows of raw cells (naive, good enough for asserts). */
 function rowsOf(body) {
@@ -84,56 +84,11 @@ test('catalog and model lookup failures are visible without dropping good rows',
   assert.equal(globalWarning, ',,,,,,,,,,Catalog lookup failed: no provider registry')
 })
 
-test('usage CSV expands each window into the four numeric columns', () => {
-  const summary = {
-    ranges: { today: [1, 2, 3, 4], week: [5, 6, 0, 0], month: [7, 8, 0, 0], total: [9, 10, 0, 0] },
-    days: { '2026-11-09': [9, 10, 0, 0], '2026-11-08': [1, 1, 0, 0] },
-    byModel: { 'relay/grok-4.7': [9, 10, 0, 0] },
-    byModelRange: '2026-11-01 through 2026-11-09 (local dates, inclusive)',
-  }
-  const rows = rowsOf(toUsageCsv(summary))
-  assert.equal(rows[0], 'section,range,input,output,cacheRead,cacheWrite')
-  assert.equal(rows[1], 'sum,today,1,2,3,4')
-  assert.equal(rows[4], 'sum,total,9,10,0,0')
-  const dataRows = rows.filter((row) => row.startsWith('2026-'))
-  assert.deepEqual(dataRows, ['2026-11-08,1,1,0,0', '2026-11-09,9,10,0,0'])
-  assert.ok(rows.includes('range,provider/model,input,output,cacheRead,cacheWrite'))
-  assert.ok(rows.includes('"2026-11-01 through 2026-11-09 (local dates, inclusive)",relay/grok-4.7,9,10,0,0'))
-})
-
-test('a partial usage export carries the storage warning in the CSV', () => {
-  assert.ok(rowsOf(toUsageCsv({ error: 'Incomplete usage, previous totals kept.' }))
-    .includes('warning,"Incomplete usage, previous totals kept."'))
-})
-
-test('the real ledger shape (a tuple per day) does not crash the exporter', () => {
-  // `read()` returns `days: { dayKey: [in,out,cr,cw] }`; the exporter used to
-  // iterate it as `{ dayKey: { route: tuple } }` and threw
-  // "values.every is not a function" on the very first real ledger.
-  const snapshot = {
-    ranges: { today: [5, 1, 0, 0], week: [5, 1, 0, 0], month: [5, 1, 0, 0], total: [5, 1, 0, 0] },
-    days: { '2026-11-09': [5, 1, 0, 0] },
-    byModel: { 'relay/a': [5, 1, 0, 0], '*': [5, 1, 0, 0] },
-  }
-  assert.doesNotThrow(() => toUsageCsv(snapshot))
-  const rows = rowsOf(toUsageCsv(snapshot))
-  assert.ok(rows.includes('2026-11-09,5,1,0,0'))
-  // The `*` convenience row must never be exported as a route.
-  assert.equal(rows.some((row) => row.includes(',*,')), false)
-})
-
-test('both exporters quote commas, quotes and newlines', () => {
-  const catalog = { groups: [{ id: 'relay,inc', name: 'R', models: [model({ id: 'a"b' })] }] }
+test('the model list quotes commas, quotes and newlines', () => {
+  const catalog = { groups: [{ id: 'relay,inc', name: 'R', models: [model({ id: 'a"b\nc' })] }] }
   const body = toModelListCsv(catalog, { hidden: [] })
   assert.ok(body.includes('"relay,inc"'))
-  assert.ok(body.includes('"a""b"'))
-
-  const usage = toUsageCsv({
-    ranges: { today: [1, 0, 0, 0], week: [0, 0, 0, 0], month: [0, 0, 0, 0], total: [1, 0, 0, 0] },
-    days: { '2026-11-09': [1, 0, 0, 0] },
-    byModel: { 'relay/a,b': [1, 0, 0, 0] },
-  })
-  assert.ok(usage.includes('"relay/a,b"'), 'the route column must be quoted')
+  assert.ok(body.includes('"a""b\nc"'))
 })
 
 test('formula-looking model ids are defused for spreadsheets', () => {
@@ -161,5 +116,4 @@ test('formula-looking model ids are defused for spreadsheets', () => {
 test('empty and malformed catalogs still produce a header', () => {
   assert.equal(rowsOf(toModelListCsv({ groups: [] }))[0].startsWith('provider,model'), true)
   assert.equal(rowsOf(toModelListCsv(undefined))[0].startsWith('provider,model'), true)
-  assert.equal(rowsOf(toUsageCsv(undefined))[0].startsWith('section,range'), true)
 })

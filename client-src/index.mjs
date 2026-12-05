@@ -9,39 +9,42 @@
 const React = require('react')
 const h = React.createElement
 
-import { NS, SECTION_ID } from './constants.mjs'
+import { ENTRY, MODELS_FOOTER_SLOT, NS } from './constants.mjs'
 import { DICT } from './dict.mjs'
 import { CHECKER_EN, CHECKER_ZH } from './checker-dict.mjs'
 import { SUPPORT_DICT } from './support-dict.mjs'
-import { CSS } from './css.mjs'
+import { CSS, MODELS_CSS } from './css.mjs'
 import { CHECKER_CSS } from './checker-style.mjs'
+import { WALLPAPER_MODELS_CSS } from './wallpaper-style.mjs'
 import { setClientTraceSession } from './diagnostic-events.mjs'
-import { catalogAdvertisesBulk, createCatalog, createOverrides, createUsageApi, createVerifyApi, createVisibility } from './catalog-store.mjs'
+import { catalogAdvertisesBulk, createCatalog, createCommandModeApi, createOverrides, createSubagentDescriptionsApi, createVerifyApi, createVisibility } from './catalog-store.mjs'
 import { makeSection } from './settings-section.mjs'
 import { installComposerFilter } from './composer-filter.mjs'
+import { SUBAGENT_DICT } from './subagent-view.mjs'
 
 const inject = ['slots', 'locale', 'remote', 'remote.session']
 
 function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, {
-    ...DICT, en: { ...DICT.en, ...CHECKER_EN, ...SUPPORT_DICT.en }, zh: { ...DICT.zh, ...CHECKER_ZH, ...SUPPORT_DICT.zh },
+    ...DICT,
+    en: { ...DICT.en, ...CHECKER_EN, ...SUPPORT_DICT.en, ...SUBAGENT_DICT.en },
+    zh: { ...DICT.zh, ...CHECKER_ZH, ...SUPPORT_DICT.zh, ...SUBAGENT_DICT.zh },
   }), 'the-model-list: dictionaries')
 
   ctx.effect(() => {
     const tag = document.createElement('style')
     tag.dataset.plugin = 'dsh-model-visibility'
-    tag.textContent = CSS + CHECKER_CSS
+    tag.textContent = MODELS_CSS + '\n@scope (.mvp_page) {\n' + CSS + CHECKER_CSS + '\n}\n' + WALLPAPER_MODELS_CSS
     document.head.appendChild(tag)
-    return () => {
-      tag.remove()
-    }
-  }, 'the-model-list: styles')
+    return () => { tag.remove() }
+  }, 'the-model-list: models styles')
 
   const visibility = createVisibility()
   const catalog = createCatalog(ctx)
   const overrides = createOverrides()
-  const usage = createUsageApi()
   const verify = createVerifyApi({ canEnableBulk: () => catalogAdvertisesBulk(catalog.getSnapshot()) })
+  const subagentDescriptions = createSubagentDescriptionsApi()
+  const commandMode = createCommandModeApi()
 
   ctx.effect(() => {
     const disposers = []
@@ -52,31 +55,34 @@ function apply(ctx) {
         // A different Host may now own the same URL; fence queued visibility
         // intents before publishing the reset or reading the replacement Host.
         visibility.invalidate({ reset: true })
-        for (const store of [catalog, overrides, usage, verify, verify.bulk]) void store.invalidate({ reset: true })
+        for (const store of [catalog, overrides, verify, verify.bulk, subagentDescriptions, commandMode]) void store.invalidate({ reset: true })
       }),
     )
     if (ctx.remote !== undefined && typeof ctx.remote.$on === 'function') {
       for (const event of ['llm/adapters-updated', 'llm/models-updated']) {
-        disposers.push(ctx.remote.$on(event, () => { void catalog.invalidate({ fresh: true }); void verify.bulk.invalidate() }))
+        disposers.push(ctx.remote.$on(event, () => {
+          void catalog.invalidate({ fresh: true })
+          void verify.bulk.invalidate()
+          void subagentDescriptions.invalidate()
+        }))
       }
-      for (const event of [
-        'settings/document-updated',
-        'credentials/record-updated',
-        'credentials/reference-updated',
-      ]) {
-        disposers.push(
-          ctx.remote.$on(event, () => {
-            // Supersede a stale browser GET, but do not force new relay probes
-            // for unrelated settings edits (for example a visibility toggle).
-            void catalog.invalidate()
-            if (event === 'settings/document-updated') { void visibility.invalidate(); void verify.bulk.invalidate() }
-          }),
-        )
+      disposers.push(ctx.remote.$on('settings/document-updated', (namespace) => {
+        // Supersede stale reads without forcing relay probes on unrelated writes.
+        void catalog.invalidate()
+        void visibility.invalidate()
+        void verify.bulk.invalidate()
+        if (namespace === undefined || namespace === ENTRY) void commandMode.invalidate()
+        if (namespace === undefined || namespace === ENTRY || namespace === 'subagent-model-selection-settings') {
+          void subagentDescriptions.invalidate()
+        }
+      }))
+      for (const event of ['credentials/record-updated', 'credentials/reference-updated']) {
+        disposers.push(ctx.remote.$on(event, () => { void catalog.invalidate() }))
       }
     }
     return () => {
       setClientTraceSession(null)
-      for (const store of [visibility, catalog, overrides, usage, verify]) store.dispose()
+      for (const store of [visibility, catalog, overrides, verify, subagentDescriptions, commandMode]) store.dispose()
       for (const dispose of disposers) {
         try {
           dispose()
@@ -87,23 +93,14 @@ function apply(ctx) {
     }
   }, 'the-model-list: catalog refresh')
 
-  const Section = makeSection(visibility, catalog, overrides, usage, verify)
-  ctx.effect(
-    () =>
-      ctx.slots.inject('settings.section', () =>
-        ctx.slots.register(
-          {
-            name: 'settings.section',
-            id: SECTION_ID,
-            order: 12,
-            locale: NS,
-            label: () => ctx.locale.bind(NS)('nav'),
-          },
-          Section,
-        ),
-      ),
-    'the-model-list: settings section',
-  )
+  const Section = makeSection(visibility, catalog, overrides, verify, subagentDescriptions, commandMode)
+  // The slot declaration follows the official Models plugin. No parallel
+  // section or shadow registration is needed for provider management.
+  ctx.slots.inject(MODELS_FOOTER_SLOT, () => ctx.slots.register({
+    name: MODELS_FOOTER_SLOT,
+    id: ENTRY,
+    locale: NS,
+  }, Section))
 
   ctx.inject(['modelDirectories'], (scope) => {
     installComposerFilter(scope, visibility)

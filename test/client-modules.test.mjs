@@ -16,14 +16,13 @@ import {
   checkerRoutesOf,
   computeFilteredGroups,
   countKinds,
-  dayKeyOf,
   formatTokens,
-  monthPrefixOf,
-  weekKeyOf,
 } from '../client-src/pure.mjs'
 import { DICT } from '../client-src/dict.mjs'
+import { kindLabel } from '../client-src/format.mjs'
+import { MODEL_KINDS } from '../lib/capability-catalog.js'
 import { CSS } from '../client-src/css.mjs'
-import { catalogAdvertisesBulk, createCatalog, createOverrides, createUsageApi, createVerifyApi, createBulkEffortsApi } from '../client-src/catalog-store.mjs'
+import { catalogAdvertisesBulk, createCatalog, createOverrides, createSubagentDescriptionsApi, createVerifyApi, createBulkEffortsApi } from '../client-src/catalog-store.mjs'
 import { CHECKER_EN, CHECKER_ZH } from '../client-src/checker-dict.mjs'
 import { SUPPORT_DICT } from '../client-src/support-dict.mjs'
 import { patchDirectoryStore } from '../client-src/composer-filter.mjs'
@@ -42,13 +41,6 @@ test('bucketTotalOf tolerates partial buckets', () => {
   assert.equal(bucketTotalOf([1, 2]), 3)
   assert.equal(bucketTotalOf(undefined), 0)
   assert.equal(bucketTotalOf([1, null, 2]), 3)
-})
-
-test('dayKeyOf, weekKeyOf and monthPrefixOf follow the local calendar', () => {
-  const sunday = new Date(2026, 10, 8).getTime()
-  assert.equal(dayKeyOf(sunday), '2026-11-08')
-  assert.equal(weekKeyOf(sunday), '2026-11-02')
-  assert.equal(monthPrefixOf(sunday), '2026-11')
 })
 
 /** Minimal model records used by the filter tests below. */
@@ -100,11 +92,22 @@ test('visibility uses provider-scoped hidden keys and combines with all capabili
   assert.equal(hidden.size, 4)
 })
 
-test('countKinds buckets chat / image / video / other', () => {
-  assert.deepEqual(
-    countKinds([model('a', 'chat'), model('b', 'image'), model('c', 'video'), model('d', 'embedding'), model('e')]),
-    { chat: 2, image: 1, video: 1, other: 1 },
-  )
+test('embedding, audio and decision have separate counts and filters, outside Other', () => {
+  const models = [model('a', 'chat'), model('b', 'image'), model('c', 'video'), model('d', 'embedding'), model('e'), model('f', 'rerank'), model('g', 'audio'), model('h', 'decision')]
+  assert.deepEqual(countKinds(models), { chat: 2, image: 1, video: 1, audio: 1, embedding: 1, decision: 1, other: 1 })
+  const groups = [group('relay', models)]
+  for (const [filter, id] of [['embedding', 'd'], ['other', 'f'], ['audio', 'g'], ['decision', 'h']]) {
+    assert.deepEqual(computeFilteredGroups(groups, { filter })[0].models.map(m => m.id), [id])
+  }
+})
+
+test('all supported manual model types have a label in both locales', () => {
+  for (const dict of [DICT.en, DICT.zh]) {
+    const labels = MODEL_KINDS.map(kind => kindLabel(kind, key => dict[key] ?? key))
+    assert.equal(new Set(labels).size, MODEL_KINDS.length)
+    assert.ok(!labels.includes(dict['tag.kind.unknown']))
+    assert.equal(dict['tag.kind.embedding'], dict['page.filter.embedding'])
+  }
 })
 
 test('checkerRoutesOf keeps only routes with models', () => {
@@ -119,11 +122,12 @@ test('DICT keeps zh and en in lock-step and translates the new panels', () => {
   const zh = Object.keys(DICT.zh)
   const en = Object.keys(DICT.en)
   assert.deepEqual(zh.sort(), en.sort())
-  assert.ok(zh.includes('usage.title'))
+  assert.ok(zh.includes('export.models'))
+  assert.ok(zh.includes('group.draftPending'))
   assert.ok(zh.includes('checker.writeBack'))
   assert.ok(zh.includes('source.snapshot'))
-  assert.notEqual(DICT.zh['usage.detail'], DICT.en['usage.detail'])
-  assert.ok(CSS.includes('mvp_usage') && CSS.includes('mvp_checker'))
+  assert.notEqual(DICT.zh['export.models'], DICT.en['export.models'])
+  assert.ok(CSS.includes('mvp_exportStatus') && CSS.includes('mvp_checker'))
 })
 
 test('About has localized links and keeps the requested Chinese Star invitation', () => {
@@ -244,46 +248,68 @@ test('verify cancel supersedes stale GET errors without exposing a ghost run', a
   assert.equal(verify.getSnapshot().error, null)
 })
 
-test('the usage store reads the ledger snapshot', async () => {
-  const labels = []
-  const fetchImpl = async () => ({
-    ok: true,
-    json: async () => ({
-      ok: true,
-      value: {
-        generatedAt: 1,
-        computing: false,
-        progress: null,
-        ranges: { today: [1, 2, 0, 0], week: [3, 4, 0, 0], month: [5, 6, 0, 0], total: [7, 8, 0, 0] },
-        days: {},
-        byModel: {},
-      },
-    }),
-  })
-  const original = globalThis.fetch
-  globalThis.fetch = fetchImpl
-  try {
-    const usage = createUsageApi()
-    await usage.load()
-    const snapshot = usage.getSnapshot().snapshot
-    assert.deepEqual(snapshot.ranges.today, [1, 2, 0, 0])
-    labels.push(snapshot.ranges.total[1])
-  } finally {
-    globalThis.fetch = original
-  }
-})
-
 const json = value => Response.json({ ok: true, value })
 const countsOf = rows => Object.fromEntries(['pending', 'written', 'skipped', 'failed'].map(k => [k, rows.filter(r => r.status === k).length]))
 const emptyBulk = () => ({ enabled: false, running: false, rows: [], counts: countsOf([]) })
 const tick = () => new Promise(setImmediate)
 
+test('subagent descriptions save only the displayed Host and native revisions', async t => {
+  const original = { instance: 'host-a', revision: 3, nativeRevision: 9, writable: true, enabled: false,
+    nativeAvailable: true, nativeEnabled: true, routes: [{ provider: 'x', model: 'lab/m', description: '' }] }
+  const edit = { provider: 'x', model: 'lab/m', description: 'Code review' }
+  let visible = original
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, '/api/dsh-the-model-list/subagent-descriptions')
+    calls.push(init.method === 'POST' ? JSON.parse(init.body) : 'GET')
+    if (init.method === 'POST') return json({ ...visible, revision: 4, enabled: true, routes: [edit] })
+    return json(visible)
+  })
+  const api = createSubagentDescriptionsApi()
+  t.after(() => api.dispose())
+  await api.load()
+  const before = api.getSnapshot()
+  await api.save({ enabled: true, edits: [edit] }, before)
+  assert.deepEqual(api.getSnapshot().snapshot.routes, [edit])
+  await assert.rejects(api.save({ enabled: false }, before), { status: 409 })
+  const after = api.getSnapshot()
+  visible = { ...after.snapshot, nativeRevision: 10 }
+  await api.load()
+  await assert.rejects(api.save({ enabled: false }, after), { status: 409 })
+  assert.deepEqual(calls, ['GET', { enabled: true, edits: [edit], instance: 'host-a', expectedRevision: 3,
+    expectedNativeRevision: 9 }, 'GET'])
+})
+
+test('a reconnect aborts an in-flight subagent description save and cannot replay it', async t => {
+  const initial = { instance: 'host-a', revision: 1, nativeRevision: 0, writable: true, enabled: false,
+    nativeAvailable: true, nativeEnabled: false, routes: [] }
+  const receipt = Promise.withResolvers()
+  let post
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    if (init.method === 'POST') { post = init; return receipt.promise }
+    return json(initial)
+  })
+  const api = createSubagentDescriptionsApi()
+  t.after(() => api.dispose())
+  await api.load()
+  const before = api.getSnapshot()
+  const pending = assert.rejects(api.save({ enabled: true }, before), { name: 'AbortError' })
+  await api.invalidate({ reset: true }); await pending
+  assert.equal(post.signal.aborted, true)
+  receipt.resolve(json({ ...initial, enabled: true, revision: 2 })); await tick()
+  assert.equal(api.getSnapshot().snapshot, null)
+  assert.equal(api.getSnapshot().lostReply, true)
+  await assert.rejects(api.save({ enabled: true }, before), { status: 409 })
+  api.clearLostReply()
+  assert.equal(api.getSnapshot().lostReply, false)
+})
+
 test('unobserved invalidations stay lazy; the first subscriber loads one current generation, then an obsolete body cannot publish', async t => {
   const calls = []
   t.mock.method(globalThis, 'fetch', (url, init) => { const d = Promise.withResolvers(); calls.push({ ...d, url, init }); return d.promise })
-  const stores = [createCatalog({}), createOverrides(), createUsageApi(), createVerifyApi(), createBulkEffortsApi()]
+  const stores = [createCatalog({}), createOverrides(), createVerifyApi(), createBulkEffortsApi()]
   t.after(() => stores.forEach(s => s.dispose()))
-  const values = [{ groups: [{ id: 'current', models: [] }] }, { overrides: [], revisions: [] }, { generatedAt: 2 }, { state: { runId: 'new' } }, emptyBulk()]
+  const values = [{ groups: [{ id: 'current', models: [] }] }, { overrides: [], revisions: [] }, { state: { runId: 'new' } }, emptyBulk()]
   for (const [i, s] of stores.entries()) {
     const base = calls.length
     await s.invalidate({ fresh: true }); await s.invalidate({ reset: true }); await tick()

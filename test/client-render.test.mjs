@@ -75,7 +75,7 @@ const CATALOG = {
     learned: {
       models: 3,
       updatedAt: Date.now(),
-      features: ['applyInput', 'reload', 'overrides', 'verify', 'usage', 'checkerBudget', 'verifyWeb'],
+      features: ['applyInput', 'reload', 'overrides', 'verify', 'checkerBudget', 'verifyWeb'],
     },
     generatedAt: 1,
   },
@@ -86,10 +86,10 @@ const CATALOG = {
  * @returns the harness: render(), elements collected in the last pass, and every
  *   handler that threw (which the test asserts is empty).
  */
-function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-model'], applyInput: true }, writable = true, revision = 7, overrideRead, overrideWrite, collapsed = [] } = {}) {
+function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-model'], applyInput: true }, writable = true, revision = 7,
+  overrideRead, overrideWrite, versionRead, versionCheck, subagentRequest, commandModeRequest, collapsed = [] } = {}) {
   const postedOverrides = []
   const editorState = []
-  const usageFrame = []
   let slots
   let sectionEpoch
   const elements = []
@@ -209,35 +209,19 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
         }
         return Response.json({ ok: true, value: { instance: 'host-a', revision: formState.revision, writable: formState.writable, hidden: formState.value.hidden } })
       }
-      if (String(url).endsWith('/version')) return Response.json({ ok: true, value: { current: '2.0.0-dev.1', latest: null, error: null } })
+      if (String(url).endsWith('/subagent-descriptions')) return subagentRequest(init)
+      if (String(url).endsWith('/command-mode')) return commandModeRequest(init)
+      if (String(url).endsWith('/version')) return versionRead?.() ?? Response.json({ ok: true, value: { current: '2.0.0-dev.1', latest: null, error: null } })
+      if (String(url).endsWith('/version?check=1')) return versionCheck()
       if (String(url).endsWith('/overrides') && init?.method === 'POST') {
         const body = JSON.parse(init.body)
         postedOverrides.push(body)
         return overrideWrite ? overrideWrite(body) : Response.json({ ok: true, value: { overrides: [], revisions: [] } })
       }
-      if (String(url).endsWith('/overrides') && overrideRead) return overrideRead()
-      return ({
-      ok: true,
-      status: 200,
-      json: async () =>
-        String(url).includes('/usage')
-          ? {
-              ok: true,
-              value: {
-                generatedAt: 1,
-                computing: false,
-                progress: null,
-                ranges: { today: [1, 2, 0, 0], week: [1, 2, 0, 0], month: [1, 2, 0, 0], total: [1, 2, 0, 0] },
-                days: {},
-                byModel: {},
-              },
-            }
-          : String(url).includes('/overrides')
-            ? { ok: true, value: { overrides: [], revisions: [] } }
-            : String(url).includes('/verify')
-              ? { ok: true, value: { state: { running: false, done: 0, total: 0 }, learned: { models: 0 } } }
-              : catalog,
-    }) },
+      if (String(url).endsWith('/overrides')) return overrideRead?.() ?? Response.json({ ok: true, value: { overrides: [], revisions: [] } })
+      if (String(url).endsWith('/verify')) return Response.json({ ok: true, value: { state: { running: false, done: 0, total: 0 }, learned: { models: 0 } } })
+      return Response.json(catalog)
+    },
   }
 
   vm.runInNewContext(code, sandbox, { filename: 'client.js' })
@@ -263,15 +247,26 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
     return section.type(section.props)
   }
   const aboutFrame = []
+  const notesFrame = []
+  const commandModeFrame = []
+  const renderCommandMode = () => {
+    render()
+    const panel = elements.find(node => node.type?.name === 'CommandModeSettings')
+    assert.ok(panel)
+    slots = commandModeFrame; cursor = 0; elements.length = 0
+    return panel.type(panel.props)
+  }
+  const renderNotes = () => {
+    render()
+    const panel = elements.find(node => node.type?.name === 'SubagentDescriptions')
+    assert.ok(panel)
+    slots = notesFrame; cursor = 0; elements.length = 0
+    return panel.type(panel.props)
+  }
   const renderAbout = () => {
     render(); const about = elements.find(node => node.type?.name === 'AboutPanel'); assert.ok(about)
     slots = aboutFrame; cursor = 0; elements.length = 0
     return about.type(about.props)
-  }
-  const renderUsage = (snapshot) => {
-    render(); const toolbar = elements.find(node => node.type?.name === 'UsageToolbar'); assert.ok(toolbar)
-    slots = usageFrame; cursor = 0; elements.length = 0
-    return toolbar.type({ ...toolbar.props, usage: { getSnapshot: () => ({ snapshot }), subscribe: () => () => {} } })
   }
   const renderEditor = () => {
     render()
@@ -292,7 +287,7 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
         element.props.disabled !== true,
     )
 
-  return { render, renderEditor, renderUsage, renderAbout, effects, elements, controls, writes, postedOverrides, exported, formState, t, remoteEvents, lifecycleEvents, fetches }
+  return { render, renderEditor, renderAbout, renderNotes, renderCommandMode, effects, elements, controls, writes, postedOverrides, exported, formState, t, remoteEvents, lifecycleEvents, fetches }
 }
 
 /** Run data effects so the section sees a loaded catalog. */
@@ -403,19 +398,17 @@ test('visibility, keyword and capability filters scope the group action; read-on
   oldToggle.props.onClick(); await pause(); assert.deepEqual(oldForm.writes, [])
 })
 
-test('cold, scanning, failed and settled usage share the same reserved status row', async () => {
-  const { CSS } = await import('../client-src/css.mjs'); const ui = await loaded()
-  const layout = snapshot => {
-    const tree = ui.renderUsage(snapshot); const status = byClass(ui, 'mvp_usageStatus')
-    assert.ok(status && status.props.role === 'status'); assert.equal(tree.props.children.at(-1), status)
-    return tree.props.children.map(node => node.props.className)
-  }
-  const initial = layout(null)
-  for (const state of [{ computing: true }, { computing: false, error: 'long diagnostic' }, { computing: false, ranges: { today: [12, 2, 0, 0] } }]) {
-    assert.deepEqual(layout(state), initial)
-  }
-  assert.match(CSS, /\.mvp_usageStatus\s*\{[^}]*\bheight:[^;}]+/)
-  assert.match(CSS, /\.mvp_usageStatus\s*\{[^}]*overflow:auto/)
+test('the catalog retains model CSV in its header and ignores an older Host usage feature', async () => {
+  const catalog = structuredClone(CATALOG)
+  catalog.value.learned.features.push('usage')
+  const ui = await loaded({ catalog })
+  assert.ok(byClass(ui, 'mvp_headActions').props.children.includes(byRole(ui, 'ModelCsvExport')))
+  assert.equal(byClass(ui, 'mvp_usageCard'), undefined)
+  assert.equal(byRole(ui, 'UsageToolbar'), undefined)
+  byClass(ui, 'mvp_modelNav').props.children.find(node => node.props.children.includes('page.tools')).props.onClick()
+  ui.render(); await pause()
+  assert.equal(byClass(ui, 'mvp_modelTools').props.hidden, false)
+  assert.ok(ui.fetches.every(url => !url.includes('/usage')))
 })
 
 test('the catalog has no image-admission switch even when an older Host advertises one', async () => {
@@ -540,7 +533,7 @@ async function renderVerifyPanel(verifyValue, { pick, extraFeatures = [] } = {})
       groups: [{ id: 'relay', name: 'Relay', models: [{ id: 'grok-4.7', name: 'grok-4.7', kind: 'chat', sources: {} }] }],
       failures: [],
       providers: [],
-      learned: { models: 1, features: ['applyInput', 'reload', 'overrides', 'verify', 'usage', 'checkerBudget', 'verifyWeb', ...extraFeatures] },
+      learned: { models: 1, features: ['applyInput', 'reload', 'overrides', 'verify', 'checkerBudget', 'verifyWeb', ...extraFeatures] },
       generatedAt: 1,
     },
   }
@@ -594,9 +587,8 @@ async function renderVerifyPanel(verifyValue, { pick, extraFeatures = [] } = {})
       status: 200,
       json: async () =>
         String(url).includes('/verify') ? verifyValue
-          : String(url).includes('/usage') ? { ok: true, value: { ranges: {}, days: {}, byModel: {}, computing: false } }
-            : String(url).includes('/overrides') ? { ok: true, value: { overrides: [] } }
-              : catalog,
+          : String(url).includes('/overrides') ? { ok: true, value: { overrides: [] } }
+            : catalog,
     }),
   }
   vm.runInNewContext(code, sandbox, { filename: 'client.js' })
@@ -825,6 +817,56 @@ test('one direct click uses Host intent and optional explicit mapping; prefill d
   assert.equal(payload.referencePrefill, true); assert.equal(payload.standardEffort, undefined); assert.equal(payload.expectedRevision, 'r1')
 })
 
+test('model kind can be chosen independently and saved without a provider write', async () => {
+  const ui = await referenceEditor({ blank: true })
+  const kind = ui.field('override.kind')
+  const options = kind.props.children.filter(node => node?.type === 'option')
+  assert.deepEqual(options.map(node => node.props.value), ['', 'chat', 'image', 'video', 'embedding', 'rerank', 'audio', 'classifier', 'translation', 'decision'])
+  assert.match(options[0].props.children[0], /override\.kindAutoCurrent.*page\.filter\.chat/)
+  assert.equal(ui.text('override.kindScope').props.id, kind.props['aria-describedby'])
+  kind.props.onChange({ target: { value: 'embedding' } }); ui.render()
+  assert.equal(ui.field('override.kind').props.value, 'embedding')
+  assert.equal(ui.button('override.saveProvider').props.disabled, true)
+  ui.button('override.saveProvider').props.onClick()
+  ui.click('override.saveLocal'); await pause()
+  assert.deepEqual(ui.harness.postedOverrides, [{ provider: 'relay', model: 'grok-4.7', kind: 'embedding', applyToProvider: false, expectedRevision: null }])
+})
+
+test('changing only the kind keeps previously saved fields local', async () => {
+  const ui = await referenceEditor()
+  ui.field('override.kind').props.onChange({ target: { value: 'image' } }); ui.render()
+  assert.ok(ui.button('override.saveLocal').props.className.includes('mvp_button--accent'))
+  assert.equal(ui.button('override.saveProvider').props.disabled, true)
+  ui.button('override.saveProvider').props.onClick()
+  ui.click('override.saveLocal'); await pause()
+  assert.deepEqual(ui.harness.postedOverrides, [{ provider: 'relay', model: 'grok-4.7', kind: 'image', contextWindow: 2048,
+    input: ['text'], efforts: [{ id: 'high' }], defaultEffort: 'high', applyToProvider: false, expectedRevision: 'r1' }])
+
+  const combined = await referenceEditor()
+  combined.field('override.kind').props.onChange({ target: { value: 'image' } }); combined.render()
+  combined.field('override.context').props.onInput({ target: { value: '4096' } }); combined.render()
+  assert.equal(combined.button('override.saveProvider').props.disabled, false)
+  combined.click('override.saveProvider'); await pause()
+  assert.equal(combined.harness.postedOverrides[0].applyToProvider, true)
+  assert.equal(combined.harness.postedOverrides[0].contextWindow, 4096)
+})
+
+test('vector, audio and decision filters each display their own labeled models', async () => {
+  for (const kind of ['embedding', 'audio', 'decision']) {
+    const catalog = structuredClone(CATALOG)
+    const row = catalog.value.groups[0].models[1]
+    row.kind = kind
+    row.sources = { ...row.sources, kind: 'inferred' }
+    const ui = await loaded({ catalog })
+    const filter = ui.elements.find(node => node.type === 'button' && node.props.children.includes(`page.filter.${kind} 1`))
+    assert.ok(filter); filter.props.onClick(); ui.render()
+    assert.deepEqual(titles(ui), ['plain-model'])
+    const tag = ui.elements.find(node => node.props.className?.includes(`mvp_tag--kind-${kind}`))
+    assert.ok(tag?.props.className.includes('mvp_tag--inferred'))
+    assert.ok(ui.elements.some(node => node.props.className?.includes(`mvp_row--kind-${kind}`)))
+  }
+})
+
 test('an untouched model with advisory levels can write them with a single explicit click; editing context never auto-adds levels', async () => {
   const ui = await referenceEditor({ blank: true })
   assert.match(ui.text('override.directReference').props.children[0], /medium/); assert.equal(ui.button('override.saveLocal').props.disabled, true)
@@ -894,26 +936,54 @@ test('an overlapping written/local reasoning map reports partial coverage only, 
   assert.doesNotMatch(msg, /"fields":"[^"]*reasoningEfforts/); assert.match(msg, /unresolvedEfforts.*opaque/); assert.match(msg, /referencePreservedEfforts.*high/)
 })
 
-test('the same keyed editor stays mounted through collapse, search and visibility changes; hidden models remain editable', async () => {
-  const ui = await loaded()
+test('group and page folds hide just the owning editor and preserve the keyed draft', async () => {
+  const catalog = structuredClone(CATALOG)
+  catalog.value.groups.unshift({ id: 'first', name: 'First', models: [{ id: 'first-chat', kind: 'chat' }] })
+  const ui = await loaded({ catalog })
   const edit = () => settingField(ui, 'row.edit: plain-model')
-  assert.equal(edit().props.disabled, false); assert.equal(toggleFor(ui, 'plain-model').props['aria-checked'], false)
+  const relayTitle = () => ui.elements.find(node => node.props.key === 'head:relay').props.children[0]
+  assert.equal(edit().props.disabled, false)
+  assert.equal(toggleFor(ui, 'plain-model').props['aria-checked'], false)
   edit().props.onClick(); ui.renderEditor()
   settingField(ui, 'override.context').props.onInput({ target: { value: '54321' } })
-  let originalKey
-  const check = (detached) => {
-    ui.render(); const editor = byRole(ui, 'ModelOverrideEditor'); assert.ok(editor); assert.equal(editor.props.detached, detached)
-    const parent = byClass(ui, 'mvp_groups'); assert.ok(parent.props.children.includes(editor), 'draft must retain the same parent even when its row is gone')
-    if (!originalKey) originalKey = editor.props.key
-    assert.equal(editor.props.key, originalKey); ui.renderEditor(); assert.equal(settingField(ui, 'override.context').props.value, '54321')
+  ui.render()
+  const key = byRole(ui, 'ModelOverrideEditor').props.key
+  const check = ({ folded = false, detached = false, after = 'row:["relay","plain-model"]' } = {}) => {
+    ui.render()
+    const rows = byClass(ui, 'mvp_groups').props.children
+    const drafts = rows.filter(node => node?.type?.name === 'ModelOverrideEditor')
+    assert.equal(drafts.length, 1, 'draft remains under the same keyed list parent')
+    assert.equal(drafts[0].props.key, key)
+    assert.equal(drafts[0].props.folded, folded)
+    assert.equal(drafts[0].props.detached, detached)
+    assert.equal(rows[rows.indexOf(drafts[0]) - 1]?.props.key, after ?? undefined)
+    if (folded) {
+      assert.equal(relayTitle().props['aria-expanded'], false)
+      assert.ok(relayTitle().props.children.find(node => node?.props.children.includes('group.draftPending')))
+    }
+    assert.equal(ui.renderEditor().props.hidden, folded)
+    assert.equal(settingField(ui, 'override.context').props.value, '54321')
   }
-  check(false); ui.render(); byClass(ui, 'mvp_groupTitle').props.onClick(); check(true)
-  search(ui, 'grok'); check(true); search(ui, 'plain'); check(false)
-  ui.render(); settingField(ui, 'page.visibility.label').props.onChange({ target: { value: 'enabled' } }); check(true)
-  ui.render(); byText(ui, 'page.clearFilters').props.onClick(); check(true)
-  ui.render(); byClass(ui, 'mvp_groupTitle').props.onClick(); check(false)
-  ui.render(); settingField(ui, 'row.edit: grok-4.7').props.onClick(); ui.render(); assert.ok(byRole(ui, 'SettingsConfirm'), 'switching away from a dirty draft requires consent')
-  byRole(ui, 'SettingsConfirm').props.onCancel(); check(false); assert.deepEqual(ui.writes, []); assert.deepEqual(ui.postedOverrides, [])
+  const fold = label => { ui.render(); byText(ui, label).props.onClick() }
+  check()
+  ui.render(); relayTitle().props.onClick()
+  check({ folded: true, after: 'head:relay' })
+  assert.equal(byText(ui, 'override.detached'), undefined)
+  ui.render(); relayTitle().props.onClick(); check()
+  fold('page.collapseGroups'); check({ folded: true, after: 'head:relay' })
+  search(ui, 'grok'); check({ detached: true, after: 'head:relay' })
+  fold('page.collapseMatches'); check({ folded: true, after: 'head:relay' })
+  search(ui, 'plain'); check()
+  search(ui, 'first'); check({ detached: true, after: null })
+  ui.render(); byText(ui, 'page.clearFilters').props.onClick(); check({ folded: true, after: 'head:relay' })
+  fold('page.expandGroups'); check()
+  ui.render(); settingField(ui, 'page.visibility.label').props.onChange({ target: { value: 'enabled' } })
+  check({ detached: true, after: 'head:relay' })
+  ui.render(); byText(ui, 'page.clearFilters').props.onClick(); check()
+  ui.render(); settingField(ui, 'row.edit: grok-4.7').props.onClick(); ui.render()
+  assert.ok(byRole(ui, 'SettingsConfirm'), 'switching away from a dirty draft requires consent')
+  byRole(ui, 'SettingsConfirm').props.onCancel(); check()
+  assert.deepEqual(ui.writes, []); assert.deepEqual(ui.postedOverrides, [])
 })
 
 test('a reconnect discards the draft and fences its old handler even when model and revision match', async () => {
@@ -945,10 +1015,160 @@ test('the published ladder and the reasoning support flag cite their own fields'
   assert.equal(byRole(ui, 'ModelOverrideEditor').props.referenceSource, 'Example catalog')
 })
 
-test('Debug is above the catalog and About follows verification as the very last section', async () => {
-  const ui = await loaded(); const children = ui.render().props.children
-  assert.ok(children.findIndex(c => c?.type?.name === 'DebugPanel') < children.findIndex(c => c?.props.className === 'mvp_groups')); assert.equal(children.at(-1).type.name, 'AboutPanel')
-  assert.equal(children.at(-2).type.name, 'VerifyPanel')
+test('Models switches among providers, directory and tools while keeping a draft mounted', async () => {
+  const catalog = structuredClone(CATALOG)
+  catalog.value.learned.features.push('diagnostics')
+  const ui = await loaded({ catalog })
+  const nav = () => byClass(ui, 'mvp_modelNav')
+  const button = label => nav().props.children.find(node => node.props.children.includes(label))
+  const page = () => byClass(ui, 'mvp_page')
+  const directory = () => byClass(ui, 'mvp_directory')
+  const tools = () => byClass(ui, 'mvp_modelTools')
+  const choose = label => { button(label).props.onClick(); ui.render() }
+
+  assert.equal(nav().props['data-mvp-model-view'], 'providers')
+  assert.equal(button('page.providers').props['aria-pressed'], true)
+  assert.equal(page().props.hidden, true)
+  choose('page.title')
+  assert.equal(page().props.hidden, false)
+  assert.equal(directory().props.hidden, false)
+  assert.equal(tools().props.hidden, true)
+  assert.equal(button('page.title').props['aria-controls'], directory().props.id)
+  const diagnostics = byClass(ui, 'mvp_diagnosticsCard')
+  assert.ok(directory().props.children.includes(byClass(ui, 'mvp_groups')))
+  assert.ok(tools().props.children.includes(diagnostics))
+  assert.ok(diagnostics.props.children.some(child => child?.type?.name === 'DebugPanel'))
+  assert.equal(tools().props.children.at(-2).type.name, 'VerifyPanel')
+  assert.equal(tools().props.children.at(-1).type.name, 'AboutPanel')
+
+  settingField(ui, 'row.edit: plain-model').props.onClick()
+  ui.renderEditor()
+  settingField(ui, 'override.context').props.onInput({ target: { value: '54321' } })
+  ui.render()
+  const kind = byRole(ui, 'ModelOverrideEditor').props.key
+  choose('page.tools')
+  assert.equal(directory().props.hidden, true)
+  assert.equal(tools().props.hidden, false)
+  assert.equal(button('page.tools').props['aria-pressed'], true)
+  assert.equal(byRole(ui, 'ModelOverrideEditor').props.key, kind)
+  choose('page.providers')
+  assert.equal(page().props.hidden, true)
+  choose('page.title')
+  ui.renderEditor()
+  assert.equal(settingField(ui, 'override.context').props.value, '54321')
+})
+
+test('the command instructions switch loads on Model tools, waits for confirmation, and retains the last confirmed state on error', async () => {
+  const catalog = structuredClone(CATALOG)
+  catalog.value.learned.features.push('commandMode')
+  let saved = { instance: 'command-host', revision: 1, writable: true, enabled: false }
+  const writes = []
+  let receipt = Promise.withResolvers()
+  const ui = await loaded({ catalog, commandModeRequest: init => {
+    if (init.method === 'POST') {
+      writes.push(JSON.parse(init.body))
+      return receipt.promise
+    }
+    return Response.json({ ok: true, value: saved })
+  } })
+  assert.equal(byRole(ui, 'CommandModeSettings'), undefined)
+  assert.equal(ui.fetches.some(url => url.endsWith('/command-mode')), false)
+  byText(ui, 'page.tools').props.onClick()
+  ui.renderCommandMode(); await pause(); ui.renderCommandMode()
+  const toggle = () => ui.elements.find(node => node.props.role === 'switch')
+  assert.equal(toggle().props['aria-checked'], false)
+  assert.equal(toggle().props.disabled, false)
+  assert.ok(byText(ui, 'commandMode.disabled'))
+  const click = toggle().props.onClick
+  const saving = click()
+  void click()
+  ui.renderCommandMode()
+  assert.equal(toggle().props.disabled, true)
+  assert.equal(toggle().props['aria-checked'], false)
+  assert.ok(byText(ui, 'commandMode.saving'))
+  assert.deepEqual(writes, [{ instance: 'command-host', expectedRevision: 1, enabled: true }])
+  saved = { ...saved, revision: 2, enabled: true }
+  receipt.resolve(Response.json({ ok: true, value: saved }))
+  await saving; ui.renderCommandMode()
+  assert.equal(toggle().props['aria-checked'], true)
+  assert.ok(byText(ui, 'commandMode.enabled'))
+
+  receipt = Promise.withResolvers()
+  const failed = toggle().props.onClick()
+  receipt.resolve(Response.json({ ok: false, error: { code: 'command-mode/unconfirmed' } }, { status: 503 }))
+  await failed; ui.renderCommandMode()
+  assert.equal(toggle().props['aria-checked'], true)
+  assert.ok(byText(ui, 'commandMode.saveFailed'))
+  assert.equal(writes.length, 2)
+  assert.ok(ui.fetches.every(url => !url.endsWith('/subagent-descriptions')))
+})
+
+test('the notes card reads the native allowlist, preserves safe drafts and separates notes from sharing', async () => {
+  const catalog = structuredClone(CATALOG)
+  catalog.value.learned.features.push('subagentDescriptions')
+  const a = { provider: 'one', model: 'vendor/model', description: '' }
+  const b = { provider: 'two', model: 'vendor/model', description: '' }
+  let saved = { instance: 'note-host', revision: 1, nativeRevision: 4, writable: true, enabled: false,
+    injectIntoPrompt: false, nativeAvailable: true, nativeEnabled: false, routes: [a, b], retained: [] }
+  const writes = []
+  const ui = await loaded({ catalog, subagentRequest: init => {
+    if (init.method === 'POST') {
+      const patch = JSON.parse(init.body)
+      writes.push(patch)
+      saved = { ...saved, revision: saved.revision + 1, enabled: patch.enabled ?? saved.enabled,
+        injectIntoPrompt: patch.injectIntoPrompt ?? saved.injectIntoPrompt,
+        routes: saved.routes.map(row => patch.edits?.find(edit => edit.provider === row.provider && edit.model === row.model) ?? row) }
+    }
+    return Response.json({ ok: true, value: saved })
+  } })
+  const closed = ui.renderNotes()
+  assert.equal(closed.props.open, false)
+  assert.equal(byClass(ui, 'mvp_sad_input'), undefined)
+  closed.props.onToggle({ currentTarget: { open: true } })
+  await pause(); ui.renderNotes()
+  const inputs = () => ui.elements.filter(node => node.props.className === 'mvp_sad_input')
+  const switches = () => ui.elements.filter(node => node.props.role === 'switch')
+  const [results, injection] = switches()
+  assert.ok(byText(ui, 'subagent.nativeSetup'))
+  assert.equal(switches().length, 2)
+  assert.notEqual(results.props['aria-describedby'], injection.props['aria-describedby'])
+  assert.equal(results.props['aria-checked'], false)
+  assert.equal(injection.props['aria-checked'], false)
+  assert.equal(injection.props.disabled, false)
+  assert.equal(inputs().length, 2)
+  inputs()[0].props.onChange({ currentTarget: { value: 'implementation' } }); ui.renderNotes()
+  inputs()[1].props.onChange({ currentTarget: { value: 'layout review' } }); ui.renderNotes()
+  assert.deepEqual(writes, [])
+
+  saved = { ...saved, revision: 2, routes: [{ ...a, description: 'changed elsewhere' }, b] }
+  ui.remoteEvents.get('settings/document-updated')('the-model-list'); await pause(); ui.renderNotes()
+  assert.equal(inputs()[0].props['aria-invalid'], true)
+  assert.equal(inputs()[1].props.disabled, false)
+  byText(ui, 'subagent.save').props.onClick(); await pause(); ui.renderNotes()
+  assert.deepEqual(writes, [{ edits: [{ ...b, description: 'layout review' }], instance: 'note-host', expectedRevision: 2, expectedNativeRevision: 4 }])
+  assert.equal(inputs()[1].props.value, 'layout review')
+  byText(ui, 'subagent.discardStale').props.onClick(); ui.renderNotes()
+  assert.equal(inputs()[0].props.value, 'changed elsewhere')
+  const checkSwitches = (toolResults, prompt) => {
+    assert.deepEqual(switches().map(node => node.props['aria-checked']), [toolResults, prompt])
+  }
+  const toggle = async (index, field, value, revision) => {
+    const button = switches()[index]
+    const before = writes.length
+    assert.equal(button.props.disabled, false)
+    button.props.onClick()
+    button.props.onClick()
+    ui.renderNotes()
+    assert.equal(writes.length, before + 1, 'a repeated click cannot start a second save')
+    assert.ok(switches().every(node => node.props.disabled))
+    await pause(); ui.renderNotes()
+    assert.deepEqual(writes.at(-1), { [field]: value, instance: 'note-host', expectedRevision: revision, expectedNativeRevision: 4 })
+  }
+  checkSwitches(false, false)
+  await toggle(1, 'injectIntoPrompt', true, 3); checkSwitches(false, true)
+  await toggle(0, 'enabled', true, 4); checkSwitches(true, true)
+  await toggle(1, 'injectIntoPrompt', false, 5); checkSwitches(true, false)
+  await toggle(0, 'enabled', false, 6); checkSwitches(false, false)
 })
 
 test('About reads the installed version locally and links safely to home, Star and Issues', async () => {
@@ -973,6 +1193,37 @@ test('About reads the installed version locally and links safely to home, Star a
   const versionReads = ui.fetches.filter(url => url.includes('/version'))
   assert.ok(versionReads.length > 0)
   assert.equal(versionReads.every(url => url.endsWith('/version')), true)
+})
+
+test('About checks npm only on click and reports progress, a release link and retryable failure', async () => {
+  const catalog = structuredClone(CATALOG); catalog.value.learned.features.push('versionInfo', 'versionCheck')
+  const first = Promise.withResolvers()
+  const result = value => Response.json({ ok: true, value: { current: '2.0.0-dev.1', source: 'npm', ...value } })
+  const responses = [first.promise, result({ error: 'timeout' }), result({ latest: '2.0.0-dev.1', comparison: 'up-to-date' })]
+  const ui = await loaded({ catalog, versionRead: () => new Response(null, { status: 503 }), versionCheck: () => responses.shift() })
+  ui.renderAbout().props.onToggle({ currentTarget: { open: true } })
+  ui.renderAbout(); await settle(ui); ui.renderAbout()
+  assert.ok(byText(ui, 'support.error'))
+  const checked = () => ui.fetches.filter(url => url.endsWith('/version?check=1')).length
+  assert.equal(checked(), 0)
+  const check = () => byText(ui, 'support.check')
+  check().props.onClick(); check().props.onClick(); ui.renderAbout()
+  assert.equal(checked(), 1)
+  assert.equal(check().props.disabled, true)
+  assert.equal(byText(ui, 'support.checking').props.role, 'status')
+  first.resolve(result({ latest: '2.0.10', comparison: 'update-available' })); await pause(); ui.renderAbout()
+  assert.ok(byText(ui, 'support.updateAvailable'))
+  assert.equal(byText(ui, 'support.error'), undefined)
+  assert.ok(ui.elements.some(node => node.props.children.includes('support.current: 2.0.0-dev.1')))
+  const release = byText(ui, 'support.releases')
+  assert.equal(release.props.href, 'https://github.com/TZYCeng/DSH-The-Model-List/releases')
+  assert.equal(release.props.rel, 'noopener noreferrer')
+  check().props.onClick(); await pause(); ui.renderAbout()
+  assert.ok(byText(ui, 'support.checkTimeout')); assert.equal(byText(ui, 'support.releases'), undefined)
+  assert.equal(check().props.disabled, false)
+  check().props.onClick(); await pause(); ui.renderAbout()
+  assert.ok(byText(ui, 'support.upToDate'))
+  assert.equal(checked(), 3)
 })
 
 test('model updates are observed lazily and refresh only an active settings catalog', async () => {

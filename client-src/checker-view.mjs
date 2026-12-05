@@ -86,6 +86,7 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
   const [fullScan, setFullScan] = React.useState(false)
   const modeGroup = React.useId()
   const modeHint = React.useId()
+  const panelId = React.useId()
 
   const features = Array.isArray(catalog?.learned?.features) ? catalog.learned.features : []
   const hasFeatureList = catalog?.source === 'host' && Array.isArray(catalog.learned?.features)
@@ -152,7 +153,10 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
   }, [latestWrite?.finishedAt, running, onFinished])
 
   if (!observeVerify && !running && !pending && !pendingWrite && !canEnableBulk && !showBulk) {
-    return h('div', { className: 'mvp_banner' }, t('checker.hostStale'))
+    return h('div', { className: 'mvp_card mvp_checker mvp_checker--unavailable' },
+      h('strong', { className: 'mvp_cardTitle' }, t('checker.title')),
+      h('p', { className: 'mvp_cardNote' }, t('checker.hostStale')),
+    )
   }
 
   const commit = (next) => {
@@ -252,9 +256,9 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
     ),
   )
 
-  return h('div', { className: 'mvp_checker' },
+  return h('div', { className: 'mvp_card mvp_checker' },
     h('div', { className: 'mvp_checkerBar' },
-      h('button', { type: 'button', className: 'mvp_checkerHead', 'aria-expanded': open, onClick: () => setOpen(!open) },
+      h('button', { type: 'button', className: 'mvp_checkerHead', 'aria-expanded': open, 'aria-controls': open ? panelId : undefined, onClick: () => setOpen((previous) => !previous) },
         h('span', { className: 'mvp_chevron', 'aria-hidden': true }, open ? '▾' : '▸'),
         h('span', { className: 'mvp_checkerTitle' }, t('checker.title')),
         h('span', { className: 'mvp_checkerSummary', 'aria-live': 'polite', 'aria-atomic': true }, summary),
@@ -264,9 +268,9 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
         title: t(requiresRunId && !runId ? 'checker.stopNoId' : 'checker.cancelTitle'), onClick: cancel }, t(stopping ? 'checker.stopping' : 'checker.cancel')) : null,
     ),
     showBulk ? h(BulkEffortsControl, { api: bulk, t, canEnable: canEnableBulk }) : null,
-    pendingWrite?.waitEnded != null ? h('div', { className: 'mvp_usageHint mvp_usageHint--warn mvp_checkerNotice', role: 'status' },
+    pendingWrite?.waitEnded != null ? h('div', { className: 'mvp_checkerNote mvp_checkerNote--warn mvp_checkerNotice', role: 'status' },
       t('checker.pendingWrite', { target: routeLabel(pendingWrite) })) : null,
-    open ? h('div', { className: 'mvp_checkerBody' },
+    open ? h('div', { id: panelId, className: 'mvp_checkerBody' },
       !canUse ? h('p', { className: 'mvp_checkerHint' }, t('checker.catalogNeeded')) : null,
       canSetSourceMode ? h('fieldset', { className: 'mvp_checkerModes', disabled: locked, 'aria-describedby': modeHint },
         h('legend', { className: 'mvp_fieldLabel' }, t('checker.sourceMode')),
@@ -312,9 +316,9 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
             CONCURRENCY_CHOICES.map((count) => [String(count), t('checker.concurrencyValue', { count })]),
             (concurrency) => commit({ ...pick, concurrency: Number(concurrency) }), { title: t('checker.concurrencyTitle') }) : null,
         ),
-        usesChecker ? h('div', { className: 'mvp_usageHint' }, t('checker.resultsScope')) : null,
+        usesChecker ? h('div', { className: 'mvp_checkerNote' }, t('checker.resultsScope')) : null,
         usesChecker && (running ? progress?.writeBack === true : writeBack) && !autoFullScan && !(running ? progress?.fullScan : fullScan)
-          ? h('div', { className: 'mvp_usageHint' }, t('checker.writeBackScope')) : null,
+          ? h('div', { className: 'mvp_checkerNote' }, t('checker.writeBackScope')) : null,
       ) : null,
       (running || finished) && counts.total > 0 ? h('div', { className: 'mvp_checkerProgress' },
         running ? h('div', { className: 'mvp_progressBar', role: 'progressbar', 'aria-label': t('checker.progressLabel'),
@@ -329,17 +333,17 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
           t('checker.webCalls', counts), ' · ', t('checker.tokens', counts),
           searchBackends.length > 0 ? ' · ' + t('checker.searchBreakdown', { breakdown: searchBackends.join(' · ') }) : null,
         ) : null,
-      sourceFailures > 0 ? h('div', { className: 'mvp_usageHint mvp_checkerNotice mvp_checkerOptionNote' },
+      sourceFailures > 0 ? h('div', { className: 'mvp_checkerNote mvp_checkerNotice mvp_checkerOptionNote' },
         t('checker.sourceFailures', { count: sourceFailures })) : null,
       (!Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0) || (progress?.aliasMatches ?? 0) > 0
         ? h('div', { className: 'mvp_checkerProgressText mvp_checkerNotice' }, [
           !Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0 ? t('checker.catalogResults', { count: progress.publicOnly }) : null,
           progress?.aliasMatches > 0 ? t('checker.aliasMatches', { count: progress.aliasMatches }) : null,
         ].filter(Boolean).join(' · ')) : null,
-      latestWrite?.finishedAt != null ? h('div', { className: 'mvp_usageHint mvp_checkerNotice',
+      latestWrite?.finishedAt != null ? h('div', { className: 'mvp_checkerNote mvp_checkerNotice',
         title: latestWrite.message || latestWrite.reason }, t(latestWrite.written === true
         ? 'checker.lateWriteApplied' : 'checker.lateWriteNotApplied', { target: routeLabel(latestWrite) })) : null,
-      writeBackSkipped ? h('div', { className: 'mvp_usageHint mvp_checkerNotice' },
+      writeBackSkipped ? h('div', { className: 'mvp_checkerNote mvp_checkerNotice' },
         t('checker.writeBackSkipped', { count: counts.skippedKnown })) : null,
       errors.length > 0 ? errorsView(errors, t, notices.length > 0) : null,
       activeBatches.length > 0 ? h('div', { className: 'mvp_sources', 'aria-label': t('checker.activeBatches') },
@@ -350,7 +354,7 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
               ? t('checker.stage.' + batch.stage) : String(batch.stage ?? t('checker.stage.checker'))),
             h('span', { className: 'mvp_sourceName' }, Array.isArray(batch.ids) ? batch.ids.map(String).join(', ') : ''),
           ))),
-        activeBatches.length > MAX_ACTIVE_BATCH_LINES ? h('div', { className: 'mvp_usageHint' },
+        activeBatches.length > MAX_ACTIVE_BATCH_LINES ? h('div', { className: 'mvp_checkerNote' },
           t('checker.activeMore', { count: activeBatches.length - MAX_ACTIVE_BATCH_LINES })) : null,
       ) : null,
       sources.length > 0 ? h('details', { className: 'mvp_checkerDetails' },

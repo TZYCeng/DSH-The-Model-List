@@ -1,6 +1,6 @@
-# 模型显示 · 开发与发布
+# 模型目录 · 开发与发布
 
-归档基线 **v1.16.1** · Node.js 24 · ESM。用户用法见 [README](README.md)，最终维护版改动见 [v1.16.1 发布说明](docs/RELEASE-1.16.1.md)。下文保留作为旧版开发与发布记录；新功能、协议适配与后续开发见 [DSH-The-Model-List](https://github.com/TZYCeng/DSH-The-Model-List)。旧包名、运行数据位置和既有安装不变。
+当前主版本 **v3.0.0** · Node.js 24 · ESM。用法见 [README](README.md)，升级事项见 [3.0.0 发布说明](docs/RELEASE-3.0.0.md)。原「模型显示」包为独立归档，参见 [v1.16.1 发布说明](docs/RELEASE-1.16.1.md)。
 
 ## 1. 本地启动与验证
 
@@ -21,7 +21,7 @@ npm pack --dry-run
 | 能力与图像输入 | [模型目录](lib/model-info.js) → [证据仲裁](lib/evidence-policy.js) → [提供商设置](lib/provider-write.js) | 图片准入由实际提供商配置决定。展示、人工编辑和自动写回遵守[设置优先级](docs/SETTINGS-PRIORITY.md)。 |
 | 校验 | [调度器](lib/check-catalog.js) → [公开目录](lib/public-catalog.js) 或 [模型调用](lib/checker-call.js) → [答复协议](lib/checker-contract.js) → [快照](lib/learned-catalog.js) | 保留已合法的行，repair 只补未解决的目标，不重查来源；快照不可读时不得以空库覆盖。 |
 | 写回 | [本地覆盖](lib/model-overrides.js) → [提供商写入](lib/provider-write.js) / [批量计划](lib/bulk-efforts-plan.js) / [批量执行](lib/bulk-efforts.js) | 确认归属和 revision，写后回读。保留原映射；不会把档位标签猜成上游请求值。自动写回复用展示侧的字段仲裁。 |
-| 用量与数据 | [账本](lib/usage-ledger.js) / [磁盘回退](lib/usage-disk.js) / [CSV](lib/export-csv.js) → [数据路径](lib/profile-store.js) / [锁](lib/store-lock.js) | 读取可分页、限时并取消；继承会话不重复计量；旧数据只按可证明的归属导入。 |
+| 模型导出 | [客户端按钮](client-src/model-export.mjs) → [Host 路由](lib/host-routes.js) → [CSV](lib/export-csv.js) | 仅导出模型清单；重连时丢弃旧下载。 |
 | Host 和客户端 | [Host 接线](index.js) → [目录与核验路由](lib/host-routes.js)、[JSON 控制路由](lib/host-http.js) → [客户端状态](client-src/catalog-store.mjs) | 使用 DSH 认证的 Fetch 注册；代次变化要丢弃旧响应。设置页的草稿使用稳定身份。 |
 | 调试与版本 | [本地日志](lib/debug-trace.js) / [客户端观测](client-src/diagnostic-events.mjs) / [版本查询](lib/version-info.js) → [支持面板](client-src/support-panels.mjs) | 仅白名单字段；不得写入密钥、原始内容、工具参数、异常全文或上游映射值。 |
 
@@ -46,19 +46,20 @@ npm pack --dry-run
 | `/overrides` | GET 列表与 revision；POST 写入或移除。实际写入 Provider 另需明确动作。 |
 | `/verify` | GET 只取进度；POST 开始或 `{cancel:true,runId}`。 |
 | `/bulk-efforts` | GET 读取状态。POST `enable` 直接开始写入已知图片输入和思考档位。`disable` 停止新派发。 |
-| `/usage`、`/export` | 用量读与 CSV；扫描受节流。导出只根据明确类型选择数据。 |
+| `/export?type=models` | GET；导出模型清单 CSV，包含菜单可见性和能力。 |
+| `/command-mode` | GET 读取指挥指令注入状态；POST 只写注入开关。校验 Host 实例和设置 revision，写后确认。Host 的[提示段](lib/command-mode.js)在组装主 Agent 提示时读取 `commandModeInPrompt`（默认关闭）。完整系统提示优先，工具和权限由当前预设决定。 |
 | `/diagnostics`、`/version` | GET 不改变采集状态。调试 POST 支持 `toggle`、`clear` 和经 epoch 校验的 `append`。版本只读取当前包。 |
 
 ## 4. 验收清单
 
 - Node 测试由 [隔离引导](test/setup.mjs) 设置临时 `DSH_HOME`，清掉实际 profile 变量。测试不调用真实校验员，不写真实提供商。修改线协议时补一条 Host 路由或客户端 fixture，不只测纯函数。
-- 真机验收：重启后用量、手动覆盖、核验和调试面板能读；筛选刷新不丢；隐藏后切换当前模型，原模型消失；折叠后编辑草稿不丢。批量先点取消，验证**没有写入**。实际写回只在量身准备的测试 profile 验证。
-- 校验验收：用量、来源失败与模型失败分开；长 ID 缺行补答不增加搜索；来源镜像回退显示原因。核验范围不是页面筛选结果，不为截图随意重查全量目录。
+- 真机验收：重启后手动覆盖、核验和调试面板能读；筛选刷新不丢；隐藏后切换当前模型，原模型消失；折叠后隐藏编辑器，展开后恢复草稿。批量先点取消，验证**没有写入**。实际写回只在量身准备的测试 profile 验证。
+- 校验验收：本轮核验 Token、来源失败与模型失败分开；长 ID 缺行补答不增加搜索；来源镜像回退显示原因。核验范围不是页面筛选结果，不为截图随意重查全量目录。
 - 发布包要能载入 Host 入口，包含 [清单](package.json) 以及 [截图清单](screenshots.json)、本地化和当前 README 引用的素材。不要包含测试、临时产物、`code_engineer/`、日志或用户数据。
 
 ## 5. 提交与发布
 
 1. 核对包名 `dsh-the-model-list` 和 [清单](package.json)、[锁文件](package-lock.json)、Git 标签的版本一致。推送主分支和 `v` 开头的正式版本标签。
 2. [发布工作流](.github/workflows/publish.yml) 运行测试并验证构建结果。它检查 npm 包清单，然后上传已校验的 tarball 和 SHA256 校验文件到 GitHub Release。
-3. npm 包首次建立需要具备权限的发布者。首次可下载 GitHub Release 中检查过的 tarball，在完成 `npm login` 后执行 `npm publish ./dsh-the-model-list-2.0.0.tgz --access public`。后续可在 npm 包设置里登记 GitHub Trusted Publisher，仓库填 `TZYCeng/DSH-The-Model-List`，工作流文件填 `publish.yml`。
+3. 发布工作流的 npm 阶段使用 GitHub OIDC。npm 的 Trusted Publisher 应指向仓库 `TZYCeng/DSH-The-Model-List` 和工作流 `publish.yml`。如需改用手工发布，使用经过校验的同一 tarball，并避免与自动发布并行。
 4. 发布后核对 npm 版本和 `dist.integrity`，确保与 GitHub Release 中的 tarball 对应。相册图片只通过 Git 仓库分发。

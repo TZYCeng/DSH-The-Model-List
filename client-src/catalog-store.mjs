@@ -305,12 +305,99 @@ export function createOverrides(options) {
 const emptySnapshot = () => ({ status: 'idle', snapshot: null, error: null, pending: false })
 const snapshotOf = (value) => ({ status: 'ready', snapshot: value })
 
-export function createUsageApi(options) {
-  const store = mirror({ name: 'usage', initial: emptySnapshot(), timeoutMs: options?.timeoutMs,
-    read: async (signal) => snapshotOf(await request('/usage', signal)),
-    cadence: (state) => state.snapshot?.computing ? 3_000 : 30_000,
-  })
-  return { ...store, refresh: () => store.load() }
+export function createSubagentDescriptionsApi(options) {
+  const initial = emptySnapshot()
+  const path = '/subagent-descriptions'
+  const isRevision = value => Number.isSafeInteger(value) && value >= 0
+  const changed = () => Object.assign(new Error('The subagent settings changed.'), { status: 409 })
+  const decode = value => {
+    if (typeof value.instance !== 'string' || !value.instance || !isRevision(value.revision) ||
+        (value.nativeRevision !== null && !isRevision(value.nativeRevision)) || !Array.isArray(value.routes) ||
+        !['writable', 'enabled', 'nativeAvailable', 'nativeEnabled'].every(key => typeof value[key] === 'boolean') ||
+        (Object.hasOwn(value, 'injectIntoPrompt') && typeof value.injectIntoPrompt !== 'boolean')) {
+      throw new Error('Malformed subagent settings.')
+    }
+    const retained = value.retained ?? []
+    if (!Array.isArray(retained)) throw new Error('Malformed retained notes.')
+    const ids = new Set()
+    for (const route of [...value.routes, ...retained]) {
+      if (typeof route?.provider !== 'string' || !route.provider || typeof route.model !== 'string' || !route.model ||
+          typeof route.description !== 'string') throw new Error('Malformed subagent model.')
+      const id = overrideIdentity(route.provider, route.model)
+      if (ids.has(id)) throw new Error('Duplicate subagent model.')
+      ids.add(id)
+    }
+    return snapshotOf({ ...value, retained })
+  }
+  const store = mirror({ name: 'subagent-descriptions', initial, timeoutMs: options?.timeoutMs,
+    warnOnLost: action => action === 'save', read: async signal => decode(await request(path, signal)) })
+
+  return { ...store, async save(patch, displayed) {
+    const state = store.getSnapshot()
+    const current = state.snapshot
+    if (state.epoch !== displayed?.epoch || !current || current.instance !== displayed.snapshot?.instance ||
+        current.revision !== displayed.snapshot?.revision || current.nativeRevision !== displayed.snapshot?.nativeRevision) throw changed()
+    if (state.status !== 'ready' || state.refreshing || state.pending || !current.writable) throw new Error('Subagent settings are not ready.')
+    const { instance, revision: expectedRevision, nativeRevision: expectedNativeRevision } = current
+    const payload = { ...patch, instance, expectedRevision, expectedNativeRevision }
+    try {
+      return await store.mutate('save', signal => request(path, signal, payload), value => {
+        const next = decode(value)
+        const selected = new Map(value.routes.map(row => [overrideIdentity(row.provider, row.model), row.description]))
+        const retained = new Set(next.snapshot.retained.map(row => overrideIdentity(row.provider, row.model)))
+        if (value.instance !== instance || value.revision < expectedRevision || value.nativeRevision !== expectedNativeRevision ||
+            (typeof patch.enabled === 'boolean' && value.enabled !== patch.enabled) ||
+            (typeof patch.injectIntoPrompt === 'boolean' && value.injectIntoPrompt !== patch.injectIntoPrompt) || patch.edits?.some(row => {
+              const key = overrideIdentity(row.provider, row.model)
+              if (selected.has(key)) return selected.get(key) !== row.description
+              return row.description !== '' || retained.has(key) || !current.retained.some(note => overrideIdentity(note.provider, note.model) === key)
+            })) {
+          throw new Error('Unconfirmed subagent settings receipt.')
+        }
+        return next
+      }, error => ({ ...store.getSnapshot(), status: 'error', error: failureText(error) }))
+    } catch (error) {
+      if (store.getSnapshot().epoch === state.epoch) {
+        void store.invalidate({ reset: error?.code === 'subagent-descriptions/instance' })
+      }
+      throw error
+    }
+  } }
+}
+
+export function createCommandModeApi() {
+  const path = '/command-mode'
+  const decode = value => {
+    if (typeof value.instance !== 'string' || !value.instance || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+      typeof value.enabled !== 'boolean' || typeof value.writable !== 'boolean') throw new Error('Malformed command mode settings.')
+    return snapshotOf(value)
+  }
+  const store = mirror({ name: 'command-mode', initial: emptySnapshot(), warnOnLost: () => true,
+    read: async signal => decode(await request(path, signal)) })
+
+  return { ...store, async save(enabled, displayed) {
+    const state = store.getSnapshot()
+    const current = state.snapshot
+    if (state.status !== 'ready' || state.pending || state.refreshing || !current?.writable) return false
+    if (typeof enabled !== 'boolean' || state.epoch !== displayed?.epoch || current.instance !== displayed.snapshot?.instance ||
+        current.revision !== displayed.snapshot?.revision) return false
+    const { instance, revision: expectedRevision } = current
+    try {
+      await store.mutate('save', signal => request(path, signal, { instance, expectedRevision, enabled }), value => {
+        const next = decode(value)
+        if (value.instance !== instance || value.revision < expectedRevision || value.enabled !== enabled) {
+          throw new Error('Unconfirmed command mode settings receipt.')
+        }
+        return next
+      }, error => ({ ...store.getSnapshot(), error: failureText(error) }))
+      return true
+    } catch (error) {
+      if (store.getSnapshot().epoch === state.epoch) {
+        await store.invalidate({ reset: error?.code === 'command-mode/instance' })
+      }
+      return false
+    }
+  } }
 }
 
 function verifyValue(value) {

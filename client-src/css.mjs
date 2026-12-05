@@ -1,14 +1,88 @@
+/** Native Models layout. The host owns the settings dialog and its background. */
+export const MODELS_CSS = `
+/* The official Models component renders its provider controls before its footer outlet. */
+@scope ([data-slot="settings.section"] > :has(> [data-slot="settings.models.footer"] > .mvp_modelNav)) {
+  :scope { reading-flow: flex-visual; }
+  :scope > h2 { order: -2; }
+  :scope:has(> [data-slot="settings.models.footer"] > .mvp_modelNav[data-mvp-model-view]:not([data-mvp-model-view="providers"])) > :not(h2, [data-slot="settings.models.footer"]) {
+    display: none;
+  }
+  :scope > [data-slot="settings.models.footer"] > .mvp_modelNav {
+    order: -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    background: var(--dsw-alias-settings-card-fill);
+    border: 1px solid var(--dsw-alias-settings-card-stroke);
+    border-radius: var(--dsw-radius-sm, 8px);
+  }
+  .mvp_modelNav > button {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    min-block-size: 30px;
+    padding: 4px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--dsw-radius-sm, 6px);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .mvp_modelNav > button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .mvp_modelNav > button[aria-pressed="true"] {
+    border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent);
+    background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
+    color: var(--dsw-alias-label-primary);
+  }
+  .mvp_modelNav > button:focus-visible {
+    outline: 2px solid var(--dsw-alias-brand-primary);
+    outline-offset: 1px;
+  }
+}
+`
+
 export const CSS = `
 /* ---------------------------------------------------------------- shell */
-.mvp_page{box-sizing:border-box;width:100%;height:100%;min-height:0;flex-direction:column;display:flex;overflow-y:auto;padding-bottom:24px}
+:scope{box-sizing:border-box;min-inline-size:0;display:grid;gap:8px;margin-block-start:6px;container:mvp-catalog / inline-size;--mvp-card-fill:var(--dsw-alias-settings-card-fill);--mvp-card-stroke:var(--dsw-alias-settings-card-stroke);--mvp-inset-fill:var(--dsw-alias-bg-module-platform)}
+:scope > *{min-inline-size:0}
+.mvp_card,:scope .mvp_supportAbout{box-sizing:border-box;min-inline-size:0;padding:10px 12px;border:1px solid var(--mvp-card-stroke);border-radius:var(--dsw-radius-sm,8px);background-color:var(--mvp-card-fill)}
+.mvp_cardTitle{margin:0;font-size:13px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary)}
+.mvp_directory{scroll-margin-block-start:8px}
+.mvp_diagnosticsCard .mvp_cardTitle{display:block;margin-block-end:2px}
+.mvp_sad_input[aria-invalid=true]{border-color:var(--dsw-alias-state-warn-primary)}
+.mvp_cardNote{margin:4px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.mvp_modelTools{display:grid;gap:8px}
+.mvp_commandModeRow{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
+.mvp_commandModeActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
+:scope[hidden],.mvp_directory[hidden],.mvp_modelTools[hidden],.mvp_editor[hidden]{display:none}
+:scope .mvp_supportAbout{margin:0}
+.mvp_supportAbout summary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.mvp_sad_head{cursor:pointer;line-height:20px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.mvp_sad_head strong{font-size:13px;font-weight:600}
+.mvp_sad_head .mvp_sad_status{margin-inline-start:8px}
+.mvp_sad_body{display:grid;gap:8px;margin-block-start:9px;min-inline-size:0}
+.mvp_sad_share{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--dsw-alias-label-primary)}
+.mvp_sad_share .mvp_switch{flex:none}
+.mvp_sad_status{margin:0;font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.mvp_sad_models{display:grid;gap:1px;min-inline-size:0}
+.mvp_sad_row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:center;gap:8px;padding:6px 0;border-block-start:1px solid var(--dsw-alias-border-l1)}
+.mvp_sad_model{display:grid;gap:2px;min-inline-size:0;overflow-wrap:anywhere;font-size:12px;color:var(--dsw-alias-label-primary)}
+.mvp_sad_model small{font-size:11px;color:var(--dsw-alias-label-secondary)}
+.mvp_sad_input{box-sizing:border-box;width:100%;min-inline-size:0;min-block-size:30px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);background:var(--mvp-inset-fill);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;padding:4px 8px}
+.mvp_sad_input::placeholder{color:var(--dsw-alias-label-tertiary)}
+.mvp_sad_actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;color:var(--dsw-alias-label-secondary);font-size:12px}
+.mvp_sad_head:focus-visible,.mvp_sad_input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+@container mvp-catalog (max-width:420px){.mvp_sad_row{grid-template-columns:minmax(0,1fr);gap:4px}}
 
 /* --------------------------------------------------------------- header */
-.mvp_head{flex:none;align-items:center;gap:12px;padding:2px 0 10px;display:flex;flex-wrap:wrap}
-.mvp_headMain{flex:1;min-width:0;align-items:baseline;gap:10px;display:flex;flex-wrap:wrap}
-.mvp_title{color:var(--dsw-alias-label-primary);margin:0;font-size:16px;font-weight:500;line-height:24px}
-.mvp_summary{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;white-space:nowrap}
+.mvp_head{flex:none;align-items:center;gap:6px 12px;padding-block-end:6px;display:flex;flex-wrap:wrap}
+.mvp_headMain{flex:1;min-width:0;align-items:baseline;gap:2px 10px;display:flex;flex-wrap:wrap}
+.mvp_title{color:var(--dsw-alias-label-primary);margin:0;font-size:16px;font-weight:600;line-height:22px}
+.mvp_summary{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;overflow-wrap:anywhere}
 .mvp_summary--dim{color:var(--dsw-alias-label-tertiary)}
-.mvp_headActions{flex:none;align-items:center;gap:6px;display:flex;flex-wrap:wrap}
+.mvp_headActions{flex:none;min-inline-size:0;max-inline-size:100%;align-items:center;gap:6px;display:flex;flex-wrap:wrap}
 .mvp_about{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);margin-bottom:10px;padding:8px 12px;background:transparent;background:color-mix(in srgb, var(--dsw-alias-label-primary) 2%, transparent)}
 .mvp_aboutP{color:var(--dsw-alias-label-secondary);margin:0 0 6px;font-size:12px;line-height:18px}
 .mvp_aboutP:last-child{margin-bottom:0}
@@ -22,25 +96,11 @@ export const CSS = `
 .mvp_button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 .mvp_button:disabled{color:var(--dsw-alias-label-tertiary);cursor:default;opacity:.6}
 
-/* ---------------------------------------------------------------- usage */
-.mvp_usage{flex:none;color:var(--dsw-alias-label-secondary);align-items:center;gap:3px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);padding:4px 0;font-size:12px;line-height:18px;display:flex;flex-wrap:wrap}
-/* A permanent second line prevents a scan/export/error from moving every model below it.
-   Use scrollable overflow rather than clipping a long diagnostic at narrow widths / large text. */
-.mvp_usageStatus{display:flex;flex:0 0 100%;height:1.6em;min-height:1.6em;min-width:0;overflow:auto;align-items:baseline;gap:0 1em;line-height:1.5;font-size:11px;scrollbar-width:thin;color:var(--dsw-alias-label-secondary)}
-.mvp_usageStatusText{flex:none;white-space:nowrap}
-.mvp_usage--off{color:var(--dsw-alias-label-tertiary)}
-.mvp_usageLabel{color:var(--dsw-alias-label-tertiary);align-items:baseline;gap:6px;flex:none;display:inline-flex}
-.mvp_usageComputing{color:var(--dsw-alias-brand-primary);font-size:11px}
-.mvp_usageRanges{flex:1;min-width:0;align-items:baseline;gap:16px;display:flex;flex-wrap:wrap}
-.mvp_stat{align-items:baseline;gap:5px;display:inline-flex;white-space:nowrap}
-/* The dash on a cold read and the formatted count on the next read take the same slot. */
-.mvp_usageRanges .mvp_statValue{display:inline-block;min-inline-size:5.2ch}
-.mvp_statLabel{color:var(--dsw-alias-label-tertiary);font-size:11px}
-.mvp_statValue{color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;font-size:13px;font-weight:500}
-.mvp_stat--total .mvp_statValue{color:var(--dsw-alias-brand-primary)}
-.mvp_usageActions{flex:none;align-items:center;gap:4px;display:flex}
-.mvp_usageHint{width:100%;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
-.mvp_usageHint--warn{color:var(--dsw-alias-state-error-primary)}
+.mvp_exportStatus{flex:1 0 100%;font-size:11px;line-height:16px;overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary)}
+.mvp_exportStatus:empty{position:absolute}
+.mvp_exportStatus[role="alert"]{color:var(--dsw-alias-state-error-primary)}
+.mvp_checkerNote{width:100%;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+.mvp_checkerNote--warn{color:var(--dsw-alias-state-error-primary)}
 
 /* --------------------------------------------------------------- filters */
 .mvp_filters{flex:none;align-items:center;gap:8px;border-bottom:.5px solid var(--dsw-alias-border-l2);padding:8px 0;display:flex;flex-wrap:wrap}
@@ -97,6 +157,7 @@ export const CSS = `
 .mvp_row--kind-audio{box-shadow:inset 2px 0 0 color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-state-error-primary))}
 .mvp_row--kind-classifier{box-shadow:inset 2px 0 0 color-mix(in srgb, var(--dsw-alias-state-error-secondary) 60%, transparent)}
 .mvp_row--kind-translation{box-shadow:inset 2px 0 0 var(--dsw-alias-border-l2)}
+.mvp_row--kind-decision{box-shadow:inset 2px 0 0 var(--dsw-alias-brand-primary)}
 .mvp_rowText{flex-direction:column;gap:3px;min-width:0;display:flex}
 .mvp_rowHead{align-items:baseline;gap:8px;min-width:0;display:flex;flex-wrap:wrap}
 .mvp_rowTitle{color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
@@ -126,6 +187,7 @@ export const CSS = `
 .mvp_tag--kind-audio{color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-state-error-primary));background:transparent;background:color-mix(in srgb, color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-state-error-primary)) 12%, transparent);border-color:color-mix(in srgb, color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-state-error-primary)) 50%, transparent)}
 .mvp_tag--kind-classifier{color:var(--dsw-alias-state-error-secondary);background:transparent;background:color-mix(in srgb, var(--dsw-alias-state-error-secondary) 12%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-error-secondary) 55%, transparent)}
 .mvp_tag--kind-translation{color:var(--dsw-alias-label-tertiary);border-color:var(--dsw-alias-border-l2)}
+.mvp_tag--kind-decision{color:var(--dsw-alias-brand-primary);background:color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent)}
 .mvp_tag--kind-unknown{color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
 .mvp_tag--inferred{border-style:dashed}
 .mvp_tag--muted{color:var(--dsw-alias-label-tertiary);border-color:var(--dsw-alias-border-l1)}
@@ -175,19 +237,34 @@ export const CSS = `
 .mvp_editor .mvp_editorActions,.mvp_dialog .mvp_editorActions{flex-wrap:wrap}
 .mvp_editor .mvp_editorFooter{align-items:center;gap:8px 12px}
 .mvp_editorNote{margin:4px 0}
-.mvp_details summary:focus-visible,.mvp_factsButton:focus-visible,.mvp_sourcesLinks a:focus-visible,.mvp_editor :focus-visible,.mvp_dialog :focus-visible,.mvp_contextSelect:focus-visible,.mvp_usageStatus:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.mvp_details summary:focus-visible,.mvp_factsButton:focus-visible,.mvp_sourcesLinks a:focus-visible,.mvp_editor :focus-visible,.mvp_dialog :focus-visible,.mvp_contextSelect:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .mvp_targetList{max-height:11rem;overflow:auto}
 .mvp_dialog{box-sizing:border-box;width:min(32rem,calc(100% - 32px));max-height:80dvh;overflow:auto;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:16px 20px;font:inherit;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
 .mvp_dialog::backdrop{background:color-mix(in srgb,var(--dsw-alias-label-primary) 35%,transparent)}
 .mvp_dialogTitle{font-size:15px;line-height:1.5;margin:0}
 .mvp_dialog .mvp_editorActions{justify-content:flex-end;margin-top:12px}
 .mvp_debug,.mvp_aboutPanel{flex:none;min-width:0}
-@media(max-width:520px){.mvp_row{gap:5px}.mvp_rowActions{gap:3px}.mvp_searchInput{width:100%;max-width:none;flex-basis:100%}.mvp_groupHead{gap:5px}.mvp_editor{padding:8px}.mvp_usageRanges{gap:4px 7px}}
+@container mvp-catalog (max-width:420px){
+  .mvp_card,:scope .mvp_supportAbout{padding-inline:9px}
+  .mvp_card.mvp_checker{padding:0}
+  .mvp_card.mvp_checker--unavailable{padding:9px}
+  .mvp_headActions{flex:1 1 100%;min-inline-size:0}
+  .mvp_searchInput{inline-size:100%;min-inline-size:0;max-inline-size:none;flex-basis:100%}
+  .mvp_groupHead,.mvp_row{column-gap:5px;flex-wrap:wrap}
+  .mvp_groupTitle,.mvp_rowText{flex:1 1 9rem}
+  .mvp_rowActions{gap:4px;margin-inline-start:auto}
+  .mvp_editor{padding:8px}
+}
+@container mvp-catalog (max-width:280px){
+  .mvp_groupTitle,.mvp_rowText{flex-basis:100%}
+  .mvp_headActions .mvp_button,.mvp_listTools .mvp_button{white-space:normal;height:auto;min-height:26px}
+}
 @media(prefers-reduced-motion:reduce){.mvp_thumb,.mvp_switch,.mvp_progressFill{transition:none}}
 
 /* --------------------------------------------------------------- checker */
-.mvp_checker{flex:none;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);margin-top:12px;overflow:hidden}
-.mvp_checkerBar{display:flex;align-items:center;gap:6px;padding-right:4px}
+.mvp_card.mvp_checker{padding:0}
+.mvp_card.mvp_checker--unavailable{padding:10px 12px}
+.mvp_checkerBar{display:flex;align-items:center;gap:6px;padding-inline-end:6px}
 .mvp_checkerBar .mvp_button{flex-shrink:0}
 .mvp_checkerHead{box-sizing:border-box;flex:1;min-width:0;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;background:0 0;border:0;align-items:baseline;gap:4px 8px;padding:7px 10px;font-family:inherit;font-size:12px;line-height:18px;display:flex;flex-wrap:wrap}
 .mvp_checkerHead:hover{background:var(--dsw-alias-interactive-bg-hover)}

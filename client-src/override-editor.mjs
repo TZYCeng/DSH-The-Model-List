@@ -1,7 +1,8 @@
 const React = require('react')
 const h = React.createElement
 
-import { modalityLabel, effortLabel, OVERRIDE_MODALITIES, OVERRIDE_EFFORTS } from './format.mjs'
+import { kindLabel, modalityLabel, effortLabel, OVERRIDE_MODALITIES, OVERRIDE_EFFORTS } from './format.mjs'
+import { MODEL_KINDS } from './model-kinds.mjs'
 import { clientTrace } from './diagnostic-events.mjs'
 
 function toggleItem(set, item) {
@@ -13,6 +14,7 @@ function toggleItem(set, item) {
 
 function ModelOverrideEditor({
   id, entry, revision, epoch, hasOverride, blocked, stale, detached, missing, name, t, overrides, onClose, onSaved, onDirty,
+  folded = false, rootRef,
   canDirect = false, canMap = false, canReferencePrefill = false, routeKind, referenceEfforts = [], referenceSource = '', referenceAlias = false,
 }) {
   const [kind, setKind] = React.useState(entry.kind ?? '')
@@ -39,6 +41,7 @@ function ModelOverrideEditor({
   const previewId = React.useId()
   const advancedId = React.useId()
   const hintId = React.useId()
+  const kindHintId = React.useId()
 
   // Focus only when opening the draft, never when a filter/collapse moves its row.
   React.useEffect(() => { title.current?.focus() }, [])
@@ -63,12 +66,24 @@ function ModelOverrideEditor({
   const skipped = suggested.filter((id) => !merged.includes(id))
   const levels = (ids) => ids.map((id) => effortLabel(id, t)).join(' / ')
   const selectedDefault = !efforts.size || efforts.has(defaultEffort) ? defaultEffort : ''
-  const hasFields = Boolean(kind || context.trim() || input.size || noReasoning || selected.length || selectedDefault)
+  const hasProviderFields = Boolean(context.trim() || input.size || noReasoning || selected.length)
+  const hasFields = Boolean(kind || hasProviderFields || selectedDefault)
   // With an entirely blank *untouched* draft, the adjacent, visible levels are the explicit
   // one-click reference action. Never refill a ladder the user removed, or add it to an unrelated edit.
   const directReference = !hasOverride && !touched && !hasFields && suggested.length > 0 && canReferencePrefill
   const directAllowed = canDirect && (!referenceApplied || canReferencePrefill)
-  const locked = busy || blocked || stale || missing
+  const mappable = !noReasoning && directAllowed && canMap ? selected.filter((id) => OVERRIDE_EFFORTS.includes(id)) : []
+  const hasMappings = mappable.some((id) => wireValues[id]?.trim() || (id === 'off' && omitOff))
+  const value = context.trim() ? Number(context) : undefined
+  const priorInput = entry.input ?? [], priorEfforts = entry.efforts ?? []
+  // Existing local values do not make a change to the catalog type a provider edit.
+  const providerEdited = value !== entry.contextWindow || hasMappings ||
+    input.size !== priorInput.length || priorInput.some(modality => !input.has(modality)) ||
+    noReasoning !== (entry.reasoningSupported === false) || selected.length !== priorEfforts.length ||
+    selected.some((id, index) => id !== priorEfforts[index].id)
+  const onlyKind = (kind !== (entry.kind ?? '') && !providerEdited) || (!hasProviderFields && Boolean(kind || entry.kind))
+  const canWriteProvider = directAllowed && !onlyKind && (hasProviderFields || directReference)
+  const locked = folded || busy || blocked || stale || missing
   const editingLocked = locked || preview
   const target = { provider: entry.provider, model: entry.model }
   const source = referenceSource || t('source.unknown')
@@ -96,8 +111,7 @@ function ModelOverrideEditor({
   const submit = (mode) => {
     if (editingLocked || saving.current || overrides.getSnapshot().epoch !== epoch || (mode === 'reset' && !hasOverride)) return
     const direct = mode === 'provider'
-    if (direct && (!directAllowed || (!hasFields && !directReference))) return
-    const value = context.trim() ? Number(context) : undefined
+    if (direct && !canWriteProvider) return
     if (mode !== 'reset' && value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) {
       setError(t('override.contextInvalid')); contextInput.current?.focus(); return
     }
@@ -139,16 +153,14 @@ function ModelOverrideEditor({
     key: id, type: 'button', className: 'mvp_chip', 'aria-pressed': pressed, disabled, onClick: () => { dirty(); action() },
   }, label)
   const labelField = (label, control) => h('label', { className: 'mvp_field' }, h('span', { className: 'mvp_fieldLabel' }, label), control)
-  const select = (label, value, options, setter) => h('select', {
-    className: 'mvp_select', 'aria-label': t(label), value, disabled: editingLocked,
+  const select = (label, value, options, setter, description) => h('select', {
+    className: 'mvp_select', 'aria-label': t(label), 'aria-describedby': description, value, disabled: editingLocked,
     onChange: (event) => { dirty(); setter(event.target.value) },
   }, options.map(([id, name]) => h('option', { key: id, value: id }, name)))
-  const kinds = [['', t('override.kindAuto')], ...['chat', 'image', 'video', 'embedding', 'rerank', 'audio', 'classifier', 'translation']
-    .map((id) => [id, id === 'chat' ? t('page.filter.chat') : t('tag.kind.' + id)])]
+  const automatic = !entry.kind && routeKind ? t('override.kindAutoCurrent', { kind: kindLabel(routeKind, t) }) : t('override.kindAuto')
+  const kinds = [['', automatic], ...MODEL_KINDS.map((id) => [id, kindLabel(id, t)])]
   const defaults = [['', t('override.defaultEffortAuto')], ...[...standalone, ...selected].map((id) => [id, effortLabel(id, t)])]
-  const mappable = !noReasoning && directAllowed && canMap ? selected.filter((id) => OVERRIDE_EFFORTS.includes(id)) : []
-  const hasMappings = mappable.some((id) => wireValues[id]?.trim() || (id === 'off' && omitOff))
-  return h('section', { id, className: 'mvp_editor', 'aria-labelledby': titleId,
+  return h('section', { id, ref: rootRef, className: 'mvp_editor', hidden: folded, 'aria-labelledby': titleId,
     onKeyDown: (event) => {
       if (event.key === 'Escape' && preview) { event.preventDefault(); event.stopPropagation(); togglePreview(false) }
     } },
@@ -159,6 +171,14 @@ function ModelOverrideEditor({
     detached ? h('p', { className: 'mvp_editorNote' }, t('override.detached')) : null,
     missing ? h('p', { className: 'mvp_editorError', role: 'alert' }, t('override.missingRoute')) : null,
     h('div', { className: 'mvp_editorGrid' },
+      h('label', { className: 'mvp_field' },
+        h('span', { className: 'mvp_fieldLabel' }, t('override.kind')),
+        select('override.kind', kind, kinds, setKind, kindHintId),
+        h('span', { id: kindHintId, className: 'mvp_editorNote' }, t('override.kindScope'))),
+      labelField(t('override.context'), h('input', { className: 'mvp_number', type: 'number', min: '1', step: '1', ref: contextInput,
+        'aria-label': t('override.context'), value: context, disabled: editingLocked, placeholder: t('override.contextPlaceholder'),
+        onInput: (event) => { dirty(); setContext(event.target.value) },
+      })),
       h('fieldset', { className: 'mvp_field mvp_field--wide' },
         h('legend', { className: 'mvp_fieldLabel' }, t('override.efforts')),
         h('div', { className: 'mvp_chips' },
@@ -185,11 +205,6 @@ function ModelOverrideEditor({
         referenceApplied && !preview ? h('span', { className: 'mvp_editorNote', role: 'status' }, t('override.referenceApplied')) : null,
       ),
       !noReasoning && (selected.length || defaultEffort) ? labelField(t('override.defaultEffort'), select('override.defaultEffort', selectedDefault, defaults, setDefaultEffort)) : null,
-      labelField(t('override.kind'), select('override.kind', kind, kinds, setKind)),
-      labelField(t('override.context'), h('input', { className: 'mvp_number', type: 'number', min: '1', step: '1', ref: contextInput,
-        'aria-label': t('override.context'), value: context, disabled: editingLocked, placeholder: t('override.contextPlaceholder'),
-        onInput: (event) => { dirty(); setContext(event.target.value) },
-      })),
       h('fieldset', { className: 'mvp_field mvp_field--wide' }, h('legend', { className: 'mvp_fieldLabel' }, t('override.input')),
         h('span', { className: 'mvp_editorNote' }, t('override.inputHelp')),
         h('div', { className: 'mvp_chips' }, OVERRIDE_MODALITIES.map((id) => chip(id, modalityLabel(id, t), input.has(id), editingLocked, () => setInput(toggleItem(input, id))))),
@@ -219,7 +234,7 @@ function ModelOverrideEditor({
     ) : null),
     stale || error ? h('div', { className: 'mvp_editorError', role: 'alert' }, stale ? t('override.conflict') : error) : null,
     h('div', { className: 'mvp_editorFooter' },
-      h('div', { id: hintId, className: 'mvp_editorNote' },
+      onlyKind ? null : h('div', { id: hintId, className: 'mvp_editorNote' },
         !directAllowed ? t('override.directOldHost') : directReference
           ? t('override.directReference', { levels: levels(merged) }) : t('override.directScope'),
         hasMappings ? h('div', null, t('override.mappingScope')) : null,
@@ -228,10 +243,10 @@ function ModelOverrideEditor({
         hasOverride ? h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', title: t('override.resetTitle'),
           disabled: editingLocked, onClick: () => submit('reset') }, t('override.reset')) : null,
         h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', disabled: busy || preview, onClick: onClose }, t('override.cancel')),
-        h('button', { type: 'button', className: 'mvp_button', disabled: editingLocked || (!hasFields && !hasOverride),
+        h('button', { type: 'button', className: onlyKind ? 'mvp_button mvp_button--accent' : 'mvp_button', disabled: editingLocked || (!hasFields && !hasOverride),
           onClick: () => submit('local') }, t('override.saveLocal')),
-        h('button', { type: 'button', className: 'mvp_button mvp_button--accent', 'aria-describedby': hintId,
-          disabled: editingLocked || !directAllowed || (!hasFields && !directReference), onClick: () => submit('provider') }, t('override.saveProvider')),
+        h('button', { type: 'button', className: onlyKind ? 'mvp_button' : 'mvp_button mvp_button--accent', 'aria-describedby': onlyKind ? kindHintId : hintId,
+          disabled: editingLocked || !canWriteProvider, onClick: () => submit('provider') }, t('override.saveProvider')),
         busy ? h('span', { className: 'mvp_editorNote', role: 'status' }, t('override.saving')) : null,
       ),
     ),

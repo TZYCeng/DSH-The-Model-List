@@ -76,12 +76,13 @@ test('models.dev preserves declared tasks independently of text output', () => {
     'vendor/ranker': { type: 'reranking' },
     'vendor/listener': { type: 'transcription' },
     'vendor/speaker': { type: 'speech' },
+    'vendor/selector': { type: 'decision', modalities: { output: ['decision'] } },
     'vendor/live': { type: 'realtime', modalities: { output: ['text', 'audio'] } },
     'vendor/chat': { modalities: { output: ['text'] } },
   })
   assert.deepEqual([...rows].map(([id, row]) => [id, publicFactToCapability(row).type]), [
     ['vendor/generator', 'image'], ['vendor/vectorizer', 'embedding'], ['vendor/ranker', 'rerank'],
-    ['vendor/listener', 'audio'], ['vendor/speaker', 'audio'], ['vendor/live', undefined], ['vendor/chat', undefined],
+    ['vendor/listener', 'audio'], ['vendor/speaker', 'audio'], ['vendor/selector', 'decision'], ['vendor/live', undefined], ['vendor/chat', undefined],
   ])
   assert.deepEqual(rows.get('vendor/generator').output, ['text', 'image'])
 })

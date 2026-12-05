@@ -27,26 +27,6 @@ export function formatTokens(value) {
   return String(tokens)
 }
 
-/** Local-calendar `YYYY-MM-DD` stamp used by the ledger's day buckets. */
-export function dayKeyOf(time) {
-  const date = new Date(Number.isFinite(time) ? time : Date.now())
-  if (Number.isNaN(date.getTime())) return ''
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
-/** First day (Monday) of the local ISO week of `time`. */
-export function weekKeyOf(time) {
-  const date = new Date(Number.isFinite(time) ? time : Date.now())
-  const weekday = (date.getDay() + 6) % 7
-  date.setDate(date.getDate() - weekday)
-  return dayKeyOf(date.getTime())
-}
-
-/** Local calendar month prefix of `time`. */
-export function monthPrefixOf(time) {
-  return dayKeyOf(time).slice(0, 7)
-}
-
 /**
  * Apply the section's filters to one catalog.
  *
@@ -89,13 +69,13 @@ export function computeFilteredGroups(groups, {
 
 function bucket(model) {
   // One implementation lives in `format.mjs` as `bucketOf`; duplicating the
-  // four branches here meant the filter and the tag colours could drift apart.
+  // logic here would let the filter and its counts drift apart.
   return bucketOf(kindOf(model))
 }
 
 /** Counts per kind bucket for the whole list. */
 export function countKinds(models) {
-  const counts = { chat: 0, image: 0, video: 0, other: 0 }
+  const counts = { chat: 0, image: 0, video: 0, audio: 0, embedding: 0, decision: 0, other: 0 }
   for (const model of models ?? []) counts[bucket(model)] += 1
   return counts
 }

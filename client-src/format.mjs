@@ -106,11 +106,16 @@ export function kindOf(model) {
   return model && typeof model.kind === 'string' && model.kind !== '' ? model.kind : 'chat'
 }
 
-/** Filter bucket: chat / image / video / other. */
+export function kindLabel(kind, t) {
+  if (kind === 'chat') return t('page.filter.chat')
+  const key = 'tag.kind.' + kind
+  const label = t(key)
+  return label === key ? t('tag.kind.unknown') : label
+}
+
+/** Remaining catalog types share the Other filter. */
 export function bucketOf(kind) {
-  if (kind === 'image') return 'image'
-  if (kind === 'video') return 'video'
-  if (kind === 'chat') return 'chat'
+  if (kind === 'chat' || kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'embedding' || kind === 'decision') return kind
   return 'other'
 }
 
