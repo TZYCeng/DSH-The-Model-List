@@ -113,3 +113,41 @@ test('Wallpaper Engine styles stay in Models and leave the settings backdrop to 
   assert.match(WALLPAPER_MODELS_CSS, /\.mvp_thumb\s*\{\s*background-color:\s*var\(--dsw-alias-label-primary\)/)
   assert.ok(!pkg.dsh.client.inject.includes('dsh-plugin-wallpaper-engine'))
 })
+
+test('root artwork remains distinct from all three component images without changing the client entry', () => {
+  const art = file => {
+    const png = readFileSync(join(root, file))
+    assert.ok(png.length > 0 && png.length <= 256 * 1024)
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+    assert.equal(png.readUInt32BE(16), png.readUInt32BE(20))
+    return 'data:image/png;base64,' + png.toString('base64')
+  }
+  assert.equal(pkg.icon, pkg.exports['./icon'])
+  assert.equal(pkg.exports['./response/icon'], pkg.exports['./relay/icon'])
+  const bundle = art(pkg.icon), component = art(pkg.exports['./relay/icon'])
+  assert.notEqual(bundle === component, true)
+  const { exported, styles } = loadClient()
+  const effects = []
+  exported.apply({ effect: fn => { effects.push(fn()) }, on: () => () => {}, inject() {}, remote: {},
+    locale: { register: () => () => {} }, slots: { inject() {} } })
+  const css = styles[0].textContent
+  assert.ok(css.includes('[data-plugin-rows] :is([data-plugin-row="include:the-model-list"],[data-plugin-row="the-model-list"])'))
+  assert.ok(css.includes('content:url(' + JSON.stringify(component) + ')'))
+  assert.ok(!css.includes(bundle))
+  for (const dispose of effects.reverse()) dispose?.()
+  assert.equal(styles.length, 0)
+})
+
+test('installed DSH resolves localized icon metadata without falling back', { skip: !process.env.TML_TEST_DSH_INSTALL }, async () => {
+  const { createRequire } = await import('node:module')
+  const { pathToFileURL } = await import('node:url')
+  const fromHost = createRequire(join(process.env.TML_TEST_DSH_INSTALL, 'package.json'))
+  const { readPluginMeta } = await import(pathToFileURL(fromHost.resolve('@deepseek-ai/dsh-app-boot')).href)
+  for (const suffix of ['', '/relay', '/response']) {
+    const meta = readPluginMeta(pkg.name + suffix, pathToFileURL(join(root, 'package.json')).href)
+    assert.equal(meta?.error, undefined)
+    assert.ok(meta?.title?.zh && meta.title.en && meta.description?.zh && meta.description.en)
+    const png = readFileSync(join(root, pkg.exports['.' + suffix + '/icon']))
+    assert.ok(meta?.icon === 'data:image/png;base64,' + png.toString('base64'), 'unexpected artwork: ' + suffix)
+  }
+})

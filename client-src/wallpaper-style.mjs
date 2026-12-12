@@ -101,7 +101,7 @@ export const WALLPAPER_MODELS_CSS = `
     border-radius: 8px;
   }
 
-  .mvp_page :is(.mvp_title, .mvp_cardTitle, .mvp_checkerTitle, .mvp_sad_head > strong, .mvp_supportAbout > summary)::before {
+  .mvp_page :is(.mvp_title, .mvp_cardTitle, .mvp_checkerTitle, .mvp_sad_head > strong)::before {
     content: "";
     display: inline-block;
     inline-size: 3px;

@@ -145,7 +145,18 @@ export const CSS = `
 .mvp_groupTitle{flex:1;min-width:0;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;background:0 0;border:0;align-items:baseline;column-gap:8px;row-gap:2px;padding:0;font-family:inherit;font-size:13px;font-weight:500;line-height:20px;display:flex;flex-wrap:wrap}
 .mvp_groupTitle:hover .mvp_groupName{color:var(--dsw-alias-brand-primary)}
 .mvp_groupTitle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;border-radius:4px}
-.mvp_chevron{flex:none;align-self:center;width:12px;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:16px}
+/* The browser's summary marker and the two font triangles have different metrics. */
+:scope details > summary{list-style:none}
+:scope details > summary::-webkit-details-marker{display:none}
+:scope details > summary::marker{content:''}
+:scope .mvp_chevron,:scope details > summary::before,:scope .mvp_sad_select > button:first-child::before{
+  content:'';display:inline-block;box-sizing:border-box;flex:0 0 12px;inline-size:12px;block-size:12px;
+  align-self:center;vertical-align:middle;color:var(--dsw-alias-label-secondary);background:currentColor;
+  font-size:0;line-height:0;clip-path:polygon(23% 10%,87% 50%,23% 90%);transform-origin:center
+}
+:scope details > summary::before{margin-inline-end:7px;position:relative;inset-block-start:-1px}
+:scope details[open] > summary::before,:scope [aria-expanded=true] > .mvp_chevron,
+:scope .mvp_sad_select > button[aria-expanded=true]:first-child::before{transform:rotate(90deg)}
 .mvp_groupName{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .mvp_groupCount{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
 .mvp_groupCap{color:var(--dsw-alias-label-tertiary);align-items:baseline;gap:3px;font-size:11px;font-weight:400;display:inline-flex}

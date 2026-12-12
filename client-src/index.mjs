@@ -14,6 +14,7 @@ import { DIRECTORY_EN, DIRECTORY_ZH } from './directory-dict.mjs'
 import { ORDER_EN, ORDER_ZH, ORDER_CSS } from './order-view.mjs'
 import { SUBAGENT_CSS } from './subagent-extras.mjs'
 import { BACKUP_CSS } from './backup.mjs'
+import componentIcon from './component-icon.png'
 import { DICT } from './dict.mjs'
 import { CHECKER_EN, CHECKER_ZH } from './checker-dict.mjs'
 import { SUPPORT_DICT } from './support-dict.mjs'
@@ -38,7 +39,11 @@ function apply(ctx) {
   ctx.effect(() => {
     const tag = document.createElement('style')
     tag.dataset.plugin = 'dsh-model-visibility'
-    tag.textContent = MODELS_CSS + '\n@scope (.mvp_page) {\n' + CSS + CHECKER_CSS + BACKUP_CSS + SUBAGENT_CSS + ORDER_CSS + '\n}\n' + WALLPAPER_MODELS_CSS
+    // DSH uses the package-root metadata for both the bundle card and the main
+    // directory row. Keep the root as the client entry; customize only our own
+    // component image inside the manager's row list. The other rows export it.
+    const directoryIcon = `[data-plugin-rows] :is([data-plugin-row="include:the-model-list"],[data-plugin-row="the-model-list"]) img[width="30"][height="30"]{content:url(${JSON.stringify(componentIcon)})}`
+    tag.textContent = directoryIcon + '\n' + MODELS_CSS + '\n@scope (.mvp_page) {\n' + CSS + CHECKER_CSS + BACKUP_CSS + SUBAGENT_CSS + ORDER_CSS + '\n}\n' + WALLPAPER_MODELS_CSS
     document.head.appendChild(tag)
     return () => { tag.remove() }
   }, 'the-model-list: models styles')

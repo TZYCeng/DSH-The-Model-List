@@ -12,7 +12,7 @@ test('preferences share the visibility revision; stale pages and malformed pairs
   }})
   t.mock.method(globalThis,'fetch',(url,init)=>route.fetch(new Request('http://local'+url,init)))
   const client=createVisibility();t.after(()=>client.dispose());await client.load();const initial=client.getSnapshot()
-  assert.ok(initial.value.preferences.takeover);assert.equal(initial.value.preferences.byFamily,false)
+  assert.ok(initial.value.preferences.takeover);assert.equal(initial.value.preferences.byFamily,true)
   const prefs={...initial.value.preferences,byFamily:true,pins:[preferenceKey('r','name/with-slash')]}
   assert.equal(await client.savePreferences(prefs,initial),true);assert.equal(await client.savePreferences(initial.value.preferences,initial),false)
   assert.deepEqual(client.getSnapshot().value.preferences,prefs);assert.equal(requests,1);assert.deepEqual(doc.hidden,['p/hidden'])

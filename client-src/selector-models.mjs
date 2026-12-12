@@ -35,7 +35,8 @@ export function rankModels(models, provider, preferences) {
 }
 
 export function familyEnabled(preferences) {
-  return preferences?.byFamily === true && preferences.takeover !== false
+  // The old family switch no longer hides the shortcut. The shared /model projection still respects takeover.
+  return preferences?.takeover !== false
 }
 
 function matches(route, provider, id) {

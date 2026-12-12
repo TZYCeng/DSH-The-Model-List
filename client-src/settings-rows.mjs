@@ -44,7 +44,7 @@ function modelRow({ order, model, group, provider, folded = false, onFold, rowId
         h('div', { className: 'mvp_rowHead' },
           provider ? h('button', { type: 'button', className: 'mvp_foldedRoute', title: `${group.id} / ${label}`, onClick: onFold,
             'aria-label': t(folded ? 'group.expandNamed' : 'group.collapseNamed', { name: accessibleName }), 'aria-expanded': !folded },
-            h('span', { className: 'mvp_chevron', 'aria-hidden': true }, folded ? '▸' : '▾'),
+            h('span', { className: 'mvp_chevron', 'aria-hidden': true }),
             h('span', { className: folded ? 'mvp_groupCount' : 'mvp_rowTitle' }, provider))
             : h('span', { className: 'mvp_rowTitle', title: label }, label),
           meta ? h('span', { className: 'mvp_rowMeta', title: meta }, meta) : null,

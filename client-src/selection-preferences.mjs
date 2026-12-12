@@ -4,7 +4,7 @@ export const preferenceLists = ['favorites', 'pins', 'order']
 export const preferenceFlags = ['takeover', 'byFamily']
 export function readPreferences(input) {
   const lists = Object.fromEntries(preferenceLists.map(k => [k, [...new Set(Array.isArray(input?.[k]) ? input[k].filter(validRouteKey) : [])]]))
-  return { takeover: input?.takeover !== false, byFamily: input?.byFamily === true, ...lists }
+  return { takeover: input?.takeover !== false, byFamily: true, ...lists }
 }
 function validRouteKey(key) {
   if (typeof key !== 'string' || key.length > 4000) return false

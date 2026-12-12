@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { installComposerFilter, patchDirectoryStore, patchModelCommand, rankModels } from '../client-src/composer-filter.mjs'
 import { createSelectorView, familyChoices, familyOptions } from '../client-src/selector-models.mjs'
-import { selectFamilyRoute } from '../client-src/selector-picker.mjs'
+import { selectFamilyRoute, familySearch, familyCursor } from '../client-src/selector-picker.mjs'
 import { modelFamily } from '../client-src/model-family.mjs'
 
 const key = (...pair) => JSON.stringify(pair)
@@ -111,7 +111,9 @@ test('native /model changes only popup groups and labels, retaining onSelect, ac
   const scope = { commandUi: { live: { contributions } }, modelDirectories: { directoryFor: () => ({ store: source(catalog) }) } }
   const dispose = patchModelCommand(scope, form)
   const session = { sessionId: 's' }
-  assert.equal(await ui.options(session), options)
+  const defaults = await ui.options(session)
+  assert.equal(defaults.find(row=>row.id==='a/gpt-4o').group.name, defaults.find(row=>row.id==='b/gpt-4o').group.name)
+  assert.equal(defaults.find(row=>row.id==='a/gpt-4o').label,'Relay A · GPT-4o')
   form.set({ value: { preferences: prefs } })
   const rows = await ui.options(session)
   assert.deepEqual(rows.map(row => row.id), ['b/gpt-4o', 'a/gpt-4o', 'a/claude-3-opus', 'failure/bad'])
@@ -162,4 +164,37 @@ test('optional services absent or frozen do not change remote methods or disable
   dispose()
   assert.equal(directory.store.getSnapshot().groups.length, 2)
   assert.equal(form.listeners.size, 0)
+})
+
+test('family search matches provider and model together and keeps selection bound to route, not display text', () => {
+  const families = familyChoices(catalog, prefs)
+  const all = familySearch(families, '')
+  assert.equal(all.rows.length,3)
+  assert.equal(all.rows[familyCursor(all.rows,null,'')].provider,current.provider)
+  assert.equal(familyCursor(all.rows,all.rows[2].key,''),2)
+  const subset=familySearch(families,'relay B GPT-4o')
+  assert.deepEqual(subset.rows.map(row=>row.key),[key('b','gpt-4o')])
+  assert.equal(familyCursor(subset.rows,'nonexistent','GPT'),0)
+  assert.equal(familySearch(families,'no-such-model').rows.length,0)
+  assert.equal(familyCursor([],null,''),-1)
+  assert.deepEqual(all.groups.map(group=>group.start),[0,2])
+})
+
+test('family list preserves MenuSurface material and backing, hiding only the native menu cells', async () => {
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('../client-src/selector-picker.mjs', import.meta.url), 'utf8')
+  const css = source.split('const CSS = `')[1].split('`')[0]
+  const menu = '[role=menu]:has(> [data-slot="conversation.input.model.options"] .mvp_family[data-pane=list])'
+  const folded = css.split('}').filter(rule => /display:\s*none/.test(rule))
+  assert.equal(folded.length, 1)
+  assert.deepEqual(folded[0].split('{')[0].trim().split(',').map(s => s.trim()), [
+    menu + ' > button[role=menuitem]',
+    '[data-slot="conversation.input.model.options"]:has(.mvp_family[data-pane=list]) > :not(.mvp_family):not(:has(.mvp_family))',
+  ])
+  assert.ok(!css.includes(menu + ' > :not('), 'material and platform backing are not menu buttons')
+  const pane = css.split('}').find(rule => rule.includes('--mvp-family-fill:'))
+  assert.ok(pane.includes(menu + ',') && pane.includes('.mvp_family[data-pane=list]{'))
+  assert.ok(pane.includes('var(--dsw-menu-surface-fill,var(--dsw-alias-bg-overlay,'))
+  assert.ok(pane.includes('background-color:rgb(from var(--mvp-family-fill) r g b / 1)'))
+  assert.ok(!pane.includes('[data-pane=root]'))
 })

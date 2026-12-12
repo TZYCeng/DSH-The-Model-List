@@ -200,14 +200,15 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
       fetches.push(String(url))
       if (String(url).endsWith('/visibility')) {
         if (init?.method === 'POST') {
-          const { instance, expectedRevision, visible, routes } = JSON.parse(init.body)
+          const { instance, expectedRevision, visible, routes, preferences } = JSON.parse(init.body)
           assert.equal(instance, 'host-a')
           assert.ok(formState.writable && expectedRevision === formState.revision)
-          const value = editHiddenRoutes(formState.value.hidden, routes, visible)
-          writes.push({ field: 'hidden', value, expectedRevision })
-          formState.value = { ...formState.value, hidden: value }; formState.revision++
+          const field = preferences ? 'preferences' : 'hidden'
+          const value = preferences ?? editHiddenRoutes(formState.value.hidden, routes, visible)
+          writes.push({ field, value, expectedRevision })
+          formState.value = { ...formState.value, [field]: value }; formState.revision++
         }
-        return Response.json({ ok: true, value: { instance: 'host-a', revision: formState.revision, writable: formState.writable, hidden: formState.value.hidden } })
+        return Response.json({ ok: true, value: { instance: 'host-a', revision: formState.revision, writable: formState.writable, hidden: formState.value.hidden, preferences: formState.value.preferences } })
       }
       if (String(url).endsWith('/subagent-descriptions')) return subagentRequest(init)
       if (String(url).endsWith('/command-mode')) return commandModeRequest(init)
@@ -1359,4 +1360,40 @@ test('expanded directory rows expose favorite, pin, and keyboard reorder control
   byText(ui,'order.only').props.onClick();ui.render();assert.equal(titles(ui).length,0)
   byText(ui,'page.clearFilters').props.onClick();ui.render();assert.ok(marked().length>=2)
   openPage(ui,'page.tools');assert.equal(icons().length,0);assert.ok(byRole(ui,'SelectionOptions'))
+})
+
+test('drag uses the whole rendered model row and clears the source and drop cue when cancelled or dropped', async () => {
+  const ui = await loaded()
+  const handle = ui.elements.find(el => el.props.draggable && el.props['aria-label'].endsWith(' / grok-4.7'))
+  const blocks = ui.elements.filter(el => el.props.className === 'mvp_modelBlock')
+  const row = blocks[0].props.children[0], second = blocks[1].props.children[0]
+  assert.ok(row.props.children.some(e=>e?.props.className === 'mvp_rowText'))
+  assert.ok(row.props.children.some(e=>e?.props.className === 'mvp_rowActions'))
+  const attr = new Map()
+  const target = { setAttribute:(k,v)=>attr.set(k,v),removeAttribute:k=>attr.delete(k) }
+  const element = { getBoundingClientRect:()=>({left:10,top:20}),removeAttribute(){} }
+  const preview = []
+  const transfer = { setData(){},setDragImage:(...args)=>preview.push(args) }
+  const start = () => handle.props.onDragStart({currentTarget:{closest:selector=>selector==='.mvp_row'?element:null},dataTransfer:transfer,clientX:130,clientY:40})
+  const over = () => second.props.onDragOver({currentTarget:target,preventDefault(){},dataTransfer:transfer})
+  start(); over(); assert.deepEqual(preview[0],[element,120,20]); assert.equal(transfer.dropEffect,'move')
+  assert.equal(attr.get('data-drop'),'after'); handle.props.onDragEnd();assert.equal(attr.size,0);assert.equal(ui.writes.length,0)
+  start();over();second.props.onDrop({currentTarget:target,preventDefault(){}});handle.props.onDragEnd()
+  await pause();ui.render()
+  assert.equal(attr.size,0);assert.equal(ui.writes.length,1);assert.equal(ui.writes[0].field,'preferences')
+  assert.deepEqual(titles(ui).slice(0,2),['plain-model','grok-4.7'])
+})
+
+test('the capped arrow toggles pin rather than moving a single step, and only the shared selector switch remains', async () => {
+  const ui=await loaded()
+  const pin=ui.elements.find(n=>n.props.title==='order.pin' && n.props['aria-label'].endsWith(' / gpt-image-2'))
+  const glyph=pin.props.children[0]
+  assert.equal(glyph.type,'svg'); assert.match(glyph.props.children[0].props.d,/^M3 3h18 M12 21V8/)
+  pin.props.onClick();await pause();ui.render()
+  assert.equal(titles(ui)[0],'gpt-image-2');assert.equal(ui.writes.length,1)
+  assert.deepEqual(ui.writes[0].value.pins,['["relay","gpt-image-2"]'])
+  const tools=await loaded({},'page.tools');const options=byRole(tools,'SelectionOptions')
+  tools.elements.length=0;options.type(options.props)
+  assert.equal(tools.elements.filter(n=>n.props.role==='switch').length,1)
+  assert.ok(byText(tools,'order.takeover'));assert.equal(byText(tools,'order.byFamily'),undefined)
 })

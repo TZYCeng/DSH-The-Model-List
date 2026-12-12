@@ -4,7 +4,7 @@ import { preferenceKey, checkedPreferences, readPreferences, toggleRoute, moveRo
 
 test('transfer preferences are bounded, distinguish slash collisions and default to the shared picker',()=>{
  const pref=readPreferences(null), a=preferenceKey('a/b','c'),b=preferenceKey('a','b/c')
- assert.notEqual(a,b);assert.equal(pref.takeover,true);assert.equal(pref.byFamily,false)
+ assert.notEqual(a,b);assert.equal(pref.takeover,true);assert.equal(pref.byFamily,true)
  const next=toggleRoute(pref,'favorites',a)
  assert.deepEqual(checkedPreferences(next).favorites,[a]);assert.deepEqual(pref.favorites,[])
  assert.throws(()=>checkedPreferences({...pref,pins:[b,b]}));assert.throws(()=>checkedPreferences({...pref,order:['invalid']}))

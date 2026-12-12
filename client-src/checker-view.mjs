@@ -269,7 +269,7 @@ export function VerifyPanel({ verify, catalog, t, canUse, active = true, observe
   return h('div', { className: 'mvp_card mvp_checker' },
     h('div', { className: 'mvp_checkerBar' },
       h('button', { type: 'button', className: 'mvp_checkerHead', 'aria-expanded': open, 'aria-controls': open ? panelId : undefined, onClick: () => setOpen((previous) => !previous) },
-        h('span', { className: 'mvp_chevron', 'aria-hidden': true }, open ? '▾' : '▸'),
+        h('span', { className: 'mvp_chevron', 'aria-hidden': true }),
         h('span', { className: 'mvp_checkerTitle' }, t('checker.title')),
         h('span', { className: 'mvp_checkerSummary', 'aria-live': 'polite', 'aria-atomic': true }, summary),
         errors.length > 0 ? h('span', { className: 'mvp_badge' }, t('checker.errorBadge', { count: errors.length })) : null,

@@ -101,7 +101,7 @@ const RESTORED = readStored()
 export const Config = z.object({
   hidden: z.array(z.string()).default(RESTORED).volatile(),
   pickerPreferences: z.object({
-    takeover: z.boolean().default(true), byFamily: z.boolean().default(false),
+    takeover: z.boolean().default(true), byFamily: z.boolean().default(true),
     favorites: z.array(z.string()).default([]), pins: z.array(z.string()).default([]), order: z.array(z.string()).default([]),
   }).default({}).volatile(),
   [COMMAND_MODE_FIELD]: z.boolean().default(false).volatile(),

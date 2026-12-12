@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Model list",
-    "description": "In Settings → Models, manage providers, organize the chat model picker, label and filter models by type, verify capabilities, and export a model CSV. Model tools lets you add notes for authorized subagent models and optionally inject command instructions. Online verification may use search quota and model tokens; protected Our Free Model routes are excluded."
+    "description": "Use Settings → Models to organize the picker, compare providers by model family, review capability updates, back up settings as CSV, and manage subagent models and notes. Online checks may use search quota and model tokens."
   }
 }

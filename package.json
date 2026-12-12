@@ -6,18 +6,18 @@
     "node": ">=24",
     "dsh": ">=0.2.2-rc.5 <0.3.0"
   },
-  "description": "Model directory, capability evidence and optional Messages compatibility for DeepSeek Harness.",
+  "description": "Organize models by family, verify capabilities, back up provider settings and manage subagent choices in DeepSeek Harness.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg",
+    "./icon": "./icon.png",
     "./relay": "./relay-host.js",
     "./response": "./response-host.js",
     "./relay/locale/*.json": "./locale/relay/*.json",
     "./response/locale/*.json": "./locale/response/*.json",
-    "./relay/icon": "./icon.svg",
-    "./response/icon": "./icon.svg"
+    "./relay/icon": "./client-src/component-icon.png",
+    "./response/icon": "./client-src/component-icon.png"
   },
   "files": [
     "index.js",
@@ -26,7 +26,7 @@
     "lib",
     "cordis.patch.yml",
     "locale/*.json",
-    "icon.svg",
+    "icon.png",
     "screenshots.json",
     "HANDOVER.md",
     "docs",
@@ -94,5 +94,6 @@
   },
   "devDependencies": {
     "esbuild": "0.25.12"
-  }
+  },
+  "icon": "./icon.png"
 }

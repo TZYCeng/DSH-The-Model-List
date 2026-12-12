@@ -8,7 +8,7 @@ import { directoryGroups, directoryFamilies } from './directory-groups.mjs'
 import { OTHER_FAMILY } from './model-family.mjs'
 import { ModelOverrideEditor } from './override-editor.mjs'
 import { providerWriteNote } from './editor-receipt.mjs'
-import { SelectionOptions, rowOrder } from './order-view.mjs'
+import { SelectionOptions, rowOrder, finishRowDrag } from './order-view.mjs'
 import { readPreferences } from './selection-preferences.mjs'
 import { rankModels } from './composer-filter.mjs'
 import { modelRow } from './settings-rows.mjs'
@@ -74,6 +74,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const prefs = React.useMemo(() => readPreferences(snapshot.value?.preferences), [snapshot.value])
     const [onlyFavorites, setOnlyFavorites] = React.useState(false)
     const drag = React.useRef(null)
+    React.useEffect(() => () => finishRowDrag(drag), [active, state.epoch, snapshot.revision, state.groups, filter, visibility, family, contextRange, query, onlyFavorites, multimodalOnly, reasoningOnly])
     const [rankHint, announce] = React.useState('')
     const groups = React.useMemo(() => !active ? EMPTY : state.groups.map(group => ({ ...group,
       models: rankModels(group.models ?? [], group.id, prefs) })), [active, state.groups, prefs])
@@ -243,7 +244,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         h('button', { type: 'button', className: 'mvp_groupTitle', ref: ownsEditor ? editGroupTrigger : undefined,
           'aria-expanded': !folded, 'aria-describedby': draftHintId ? countId + ' ' + draftHintId : countId,
           'aria-label': t(folded ? 'group.expandNamed' : 'group.collapseNamed', { name }), onClick: () => fold([block], !folded) },
-          h('span', { className: 'mvp_chevron', 'aria-hidden': true }, folded ? '▸' : '▾'),
+          h('span', { className: 'mvp_chevron', 'aria-hidden': true }),
           h('span', { className: 'mvp_groupName', title: name }, name),
           h('span', { className: 'mvp_groupCount', id: countId }, byModel
             ? t('directory.family.count', { count: block.providers.size, enabled: block.shown.length, total: matches.length })
