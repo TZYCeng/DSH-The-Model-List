@@ -1,6 +1,6 @@
 import { formatTokens, bucketTotalOf, checkerRoutesOf, checkerModelsOf, checkerScopeOf } from './pure.mjs'
 import { catalogAdvertisesBulk } from './catalog-store.mjs'
-import { BulkEffortsControl } from './checker-bulk.mjs'
+import { BulkEffortsControl, bulkPolicy } from './checker-bulk.mjs'
 
 const React = require('react')
 const h = React.createElement
@@ -75,7 +75,7 @@ function routeLabel(checker) {
 const noSubscription = () => () => {}
 const noBulk = () => null
 
-export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, canFullScan = false, canSetMode = false, canSetSourceMode = false, onFinished }) {
+export function VerifyPanel({ verify, catalog, t, canUse, active = true, observeVerify = true, canFullScan = false, canSetMode = false, canSetSourceMode = false, onFinished }) {
   const cachedVerify = verify.getSnapshot()
   const keepVerify = cachedVerify.pending || cachedVerify.snapshot?.state?.running || cachedVerify.snapshot?.state?.pendingWrite
   const state = React.useSyncExternalStore(observeVerify || keepVerify ? verify.subscribe : noSubscription, verify.getSnapshot)
@@ -88,7 +88,6 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
   const modeHint = React.useId()
   const panelId = React.useId()
 
-  const features = Array.isArray(catalog?.learned?.features) ? catalog.learned.features : []
   const hasFeatureList = catalog?.source === 'host' && Array.isArray(catalog.learned?.features)
   const canEnableBulk = catalogAdvertisesBulk(catalog)
   const readBulk = canEnableBulk || (open && (catalog?.status === 'error' || (!hasFeatureList && catalog?.status === 'ready')))
@@ -96,11 +95,11 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
   // Keep known operations reachable across catalog failures. Only probe Hosts
   // without a known feature list when the checker is opened.
   const cachedBulk = bulk?.getSnapshot()
-  const keepBulk = (next) => Boolean(next?.snapshot?.enabled || next?.snapshot?.running || next?.mayBeEnabled || next?.pending || next?.lostReply || next?.snapshot?.rows?.length)
+  const keepBulk = (next) => Boolean(next?.snapshot?.enabled || next?.snapshot?.previewId || next?.snapshot?.running || next?.mayBeEnabled || next?.pending || next?.lostReply || next?.snapshot?.rows?.length)
   const bulkState = React.useSyncExternalStore(bulk && (readBulk || keepBulk(cachedBulk)) ? bulk.subscribe : noSubscription, bulk?.getSnapshot ?? noBulk)
   const showBulk = bulk && (keepBulk(bulkState) || (readBulk && (canEnableBulk || bulkState?.available !== false)))
   const scopeHint = React.useId()
-  const requiresRunId = features.includes('runId')
+  const policy = bulkPolicy(bulkState, canEnableBulk)
 
   const progress = state.snapshot?.state
   const running = progress?.running === true
@@ -118,7 +117,9 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
   const usesCatalog = !canSetSourceMode || shownMode !== 'checker'
   const autoFullScan = canSetSourceMode && shownMode === 'checker'
   const fuzzyMatch = pick.fuzzyMatch ?? canSetSourceMode
-  const writeBack = usesChecker && pick.writeBack
+  const selectedFull = autoFullScan || (canFullScan && fullScan)
+  const needsFull = policy.overwrite && !selectedFull
+  const writeBack = usesChecker && !policy.protectedMode && pick.writeBack
   const groups = catalog?.groups
   const routeOptions = React.useMemo(() => checkerRoutesOf(groups), [groups])
   const selectedRoute = running && progress?.checker ? progress.checker : pick
@@ -129,10 +130,11 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
   const missingChecker = usesChecker && (route === null || !validModel)
   const excludedId = usesChecker && validModel ? selectedRoute.model : undefined
   const scope = React.useMemo(() => checkerScopeOf(groups, excludedId), [groups, excludedId])
-  const runId = typeof progress?.runId === 'string' && progress.runId !== '' ? progress.runId : undefined
-  const cancelLocked = pending || stopping || (requiresRunId && runId === undefined)
+  const runId = typeof progress?.runId === 'string' && progress.runId.trim() ? progress.runId : undefined
+  const cancelLocked = pending || stopping || !runId
+  const startLocked = !canUse || locked || missingChecker || policy.blocked || needsFull || Boolean(pendingWrite)
   const showWriteWarning = running ? progress?.writeBack === true : writeBack
-  const showFullWarning = running ? progress?.fullScan === true : autoFullScan || (canFullScan && fullScan)
+  const showFullWarning = running ? progress?.fullScan === true : selectedFull
 
   React.useEffect(() => {
     if (running || !canFullScan || autoFullScan) setFullScan(false)
@@ -142,8 +144,10 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
   React.useEffect(() => {
     if (running || progress?.finishedAt === undefined || lastFinished.current === progress.finishedAt) return
     lastFinished.current = progress.finishedAt
+    // A verification may have just generated a review, even with this panel folded.
+    if (bulk?.getSnapshot().snapshot?.enabled) void bulk.load?.({ supersede: true })
     onFinished?.()
-  }, [running, progress?.finishedAt, onFinished])
+  }, [running, progress?.finishedAt, onFinished, bulk])
 
   const lastWrite = React.useRef(latestWrite?.finishedAt)
   React.useEffect(() => {
@@ -165,7 +169,12 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
   }
 
   const run = () => {
-    if (!canUse || locked || missingChecker || verify.getSnapshot().epoch !== state.epoch) return
+    const current = verify.getSnapshot()
+    const latest = bulk?.getSnapshot()
+    const next = bulkPolicy(latest, canEnableBulk)
+    if (startLocked || !active || current.epoch !== state.epoch || current.pending || current.snapshot?.state?.running ||
+        current.snapshot?.state?.pendingWrite || latest?.epoch !== bulkState?.epoch || next.blocked ||
+        next.enabled !== policy.enabled || next.overwrite !== policy.overwrite || next.preview !== policy.preview) return
     setMessage(null)
     setFullScan(false)
     verify.start({
@@ -178,12 +187,13 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
             ...(canSetMode ? { useChecker: usesChecker, fuzzyMatch } : {}),
           }),
       concurrency: pick.concurrency,
-      fullScan: autoFullScan || (canFullScan && fullScan),
+      fullScan: selectedFull,
     }).catch((error) => setMessage(String(error?.message ?? error)))
   }
 
   const cancel = () => {
-    if (!running || cancelLocked || verify.getSnapshot().epoch !== state.epoch) return
+    const current = verify.getSnapshot()
+    if (!active || !running || cancelLocked || current.epoch !== state.epoch || current.pending || current.snapshot?.state?.runId !== runId) return
     setMessage(null)
     verify.cancel(runId).catch((error) => {
       setOpen(true)
@@ -242,9 +252,9 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
   const sourceFailures = progress?.sourceFailures ?? sources.filter((s) => ['http', 'failed', 'too-large', 'bad-json'].includes(s.status)).length
   const showWebUsage = runMode !== 'public' && progress?.useChecker !== false && (counts.searchCalls > 0 || counts.fetchCalls > 0 || counts.tokens !== '0' || (counts.total > 0 && progress?.checkerTargets !== 0))
 
-  const checkbox = (key, checked, change) => h('label', { className: 'mvp_check', title: t(key + 'Title') },
-    h('input', { type: 'checkbox', checked, disabled: locked, 'aria-label': t(key),
-      onChange: (event) => change(event.target.checked) }),
+  const checkbox = (key, checked, change, disabled = false) => h('label', { className: 'mvp_check', title: t(key + 'Title') },
+    h('input', { type: 'checkbox', checked, disabled: locked || disabled, 'aria-label': t(key),
+      onChange: (event) => { if (!locked && !disabled) change(event.target.checked) } }),
     h('span', null, t(key)),
   )
   const select = (key, value, options, change, { placeholder, disabled, title } = {}) => h('label', { className: 'mvp_field', title },
@@ -265,9 +275,11 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
         errors.length > 0 ? h('span', { className: 'mvp_badge' }, t('checker.errorBadge', { count: errors.length })) : null,
       ),
       running ? h('button', { type: 'button', className: 'mvp_button', disabled: cancelLocked,
-        title: t(requiresRunId && !runId ? 'checker.stopNoId' : 'checker.cancelTitle'), onClick: cancel }, t(stopping ? 'checker.stopping' : 'checker.cancel')) : null,
+        title: t(!runId ? 'checker.stopNoId' : 'checker.cancelTitle'), onClick: cancel }, t(stopping ? 'checker.stopping' : 'checker.cancel')) : null,
     ),
-    showBulk ? h(BulkEffortsControl, { api: bulk, t, canEnable: canEnableBulk }) : null,
+    running && !runId ? h('div', { className: 'mvp_checkerNote mvp_checkerNotice', role: 'status' }, t('checker.stopNoId')) : null,
+    showBulk ? h(BulkEffortsControl, { api: bulk, t, active, canEnable: canEnableBulk, busy: locked || Boolean(pendingWrite),
+      fullScan: !locked && canUse && selectedFull }) : null,
     pendingWrite?.waitEnded != null ? h('div', { className: 'mvp_checkerNote mvp_checkerNote--warn mvp_checkerNotice', role: 'status' },
       t('checker.pendingWrite', { target: routeLabel(pendingWrite) })) : null,
     open ? h('div', { id: panelId, className: 'mvp_checkerBody' },
@@ -282,7 +294,7 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
       ) : null,
       h('p', { id: modeHint, className: 'mvp_checkerHint' }, t(canSetSourceMode
         ? 'checker.hint.' + shownMode : usesChecker ? 'checker.description' : 'checker.publicDescription')),
-      h('div', { className: 'mvp_checkerForm' },
+      usesChecker || (!canSetSourceMode && canSetMode) ? h('div', { className: 'mvp_checkerForm' },
         !canSetSourceMode && canSetMode ? checkbox('checker.useChecker', usesChecker, (useChecker) => commit({ ...pick, useChecker })) : null,
         usesChecker ? select('checker.provider', route?.id ?? '',
           routeOptions.map((entry) => [entry.id, entry.name]), (provider) => commit({ ...pick, provider, model: '' }),
@@ -290,26 +302,17 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
         usesChecker ? select('checker.model', validModel ? selectedRoute.model : '',
           models.map((model) => [model.id, model.name ?? model.id]), (model) => commit({ ...pick, model }),
           { placeholder: 'checker.chooseModel', disabled: route === null }) : null,
-      ),
-      !locked && canUse && missingChecker ? h('p', { className: 'mvp_checkerHint mvp_checkerNotice' },
-        routeOptions.length === 0 ? t(canSetMode || canSetSourceMode ? 'checker.noRoute' : 'checker.noLegacyRoute') : t('checker.chooseRoute')) : null,
-      h('div', { className: 'mvp_checkerNotice', id: scopeHint },
-        h('div', { className: 'mvp_checkerProgressText' }, t('checker.scopeNow', scope)),
-        showWriteWarning ? h('div', { className: 'mvp_checkerOptionNote' }, t('checker.writeWarning')) : null,
-        showFullWarning ? h('div', { className: 'mvp_checkerOptionNote' }, t('checker.fullWarning')) : null),
-      !running ? h('button', { type: 'button', className: 'mvp_button mvp_button--accent', 'aria-describedby': scopeHint,
-        disabled: !canUse || locked || missingChecker, title: t('checker.startTitle'), onClick: run },
-        t(usesChecker ? 'checker.start' : 'checker.startPublic')) : null,
-      usesChecker || canSetMode || canSetSourceMode || canFullScan ? h('details', { className: 'mvp_checkerDetails' },
+      ) : null,
+      !locked && canUse && missingChecker && routeOptions.length === 0 ? h('p', { className: 'mvp_checkerHint mvp_checkerNotice' },
+        t(canSetMode || canSetSourceMode ? 'checker.noRoute' : 'checker.noLegacyRoute')) : null,
+      usesChecker || canSetMode || canSetSourceMode ? h('details', { className: 'mvp_checkerDetails' },
         h('summary', null, t('checker.advanced')),
         h('div', { className: 'mvp_checkerAdvanced' },
           usesCatalog && (canSetSourceMode || canSetMode)
             ? checkbox('checker.fuzzyMatch', running ? progress?.fuzzyMatch ?? fuzzyMatch : fuzzyMatch,
                 (fuzzyMatch) => commit({ ...pick, fuzzyMatch })) : null,
-          canFullScan && !autoFullScan
-            ? checkbox('checker.fullScan', running ? progress?.fullScan === true : fullScan, setFullScan) : null,
           usesChecker ? checkbox('checker.writeBack', running ? progress?.writeBack === true : writeBack,
-            (writeBack) => commit({ ...pick, writeBack })) : null,
+            (writeBack) => commit({ ...pick, writeBack }), policy.protectedMode) : null,
           usesChecker && !canSetSourceMode ? checkbox('checker.webSearch', running ? progress?.webSearch ?? pick.webSearch : pick.webSearch,
             (webSearch) => commit({ ...pick, webSearch })) : null,
           usesChecker ? select('checker.concurrency', String(running ? progress?.concurrency ?? pick.concurrency : pick.concurrency),
@@ -317,9 +320,24 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
             (concurrency) => commit({ ...pick, concurrency: Number(concurrency) }), { title: t('checker.concurrencyTitle') }) : null,
         ),
         usesChecker ? h('div', { className: 'mvp_checkerNote' }, t('checker.resultsScope')) : null,
+        usesChecker && policy.protectedMode ? h('div', { className: 'mvp_checkerNote' }, t('checker.bulkOnly')) : null,
         usesChecker && (running ? progress?.writeBack === true : writeBack) && !autoFullScan && !(running ? progress?.fullScan : fullScan)
           ? h('div', { className: 'mvp_checkerNote' }, t('checker.writeBackScope')) : null,
       ) : null,
+      !running ? h('div', { className: 'mvp_checkerLaunch' },
+        canFullScan && !autoFullScan ? checkbox('checker.fullScan', fullScan, setFullScan) : null,
+        h('div', { className: 'mvp_checkerNotice', id: scopeHint },
+          h('div', { className: 'mvp_checkerProgressText' }, t('checker.scopeNow', scope)),
+          showWriteWarning ? h('div', { className: 'mvp_checkerOptionNote' }, t('checker.writeWarning')) : null,
+          showFullWarning && !autoFullScan ? h('div', { className: 'mvp_checkerOptionNote' }, t('checker.fullWarning')) : null,
+          policy.overwrite ? h('div', { className: 'mvp_banner mvp_banner--warn', role: 'status' },
+            h('strong', null, t('bulk.overwrite')), ' · ', t('bulk.replaceWarning'),
+            needsFull ? h('div', null, t('checker.requiresFull')) : null) : null,
+          policy.blocked ? h('div', { className: 'mvp_checkerOptionNote' }, t(policy.review ? 'checker.reviewFirst' : 'checker.waitBulk')) : null),
+        h('button', { type: 'button', className: 'mvp_button mvp_button--accent', 'aria-describedby': scopeHint,
+          disabled: startLocked, title: t('checker.startTitle'), onClick: run },
+          t(usesChecker ? 'checker.start' : 'checker.startPublic')),
+      ) : canFullScan && !autoFullScan ? checkbox('checker.fullScan', showFullWarning, setFullScan) : null,
       (running || finished) && counts.total > 0 ? h('div', { className: 'mvp_checkerProgress' },
         running ? h('div', { className: 'mvp_progressBar', role: 'progressbar', 'aria-label': t('checker.progressLabel'),
           'aria-valuemin': 0, 'aria-valuemax': counts.total, 'aria-valuenow': counts.processed }, h('span', {
@@ -327,19 +345,22 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
         })) : null,
         h('span', { className: 'mvp_checkerProgressText' }, t('checker.outcomes', counts)),
       ) : null,
-      routing.length > 0 ? h('div', { className: 'mvp_checkerProgressText mvp_checkerNotice' }, routing.join(' · ')) : null,
-      (running || finished) && showWebUsage
-        ? h('div', { className: 'mvp_checkerProgressText mvp_checkerNotice' },
-          t('checker.webCalls', counts), ' · ', t('checker.tokens', counts),
-          searchBackends.length > 0 ? ' · ' + t('checker.searchBreakdown', { breakdown: searchBackends.join(' · ') }) : null,
+      routing.length || ((running || finished) && showWebUsage) || progress?.publicOnly > 0 || progress?.aliasMatches > 0
+        ? h('details', { className: 'mvp_checkerDetails' }, h('summary', null, t('checker.runDetails')),
+          routing.length > 0 ? h('div', { className: 'mvp_checkerProgressText mvp_checkerNotice' }, routing.join(' · ')) : null,
+          (running || finished) && showWebUsage
+            ? h('div', { className: 'mvp_checkerProgressText mvp_checkerNotice' },
+              t('checker.webCalls', counts), ' · ', t('checker.tokens', counts),
+              searchBackends.length > 0 ? ' · ' + t('checker.searchBreakdown', { breakdown: searchBackends.join(' · ') }) : null,
+            ) : null,
+          (!Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0) || (progress?.aliasMatches ?? 0) > 0
+            ? h('div', { className: 'mvp_checkerProgressText mvp_checkerNotice' }, [
+              !Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0 ? t('checker.catalogResults', { count: progress.publicOnly }) : null,
+              progress?.aliasMatches > 0 ? t('checker.aliasMatches', { count: progress.aliasMatches }) : null,
+            ].filter(Boolean).join(' · ')) : null,
         ) : null,
       sourceFailures > 0 ? h('div', { className: 'mvp_checkerNote mvp_checkerNotice mvp_checkerOptionNote' },
         t('checker.sourceFailures', { count: sourceFailures })) : null,
-      (!Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0) || (progress?.aliasMatches ?? 0) > 0
-        ? h('div', { className: 'mvp_checkerProgressText mvp_checkerNotice' }, [
-          !Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0 ? t('checker.catalogResults', { count: progress.publicOnly }) : null,
-          progress?.aliasMatches > 0 ? t('checker.aliasMatches', { count: progress.aliasMatches }) : null,
-        ].filter(Boolean).join(' · ')) : null,
       latestWrite?.finishedAt != null ? h('div', { className: 'mvp_checkerNote mvp_checkerNotice',
         title: latestWrite.message || latestWrite.reason }, t(latestWrite.written === true
         ? 'checker.lateWriteApplied' : 'checker.lateWriteNotApplied', { target: routeLabel(latestWrite) })) : null,
@@ -371,6 +392,5 @@ export function VerifyPanel({ verify, catalog, t, canUse, observeVerify = true, 
           ))),
       ) : null,
     ) : null,
-    // Its own shallow child position survives collapsing verification and catalog fallback.
   )
 }

@@ -322,7 +322,7 @@ test('each sweep owns its UUID, listing slots, and single nonblocking post-commi
   // An uncancellable old listing cannot be adopted by the new run after a route swap.
   assert.deepEqual([state.done, state.aliasMatches, state.publicReliable, state.runId], [2, 1, 1, active])
   assert.equal(peak, 2)
-  assert.deepEqual(hooks, [{ runId: active, mode: 'public', startedAt: state.startedAt, count: 1, ids: ['vendor/a'], effortIds: [], inputIds: [] }])
+  assert.deepEqual(hooks, [{ runId: active, mode: 'public', startedAt: state.startedAt, count: 1, ids: ['vendor/a'], effortIds: [], inputIds: [], contextIds: [], fullScan: false, overwrite: false }])
   assert.deepEqual(verifier.cancel(active), { cancelled: false, reason: 'not-running', runId: active })
   assert.ok(trace.some(e => e.step === 'list' && e.data.status === 'busy'))
   assert.ok(trace.some(e => e.step === 'commit' && e.data.count > 0))

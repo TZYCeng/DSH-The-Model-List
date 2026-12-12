@@ -6,6 +6,23 @@
  */
 
 import { bucketOf, keyOf, kindOf } from './format.mjs'
+import { modelFamily } from './model-family.mjs'
+
+// Same decimal K and M units as formatContext. Each known size has exactly one
+// bucket: lower bound inclusive, upper bound exclusive. Zero is not a window.
+const contextBounds = [[128_000, 'below128k'], [256_000, '128k'], [512_000, '256k'], [1_000_000, '512k']]
+export const CONTEXT_RANGES = ['any', ...contextBounds.map(([, key]) => key), '1m', 'unknown']
+
+export function contextRangeOf(tokens) {
+  if (!Number.isFinite(tokens) || tokens <= 0) return 'unknown'
+  for (const [upper, key] of contextBounds) if (tokens < upper) return key
+  return '1m'
+}
+
+/** The index knows implicit defaults; the Set fallback supports legacy filter callers. */
+export function modelIsHidden(hidden, group, model) {
+  return hidden?.hasRoute?.(group.id, model.id, model.kind, model.name) ?? hidden?.has?.(keyOf(group.id, model.id)) ?? false
+}
 
 /** Number of one bucket's token sum, guarding partial buckets. */
 export function bucketTotalOf(buckets) {
@@ -36,7 +53,7 @@ export function formatTokens(value) {
  */
 export function computeFilteredGroups(groups, {
   filter = 'all', query = '', multimodalOnly = false, reasoningOnly = false, minContext = 0,
-  visibility = 'all', hidden,
+  visibility = 'all', hidden, family = '', contextRange = 'any',
 } = {}) {
   const normalized = String(query ?? '').trim().toLowerCase()
   const filtered = []
@@ -44,9 +61,10 @@ export function computeFilteredGroups(groups, {
     const models = []
     for (const model of group.models ?? []) {
       if (visibility === 'enabled' || visibility === 'disabled') {
-        const isHidden = hidden?.has(keyOf(group.id, model.id)) ?? false
-        if (isHidden !== (visibility === 'disabled')) continue
+        if (modelIsHidden(hidden, group, model) !== (visibility === 'disabled')) continue
       }
+      if (family && family !== 'all' && modelFamily(model.id, model.name) !== family) continue
+      if (contextRange !== 'any' && contextRangeOf(model.contextWindow) !== contextRange) continue
       if (filter !== 'all' && bucket(model) !== filter) continue
       if (normalized !== '') {
         const name = String(model.name ?? '').toLowerCase()

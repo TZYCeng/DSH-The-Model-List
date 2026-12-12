@@ -89,7 +89,9 @@ function mirror({ name, initial, read, cadence, warnOnLost, timeoutMs = 25_000 }
     reader = job
     const traceRead = !cadence || state.status !== 'ready' || priority > 0
     if (traceRead) clientTrace(name, 'read', { mode: priority === 2 ? 'reload' : priority === 1 ? 'fresh' : 'normal' })
-    job.promise = bounded(job.controller, timeoutMs, (signal) => read(signal, priority)).then((next) => {
+    job.promise = bounded(job.controller, timeoutMs, (signal) => read(signal, priority, partial => {
+      if (reader === job && !signal.aborted && !disposed) publish({ ...initial, ...partial, status: 'ready', refreshing: true })
+    })).then((next) => {
       if (reader !== job) return
       publish({ ...initial, ...next, status: 'ready', error: null, refreshing: false })
       if (traceRead) clientTrace(name, 'received', { status: 'ready' })
@@ -197,18 +199,20 @@ export function createVisibility(options) {
       value: { hidden: [...value.hidden] } }
   }
   const store = mirror({ name: 'visibility', initial, timeoutMs: options?.timeoutMs,
+    cadence: state => state.status === 'error' ? (options?.retryMs ?? 5000) : 0,
     read: async (signal) => decode(await request('/visibility', signal)) })
   return { ...store, async writeRoutes(routes, visible, displayed = store.getSnapshot()) {
     const current = store.getSnapshot()
     if (current.status !== 'ready' || !current.writable || current.pending || current.refreshing ||
         current.epoch !== displayed.epoch || current.instance !== displayed.instance || current.revision !== displayed.revision || !routes.length) return false
     const { instance, revision: expectedRevision } = current
-    const owned = routes.map(({ provider, model }) => ({ provider, model }))
+    const owned = routes.map(({ provider, model, kind, name }) => ({ provider, model,
+      ...(typeof kind === 'string' ? { kind } : {}), ...(typeof name === 'string' ? { name } : {}) }))
     try {
       await store.mutate('save', (signal) => request('/visibility', signal, { instance, expectedRevision, visible, routes: owned }), (value) => {
         const next = decode(value)
         const index = hiddenIndex(next.value.hidden)
-        if (next.instance !== instance || next.revision < expectedRevision || owned.some(r => index.hasRoute(r.provider, r.model) !== !visible)) {
+        if (next.instance !== instance || next.revision < expectedRevision || owned.some(r => index.hasRoute(r.provider, r.model, r.kind, r.name) !== !visible)) {
           throw new Error('Unconfirmed visibility receipt.')
         }
         return next
@@ -228,8 +232,26 @@ export function createCatalog(ctx, options) {
   const initial = { status: 'idle', groups: [], failures: [], providers: [], learned: null, error: null, detailsError: null, source: null, generatedAt: 0 }
   const timeoutMs = options?.timeoutMs ?? 90_000
   const primaryBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.8))
+  // A fast Host needs just one request. Only slow cold reads start the native projection.
   const store = mirror({ name: 'catalog', initial, timeoutMs,
-    read: async (signal, priority) => {
+    read: async (signal, priority, stage) => {
+      let native, early, finished = false
+      const fallback = () => native ??= Promise.resolve().then(async () => {
+        const response = await ctx.remote.session.modelCatalog()
+        if (response?.ok !== true) throw new Error(failureText(response?.error?.message ?? 'Catalog unavailable.'))
+        const value = response.value ?? {}
+        const groups = Array.isArray(value.groups) ? value.groups.map(group => ({ ...group,
+          models: Array.isArray(group.models) ? group.models.map(model => model.reasoning?.efforts?.length
+            ? { ...model, requestReasoning: model.reasoning } : model) : [] })) : []
+        return { groups, failures: Array.isArray(value.failures) ? value.failures : [], source: 'catalog' }
+      })
+      if (!priority && typeof ctx.remote?.session?.modelCatalog === 'function' && !store.getSnapshot().groups.length) {
+        early = setTimeout(() => {
+          if (!signal.aborted && !finished) void fallback().then(next => {
+            if (!finished && !signal.aborted && next.groups.length) stage(next)
+          }, () => { native = undefined })
+        }, options?.quickDelayMs ?? 180)
+      }
       const primary = new AbortController()
       const cancelPrimary = () => primary.abort(signal.reason)
       signal.addEventListener('abort', cancelPrimary, { once: true })
@@ -245,15 +267,10 @@ export function createCatalog(ctx, options) {
         signal.throwIfAborted()
         // Preserve the original failure as the detail while the official
         // catalog fills the list, provided this connection is still current.
-        const response = await ctx.remote.session.modelCatalog()
-        if (response?.ok !== true) throw new Error(failureText(response?.error?.message ?? 'Catalog unavailable.'))
-        const value = response.value ?? {}
-        // Only genuine adapter declarations belong in the request ladder.
-        const groups = Array.isArray(value.groups) ? value.groups.map((group) => ({ ...group,
-          models: Array.isArray(group.models) ? group.models.map((model) => Array.isArray(model.reasoning?.efforts) && model.reasoning.efforts.length > 0
-            ? { ...model, requestReasoning: model.reasoning } : model) : [] })) : []
-        return { groups, failures: Array.isArray(value.failures) ? value.failures : [], source: 'catalog', detailsError: failureText(error) }
+        return { ...await fallback(), detailsError: failureText(error) }
       } finally {
+        finished = true
+        clearTimeout(early)
         signal.removeEventListener('abort', cancelPrimary)
       }
     },
@@ -482,7 +499,7 @@ export function createBulkEffortsApi(options) {
       throw new Error('Bulk capability filling is not available.')
     }
   }
-  const change = (action) => store.mutate(action, (signal) => request('/bulk-efforts', signal, { action }),
+  const change = (action, fields) => store.mutate(action, (signal) => request('/bulk-efforts', signal, { ...fields, action }),
     valueOf, (error) => {
       const state = store.getSnapshot()
       // Transport failures and incomplete receipts leave the enable outcome unknown.
@@ -490,9 +507,18 @@ export function createBulkEffortsApi(options) {
       return { ...state, status: 'error', error: failureText(error), mayBeEnabled }
     })
   return { ...store,
-    async enable() {
+    async enable(options) {
       requireEnable()
-      return change('enable')
+      return change('enable', options && (options.preview || options.overwrite)
+        ? { preview: options.preview === true, overwrite: options.overwrite === true } : {})
+    },
+    async applyPreview({ previewId, rows }) {
+      if (!previewId || store.getSnapshot().snapshot?.previewId !== previewId || !Array.isArray(rows)) throw new Error('Preview changed.')
+      return change('applyPreview', { previewId, rows })
+    },
+    async cancelPreview({ previewId }) {
+      if (!previewId || store.getSnapshot().snapshot?.previewId !== previewId) throw new Error('Preview changed.')
+      return change('cancelPreview', { previewId })
     },
     async disable() {
       const state = store.getSnapshot()

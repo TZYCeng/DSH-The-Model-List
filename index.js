@@ -303,7 +303,7 @@ export function apply(ctx, config) {
     }
     const versions = createVersionInfo()
     const bulk = createBulkEffortService({ settings, llm: scope.llm, configEditor, learned: learnedService,
-      overrides, readCatalog: service.peek, onApplied: refreshAfterWrite, trace })
+      overrides, readCatalog: service.peek, onBatchApplied: refreshAfterWrite, trace })
     const traced = wrapConnection(connection, trace)
     registerVisibilityRoute(scope, { connection: traced, settings, namespace: ENTRY })
     registerCommandModeRoute(scope, { connection: traced, namespace: ENTRY, getSettings: () => scope.get?.('settings') })
@@ -320,8 +320,10 @@ export function apply(ctx, config) {
       settings,
       configEditor, overrides, trace,
       automaticWriteFact: service.automaticWriteFact,
-      onLearned: ({ effortIds, inputIds, startedAt }) => {
-        if (effortIds?.length || inputIds?.length) bulk.reconcile({ effortIds, inputIds, startedAt })
+      onLearned: event => {
+        // An earlier sweep cannot become a replacement simply because the switch changed mid-run.
+        const mode = bulk.inspect()
+        if (mode.enabled && Boolean(mode.overwrite) === Boolean(event.overwrite)) bulk.reconcile(event)
       },
       onSettled: () => service.invalidate(),
       web: typeof scope.get === 'function' ? scope.get('web') : undefined,
@@ -343,7 +345,7 @@ export function apply(ctx, config) {
       'the-model-list: catalog and verifier cleanup',
     )
     registerCoreRoutes(scope, { connection: traced, service, probe, clearFallbackProfiles, overrides, learnedService,
-      verifier, settings, configEditor, logger, liveList, trace })
+      verifier, settings, configEditor, logger, liveList, trace, bulk })
 
     // A route/credential change invalidates both the capability cache and (when
     // it actually changed routing facts) the relay-probe cache. Ordinary

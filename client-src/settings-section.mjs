@@ -1,9 +1,11 @@
 const React = require('react')
 const h = React.createElement
 
-import { keyOf, kindOf, providerLabel, countModels, sourceOf, sourceLabel, readCollapsedGroups, persistCollapsedGroups } from './format.mjs'
+import { kindOf, providerLabel, countModels, sourceOf, sourceLabel, readCollapsedGroups, persistCollapsedGroups } from './format.mjs'
 import { overrideIdentity } from './catalog-store.mjs'
-import { computeFilteredGroups, countKinds } from './pure.mjs'
+import { computeFilteredGroups, countKinds, CONTEXT_RANGES, modelIsHidden } from './pure.mjs'
+import { directoryGroups, directoryFamilies } from './directory-groups.mjs'
+import { OTHER_FAMILY } from './model-family.mjs'
 import { ModelOverrideEditor } from './override-editor.mjs'
 import { providerWriteNote } from './editor-receipt.mjs'
 import { modelRow } from './settings-rows.mjs'
@@ -11,15 +13,12 @@ import { SettingsConfirm } from './settings-confirm.mjs'
 import { useHidden, useSource } from './hooks.mjs'
 import { ModelCsvExport } from './model-export.mjs'
 import { VerifyPanel } from './checker-view.mjs'
-import { DebugPanel, AboutPanel } from './support-panels.mjs'
+import { AboutPanel } from './support-panels.mjs'
 import { SubagentDescriptions } from './subagent-view.mjs'
 import { CommandModeSettings } from './command-mode-view.mjs'
 import { clientTrace } from './diagnostic-events.mjs'
 
-function affectedRoutes(groups, hidden, visible) {
-  return groups.flatMap((group) => (group.models ?? []).filter((model) => hidden.has(keyOf(group.id, model.id)) === visible)
-    .map((model) => ({ provider: group.id, model: model.id })))
-}
+const EMPTY = []
 
 function focusFirstAvailable(...targets) {
   const target = targets.find(node => typeof node?.focus === 'function' && node.isConnected !== false && !node.disabled && !node.closest?.('[hidden]'))
@@ -27,11 +26,9 @@ function focusFirstAvailable(...targets) {
 }
 
 function makeSection(visibilityStore, catalog, overrides, verify, subagentDescriptions, commandMode) {
-  function ModelVisibilitySection({ t }) {
+  function ModelDirectory({ t, state, features, active, directoryId }) {
     const { hidden, snapshot } = useHidden(visibilityStore)
-    const state = useSource(catalog)
     const overrideState = useSource(overrides)
-    const [activeSection, setActiveSection] = React.useState('providers')
     const [operation, setOperation] = React.useState(null)
     const [writeError, setError] = React.useState(null)
     const writeEpoch = snapshot.epoch
@@ -50,15 +47,14 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const [query, setQuery] = React.useState('')
     const [multimodalOnly, setMultimodalOnly] = React.useState(false)
     const [reasoningOnly, setReasoningOnly] = React.useState(false)
-    const [minContext, setMinContext] = React.useState(0)
+    const [contextRange, setContextRange] = React.useState('any')
+    const [family, setFamily] = React.useState('')
     const editTrigger = React.useRef(null)
     const editGroupTrigger = React.useRef(null)
     const editorRoot = React.useRef(null)
     const pendingFocus = React.useRef(null)
     const searchInput = React.useRef(null)
     const writeLock = React.useRef(false)
-    const directoryId = React.useId()
-    const toolsId = React.useId()
     const editorId = React.useId()
     const groupId = React.useId()
 
@@ -69,46 +65,67 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       }
     }, [confirm, editing?.id])
 
-    const groups = state.groups
-    const meta = state.learned
-    const featuresKnown = state.source === 'host' && Array.isArray(meta?.features)
-    const features = featuresKnown ? meta.features : []
+    // Leave the keyed draft and any in-flight export mounted, not a hidden tree
+    // of thousands of model rows. The Host epoch still fences the entire view.
+    const groups = active ? state.groups : EMPTY
     const supportsOverrides = features.includes('overrides')
     const overridesReady = overrideState.status === 'ready' && overrideState.available === true
     const canOpenEditor = state.status === 'ready' && supportsOverrides && overridesReady && !overrideState.pending && !overrideState.refreshing
-    const canSetSourceMode = features.includes('verifySourceModes')
-    const supportsVerify = canSetSourceMode || features.includes('verifyWeb')
-    const observeVerify = !featuresKnown || features.includes('verify') || supportsVerify
     const entryById = React.useMemo(() => new Map(overrideState.entries.map((entry) => [overrideIdentity(entry.provider, entry.model), entry])), [overrideState.entries])
     const catalogById = React.useMemo(() => new Map(groups.map((group) => [group.id, group])), [groups])
     const total = countModels(groups)
-    const allKinds = React.useMemo(() => countKinds(groups.flatMap((group) => group.models ?? [])), [groups])
-    const hiddenCount = React.useMemo(() => affectedRoutes(groups, hidden, true).length, [groups, hidden])
+    const { kinds, families } = React.useMemo(() => {
+      const models = groups.flatMap(group => group.models ?? [])
+      return { kinds: countKinds(models), families: directoryFamilies(models) }
+    }, [groups])
     const normalized = query.trim().toLowerCase()
-    const activeFilters = Boolean(filter !== 'all' || visibility !== 'all' || normalized || multimodalOnly || reasoningOnly || minContext)
-    const filterKey = JSON.stringify([filter, visibility, normalized, multimodalOnly, reasoningOnly, minContext])
-    const filtered = React.useMemo(() => computeFilteredGroups(groups, { filter, visibility, query: normalized, multimodalOnly, reasoningOnly, minContext, hidden }),
-      [groups, filter, visibility, normalized, multimodalOnly, reasoningOnly, minContext, hidden])
-    const matchCount = countModels(filtered)
-    const hiddenMatches = React.useMemo(() => affectedRoutes(filtered, hidden, true), [filtered, hidden])
-    // Search results start expanded independently of the user's persisted group layout. Manual folding
-    // inside this one filter still works; clearing/changing it never rewrites unfiltered preferences.
-    const effectiveFold = activeFilters ? matchFold?.key === filterKey ? matchFold.groups : new Set() : collapsed
-    const anyCollapsed = filtered.some((group) => effectiveFold.has(group.id))
-    const setFolds = (next) => {
-      if (activeFilters) setMatchFold({ key: filterKey, groups: next })
-      else { setCollapsed(next); persistCollapsedGroups(next) }
+    const byModel = Boolean(family)
+    const activeFilters = Boolean(filter !== 'all' || visibility !== 'all' || normalized || multimodalOnly || reasoningOnly || contextRange !== 'any' || family)
+    const blocks = React.useMemo(() => {
+      const matches = activeFilters ? computeFilteredGroups(groups, { filter, visibility, query: normalized, multimodalOnly, reasoningOnly, contextRange, family, hidden }) : groups
+      return directoryGroups(matches, hidden, byModel)
+    }, [groups, activeFilters, filter, visibility, normalized, multimodalOnly, reasoningOnly, contextRange, family, hidden, byModel])
+    const matchCount = blocks.reduce((sum, block) => sum + block.rows.length, 0)
+    const duplicateProviders = React.useMemo(() => {
+      const seen = new Set(), duplicates = new Set()
+      if (byModel) for (const group of groups) {
+        const name = providerLabel(group, t) || group.id
+        if (seen.has(name)) duplicates.add(name)
+        seen.add(name)
+      }
+      return duplicates
+    }, [groups, byModel, t])
+    const hiddenMatches = React.useMemo(() => blocks.flatMap(block => block.hidden), [blocks])
+    const hiddenCount = React.useMemo(() => {
+      if (!activeFilters) return hiddenMatches.length
+      let count = 0
+      for (const group of groups) for (const model of group.models ?? []) if (modelIsHidden(hidden, group, model)) count++
+      return count
+    }, [groups, hidden, activeFilters, hiddenMatches])
+
+    // Filtered folds are a temporary overlay. Even in the cross-provider model
+    // view each route inherits its own provider's original fold, not its peers'.
+    const foldKey = row => byModel ? row.id : row.group.id
+    const isFolded = row => matchFold?.get(foldKey(row)) ?? collapsed.has(row.group.id)
+    const anyCollapsed = blocks.some(block => block.rows.some(isFolded))
+    const fold = (targets, close) => {
+      if (activeFilters) {
+        const next = new Map(matchFold)
+        for (const block of targets) {
+          if (byModel && block.key !== undefined) next.set('model:' + block.key, close)
+          for (const row of block.rows) next.set(foldKey(row), close)
+        }
+        setMatchFold(next)
+      } else {
+        const next = new Set(collapsed)
+        for (const block of targets) { if (close) next.add(block.key); else next.delete(block.key) }
+        setCollapsed(next); persistCollapsedGroups(next)
+      }
     }
-    const resetFilters = () => { setQuery(''); setFilter('all'); setVisibility('all'); setMultimodalOnly(false); setReasoningOnly(false); setMinContext(0); setMatchFold(null) }
-    const foldOne = (id) => {
-      const next = new Set(effectiveFold)
-      if (next.has(id)) next.delete(id); else next.add(id)
-      setFolds(next)
-    }
-    const foldAll = () => {
-      const next = new Set(effectiveFold)
-      for (const group of filtered) { if (anyCollapsed) next.delete(group.id); else next.add(group.id) }
-      setFolds(next)
+    const changeFilter = (set, value) => { setMatchFold(null); set(value) }
+    const resetFilters = () => {
+      setQuery(''); setFilter('all'); setVisibility('all'); setMultimodalOnly(false); setReasoningOnly(false)
+      setContextRange('any'); setFamily(''); setMatchFold(null)
     }
     const hiddenWritable = snapshot.status === 'ready' && snapshot.writable && !snapshot.refreshing && !snapshot.pending
     const disabled = busy || !hiddenWritable || state.status !== 'ready'
@@ -153,16 +170,19 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       if (busy || reloading || (!hard && refreshing)) return
       const set = hard ? setReloading : setRefreshing
       if (hard) setRefreshing(false)
-      set(true)
-      Promise.resolve().then(() => { if (hard) { void overrides.load(); return catalog.reload() }; return catalog.refresh() })
+      set(true); setError(null)
+      // Refresh the authoritative visibility mirror even when capability reads
+      // time out or fall back. Each mirror publishes its own recovery or error.
+      void Promise.all([visibilityStore.load(), hard ? overrides.load() : null, hard ? catalog.reload() : catalog.refresh()])
         .catch(() => {}).finally(() => set(false))
     }
-    const activeGroup = editing ? catalogById.get(editing.entry.provider) : null
+    const activeGroup = editing ? active ? catalogById.get(editing.entry.provider) : state.groups.find(group => group.id === editing.entry.provider) : null
     const currentModel = activeGroup?.models?.find((model) => model.id === editing.entry.model)
     const editorModel = currentModel || editing?.model
-    const editorGroup = editing ? filtered.find(group => group.id === editing.entry.provider) : undefined
-    const editorFolded = Boolean(editorGroup && effectiveFold.has(editorGroup.id))
-    const editedShown = Boolean(!editorFolded && editorGroup?.models.some(model => model.id === editing.entry.model))
+    const editorGroup = editing ? blocks.find(block => byModel ? block.rows.some(row => row.id === editing.id) : block.key === editing.entry.provider) : undefined
+    const editorRow = editorGroup?.rows.find(row => row.id === editing.id)
+    const editorFolded = Boolean(editorGroup && isFolded(editorRow ?? editorGroup.rows[0]))
+    const editedShown = Boolean(!editorFolded && editorRow)
     const currentRevision = editing ? overrideState.revisions?.get(editing.id) ?? null : null
     const reference = editorModel?.referenceReasoning
     const evidence = editorModel?.fieldEvidence
@@ -182,7 +202,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       referenceEfforts: kindOf(editorModel) === 'chat' ? (reference || editorModel.reasoning)?.efforts : [],
       referenceSource: referenceLabel, referenceAlias: proof?.alias === true || (Boolean(reference) && editorModel.referenceReasoningAlias === true),
       onDirty: () => setEditing((previous) => previous?.id === editing.id && !previous.dirty ? { ...previous, dirty: true } : previous),
-      onClose: () => closeEditor(),
+      onClose: event => editing.dirty ? startConfirm({ kind: 'discard', next: null }, event) : closeEditor(),
       onSaved: (result, action) => {
         const node = editorRoot.current
         const focused = document.activeElement
@@ -196,40 +216,47 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     let placedReceipt = false
     const rows = []
     if (editor && !editorGroup) rows.push(editor)
-    for (const [index, group] of filtered.entries()) {
-      const models = group.models
-      const allCount = catalogById.get(group.id)?.models?.length ?? models.length
-      const name = providerLabel(group, t) || group.id
-      const folded = effectiveFold.has(group.id)
+    for (const [index, block] of blocks.entries()) {
+      const { key, rows: matches } = block
+      const allCount = catalogById.get(key)?.models?.length ?? matches.length
+      const name = byModel ? key : providerLabel(matches[0].group, t) || key
+      const folded = byModel ? matchFold?.get('model:' + key) ?? matches.every(row => collapsed.has(row.group.id)) : isFolded(matches[0])
       const countId = groupId + '-' + index
-      const ownsEditor = editorGroup === group
-      const draftHintId = ownsEditor && folded && editing.dirty ? countId + '-draft' : undefined
-      const off = affectedRoutes([group], hidden, true)
-      const visible = off.length > 0
-      const routes = visible ? off : affectedRoutes([group], hidden, false)
+      const ownsEditor = editorGroup === block
+      const draftHintId = ownsEditor && editorFolded && editing.dirty ? countId + '-draft' : undefined
+      const visible = block.hidden.length > 0
+      const routes = visible ? block.hidden : block.shown
       const actionKey = visible ? activeFilters ? 'group.showFiltered' : 'group.showAll' : activeFilters ? 'group.hideFiltered' : 'group.hideAll'
-      rows.push(h('div', { key: 'head:' + group.id, className: 'mvp_groupHead' },
+      rows.push(h('div', { key: (byModel ? 'model:' : 'head:') + key, className: 'mvp_groupHead' },
         h('button', { type: 'button', className: 'mvp_groupTitle', ref: ownsEditor ? editGroupTrigger : undefined,
           'aria-expanded': !folded, 'aria-describedby': draftHintId ? countId + ' ' + draftHintId : countId,
-          'aria-label': t(folded ? 'group.expandNamed' : 'group.collapseNamed', { name }), onClick: () => foldOne(group.id) },
+          'aria-label': t(folded ? 'group.expandNamed' : 'group.collapseNamed', { name }), onClick: () => fold([block], !folded) },
           h('span', { className: 'mvp_chevron', 'aria-hidden': true }, folded ? '▸' : '▾'),
-          h('span', { className: 'mvp_groupName' }, name),
-          h('span', { className: 'mvp_groupCount', id: countId }, activeFilters
-            ? t('group.matchCount', { matches: models.length, total: allCount, enabled: models.length - off.length })
-            : t('group.count', { enabled: allCount - off.length, total: allCount })),
+          h('span', { className: 'mvp_groupName', title: name }, name),
+          h('span', { className: 'mvp_groupCount', id: countId }, byModel
+            ? t('directory.family.count', { count: block.providers.size, enabled: block.shown.length, total: matches.length })
+            : activeFilters ? t('group.matchCount', { matches: matches.length, total: allCount, enabled: block.shown.length })
+              : t('group.count', { enabled: block.shown.length, total: allCount })),
           draftHintId ? h('span', { className: 'mvp_groupCount', id: draftHintId }, t('group.draftPending')) : null,
         ),
         h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', disabled: disabled || !routes.length,
-          onClick: (event) => startConfirm({ kind: 'visibility', routes, visible, group: group.id, scope: name }, event) }, t(actionKey, { count: routes.length })),
+          onClick: (event) => startConfirm({ kind: 'visibility', routes, visible, group: key, byModel, scope: name }, event) }, t(actionKey, { count: routes.length })),
       ))
       if (ownsEditor && !editedShown) rows.push(editor)
-      if (!folded) for (const model of models) {
-        const id = overrideIdentity(group.id, model.id)
-        const shown = !hidden.has(keyOf(group.id, model.id))
-        rows.push(modelRow({ group, model, rowId: id, editorId, t, shown, disabled,
+      if (!folded) for (const row of matches) {
+        const { group, model, id, shown, route } = row
+        const label = byModel ? providerLabel(group, t) || group.id : null
+        const provider = duplicateProviders.has(label) ? `${label} (${group.id})` : label
+        if (isFolded(row)) {
+          // The same keyed provider control stays in place as its details expand.
+          rows.push(modelRow({ group, model, provider, rowId: id, t, folded: true, onFold: () => fold([{ rows: [row] }], false) }))
+          continue
+        }
+        rows.push(modelRow({ group, model, provider, rowId: id, editorId, t, shown, disabled,
+          onFold: byModel ? () => fold([{ rows: [row] }], true) : undefined,
           exposeEditor: supportsOverrides && overrideState.available !== false, canOpenEditor, editDisabled: busy || overrideState.pending,
           isEditing: editing?.id === id, editRef: editTrigger, edit: (event) => askEditor(group, model, event),
-          toggle: () => changeVisibility([{ provider: group.id, model: model.id }], !shown), facts: facts === id, showFacts: (open) => setFacts(open ? id : null),
+          toggle: () => changeVisibility([route], !shown), facts: facts === id, showFacts: (open) => setFacts(open ? id : null),
         }))
         if (editor && editing.id === id) rows.push(editor)
         if (note && receipt.route === id) { rows.push(note); placedReceipt = true }
@@ -237,16 +264,16 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     }
     if (note && !placedReceipt) rows.unshift(note)
     const loading = state.status === 'loading' || state.status === 'idle'
-    const options = [['all', total], ...Object.entries(allKinds)]
+    const options = [['all', total], ...Object.entries(kinds).filter(([key, count]) => key !== 'other' && (count || filter === key))]
     const failed = (state.providers ?? []).filter((provider) => provider && (provider.status === 'failed' || provider.status === 'unauthorized'))
     const filterButton = (key, label, pressed, action, tooltip) => h('button', { key, type: 'button', className: 'mvp_filter', 'aria-pressed': pressed, title: tooltip,
-      onClick: () => { action(); clientTrace('filters', 'change', { status: key }) } }, label)
-    const actionButton = (label, title, action, off, accent = false) => h('button', { type: 'button', className: 'mvp_button' + (accent ? ' mvp_button--accent' : ''),
-      disabled: off, title: t(title), onClick: action }, t(label))
+      onClick: () => { setMatchFold(null); action(); clientTrace('filters', 'change', { status: key }) } }, label)
+    const actionButton = (label, title, action, off) => h('button', { type: 'button', className: 'mvp_button', disabled: off, title: t(title), onClick: action }, t(label))
     const banner = (text, warn = false) => h('div', { className: 'mvp_banner' + (warn ? ' mvp_banner--warn' : ''), role: warn ? 'alert' : 'status' }, text)
     let confirmation = null
     if (confirm?.kind === 'visibility') {
-      const current = affectedRoutes(confirm.group === undefined ? filtered : filtered.filter((group) => group.id === confirm.group), hidden, confirm.visible)
+      const block = confirm.byModel === byModel && blocks.find(item => item.key === confirm.group)
+      const current = confirm.group === undefined ? hiddenMatches : (confirm.visible ? block?.hidden : block?.shown) ?? []
       const currentIds = new Set(current.map((r) => overrideIdentity(r.provider, r.model)))
       const changed = confirm.epoch !== state.epoch || confirm.visibilityInstance !== snapshot.instance || confirm.visibilityRevision !== snapshot.revision || currentIds.size !== confirm.routes.length || confirm.routes.some((r) => !currentIds.has(overrideIdentity(r.provider, r.model)))
       const count = confirm.routes.length
@@ -262,8 +289,8 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         onCancel: cancelConfirm, onConfirm: () => { if (overrideState.pending) return; setConfirm(null); if (confirm.next) openEditor(confirm.next.group, confirm.next.model, confirm.trigger); else closeEditor() },
       })
     }
-    const directory = h('section', {
-      className: 'mvp_card mvp_directory', id: directoryId, 'aria-label': t('page.title'), hidden: activeSection !== 'catalog',
+    return h('section', {
+      className: 'mvp_card mvp_directory', id: directoryId, 'aria-label': t('page.title'), hidden: !active,
     },
       h('div', { className: 'mvp_head' }, h('div', { className: 'mvp_headMain' }, h('h2', { className: 'mvp_title' }, t('page.title')),
         h('span', { className: 'mvp_summary', role: loading ? 'status' : undefined }, total ? t('page.summary', { visible: total - hiddenCount, total }) : t(loading ? 'page.loading' : 'page.empty'))),
@@ -274,16 +301,21 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         ),
       ),
       h('div', { className: 'mvp_filters' },
-        h('input', { className: 'mvp_searchInput', type: 'search', value: query, ref: searchInput, placeholder: t('page.searchPlaceholder'), 'aria-label': t('page.searchPlaceholder'),
-          onInput: (event) => setQuery(event.target.value) }),
+        h('div', { className: 'mvp_filterFields' },
+          h('input', { className: 'mvp_searchInput', type: 'search', value: query, ref: searchInput, placeholder: t('page.searchPlaceholder'), 'aria-label': t('page.searchPlaceholder'),
+            onInput: (event) => changeFilter(setQuery, event.target.value) }),
+          h('select', { className: 'mvp_contextSelect', value: family, 'aria-label': t('directory.family'), onChange: (event) => changeFilter(setFamily, event.target.value) },
+            h('option', { value: '' }, t('directory.family.all')),
+            (family && !families.includes(family) ? [...families, family] : families).map(name => h('option', { key: name, value: name }, name === OTHER_FAMILY ? t('directory.family.other') : name))),
+          h('select', { className: 'mvp_contextSelect', value: contextRange, 'aria-label': t('directory.context'), title: t('directory.rangeHint'), onChange: (event) => changeFilter(setContextRange, event.target.value) },
+            CONTEXT_RANGES.map(key => h('option', { key, value: key }, t('directory.context.' + key)))),
+          h('select', { className: 'mvp_contextSelect', value: visibility, 'aria-label': t('page.visibility.label'), onChange: (event) => changeFilter(setVisibility, event.target.value) },
+            ['all', 'enabled', 'disabled'].map((key) => h('option', { key, value: key }, t('page.visibility.' + key)))),
+        ),
         h('div', { className: 'mvp_filterGroup', role: 'group', 'aria-label': t('override.kind') }, options.map(([key, count]) => filterButton(key, t('page.filter.' + key) + ' ' + count, filter === key, () => setFilter(key)))),
-        h('select', { className: 'mvp_contextSelect', value: visibility, 'aria-label': t('page.visibility.label'), onChange: (event) => setVisibility(event.target.value) },
-          ['all', 'enabled', 'disabled'].map((key) => h('option', { key, value: key }, t('page.visibility.' + key)))),
         h('div', { className: 'mvp_filterGroup' },
           filterButton('multimodal', t('page.capability.multimodal'), multimodalOnly, () => setMultimodalOnly(!multimodalOnly), t('page.capability.multimodalTitle')),
           filterButton('reasoning', t('page.capability.reasoning'), reasoningOnly, () => setReasoningOnly(!reasoningOnly), t('page.capability.reasoningTitle')),
-          h('select', { className: 'mvp_contextSelect', value: String(minContext), 'aria-label': t('page.contextLabel'), onChange: (event) => setMinContext(Number(event.target.value)) },
-            [[0, 'any'], [128000, '128k'], [256000, '256k'], [512000, '512k'], [1000000, '1m']].map(([value, key]) => h('option', { key, value: String(value) }, t('page.context.' + key)))),
         ),
       ),
       h('div', { className: 'mvp_listTools' },
@@ -292,11 +324,11 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', disabled: disabled || !hiddenMatches.length,
           onClick: (event) => startConfirm({ kind: 'visibility', visible: true, routes: hiddenMatches, scope: t(activeFilters ? 'page.scopeFiltered' : 'page.scopeCatalog') }, event) },
           t(activeFilters ? 'page.showMatches' : 'page.showAll', { count: hiddenMatches.length })),
-        h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', disabled: !filtered.length, onClick: foldAll },
+        h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', disabled: !blocks.length, onClick: () => fold(blocks, !anyCollapsed) },
           t(activeFilters ? anyCollapsed ? 'page.expandMatches' : 'page.collapseMatches' : anyCollapsed ? 'page.expandGroups' : 'page.collapseGroups')),
-        h('details', { className: 'mvp_details' }, h('summary', null, t('page.listHelp')), h('p', null, t('page.listHint')), h('p', null, t('page.filterHint'))),
+        h('details', { className: 'mvp_details' }, h('summary', null, t('page.listHelp')), h('p', null, t('page.listHint')), h('p', null, t('directory.filterHint')), h('p', null, t('directory.rangeHint'))),
       ),
-      !hiddenWritable && snapshot.status !== 'loading' && snapshot.status !== 'idle' ? banner(t('page.visibilityReadOnly')) : null,
+      !hiddenWritable && !snapshot.refreshing && !snapshot.pending && snapshot.status !== 'loading' && snapshot.status !== 'idle' ? banner(t('page.visibilityReadOnly')) : null,
       failed.length ? banner(t('page.probeFailures', { names: failed.map((entry) => entry.name || entry.id).join(' · ') }), true) : null,
       state.source === 'catalog' && state.detailsError ? banner(t('page.metaFallback')) : null,
       state.failures.length ? banner(t('page.providerFailures', { names: state.failures.map((entry) => entry.name || entry.id).join(' · ') }), true) : null,
@@ -307,36 +339,50 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       state.error ? banner(t('page.error', { message: state.error }), true) : null,
       h('div', { className: 'mvp_groups' }, rows),
       !matchCount && !loading && !state.error ? h('p', { className: 'mvp_note' }, t(total && activeFilters ? 'page.filterEmpty' : 'page.empty')) : null,
-      confirmation,
+      active ? confirmation : null,
     )
+  }
+
+  function ModelVisibilitySection({ t, state }) {
+    const [view, setView] = React.useState({ active: 'providers', catalog: false, tools: false })
+    const directoryId = React.useId()
+    const toolsId = React.useId()
+    const featuresKnown = state.source === 'host' && Array.isArray(state.learned?.features)
+    const features = featuresKnown ? state.learned.features : EMPTY
+    const canSetSourceMode = features.includes('verifySourceModes')
+    const supportsVerify = canSetSourceMode || features.includes('verifyWeb')
+    const observeVerify = !featuresKnown || features.includes('verify') || supportsVerify
+    const activeTools = view.active === 'tools'
+    // These tools have their own versioned, read-before-write APIs. Don't wait
+    // for relay probes to finish, or destroy a draft on a temporary fallback.
+    const canReadNotes = !featuresKnown || features.includes('subagentDescriptions')
+    const keepNotes = canReadNotes || Boolean(subagentDescriptions?.getSnapshot().snapshot)
     const tools = h('section', {
-      className: 'mvp_modelTools', id: toolsId, 'aria-label': t('page.tools'), hidden: activeSection !== 'tools',
-    },
-      activeSection === 'tools' && features.includes('commandMode') && commandMode ? h(CommandModeSettings, { api: commandMode, t }) : null,
-      features.includes('subagentDescriptions') && subagentDescriptions ? h(SubagentDescriptions, { api: subagentDescriptions, t }) : null,
-      features.includes('diagnostics') ? h('section', { className: 'mvp_card mvp_diagnosticsCard', 'aria-label': t('page.diagnosticsTitle') },
-        h('strong', { className: 'mvp_cardTitle' }, t('page.diagnosticsTitle')),
-        h(DebugPanel, { key: 'debug:' + state.epoch, t, features }),
-      ) : null,
-      h(VerifyPanel, { verify, catalog: state, t, observeVerify, canUse: featuresKnown && state.status === 'ready' && supportsVerify, onFinished: catalog.afterChange,
+      className: 'mvp_modelTools', id: toolsId, 'aria-label': t('page.tools'), hidden: !activeTools,
+    }, view.tools ? [
+      activeTools && commandMode && (!featuresKnown || features.includes('commandMode')) ? h(CommandModeSettings, { key: 'command', api: commandMode, t }) : null,
+      subagentDescriptions && keepNotes ? h('div', { key: 'notes', hidden: !canReadNotes }, h(SubagentDescriptions, { api: subagentDescriptions, t })) : null,
+      !canReadNotes && keepNotes ? h('p', { key: 'notes-paused', className: 'mvp_cardNote', role: 'status' }, t('directory.notesUnavailable')) : null,
+      h(VerifyPanel, { key: 'verify', active: activeTools, verify, catalog: state, t, observeVerify, canUse: featuresKnown && state.status === 'ready' && supportsVerify, onFinished: catalog.afterChange,
         canFullScan: supportsVerify && features.includes('verifyFullScan'), canSetMode: features.includes('verifyModes'), canSetSourceMode }),
-      h(AboutPanel, { key: 'about:' + state.epoch, t, features }),
-    )
+      h(AboutPanel, { key: 'about:' + state.epoch, t, features, active: activeTools }),
+    ] : null)
     const sections = [['providers', 'page.providers'], ['catalog', 'page.title', directoryId], ['tools', 'page.tools', toolsId]]
-    // Keep the official provider editor and both plugin sections mounted while navigating.
     return h(React.Fragment, null,
-      h('nav', { className: 'mvp_modelNav', 'aria-label': t('page.sections'), 'data-mvp-model-view': activeSection },
+      h('nav', { className: 'mvp_modelNav', 'aria-label': t('page.sections'), 'data-mvp-model-view': view.active },
         sections.map(([id, label, panel]) => h('button', {
-          key: id, type: 'button', 'aria-pressed': id === activeSection, 'aria-controls': panel,
-          onClick: () => setActiveSection(id),
+          key: id, type: 'button', 'aria-pressed': id === view.active, 'aria-controls': panel,
+          onClick: () => setView(previous => ({ ...previous, active: id, [id]: true })),
         }, t(label))),
       ),
-      h('div', { className: 'mvp_page', hidden: activeSection === 'providers' }, directory, tools),
+      h('div', { className: 'mvp_page', hidden: view.active === 'providers' },
+        view.catalog ? h(ModelDirectory, { t, state, features, active: view.active === 'catalog', directoryId }) : h('section', { id: directoryId, hidden: true }),
+        tools),
     )
   }
   return function HostModelVisibilitySection({ t }) {
-    const { epoch } = useSource(catalog)
-    return h(ModelVisibilitySection, { key: epoch, t })
+    const state = useSource(catalog)
+    return h(ModelVisibilitySection, { key: state.epoch, t, state })
   }
 }
 

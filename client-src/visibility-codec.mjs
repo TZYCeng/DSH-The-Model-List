@@ -14,6 +14,7 @@
  * JSON handles arbitrary IDs (including lone surrogates); escape only the
  * percent sign and slash, in that order, to make the tag's namespace disjoint.
  */
+import { hiddenByDefault } from './kind-policy.mjs'
 const PREFIX = 'mv2:'
 const tag = (kind, provider, model) => PREFIX + kind + ':' + JSON.stringify([provider, model]).replaceAll('%', '%25').replaceAll('/', '%2F')
 const legacyKey = (provider, model) => provider + '/' + model
@@ -62,7 +63,7 @@ function preferences(list) {
     metadata[parsed.kind].add(text)
   }
 
-  const hasRoute = (provider, model) => {
+  const explicitHide = (provider, model) => {
     const legacy = legacyKey(provider, model)
     if (!raw.has(legacy)) return false
     const meta = groups.get(legacy)
@@ -70,8 +71,16 @@ function preferences(list) {
     return meta.hide.size ? meta.hide.has(tag('hide', provider, model)) : !meta.show.has(tag('show', provider, model))
   }
 
-  const setRoute = (provider, model, visible) => {
-    if (hasRoute(provider, model) === !visible) return false
+  const hasRoute = (provider, model, kind, name) => explicitHide(provider, model) ||
+    (hiddenByDefault(model, kind, name) && !raw.has(tag('allow', provider, model)))
+  const setRoute = (provider, model, visible, kind, name) => {
+    // Store a positive exception even for an ambiguous legacy key. Older readers ignore the tag.
+    const keep = tag('allow', provider, model)
+    const positive = visible && (hiddenByDefault(model, kind, name) || hiddenByDefault(model, undefined, name))
+    const changed = raw.has(keep) !== positive
+    if (positive) raw.add(keep)
+    else raw.delete(keep)
+    if (explicitHide(provider, model) === !visible) return changed
     const legacy = legacyKey(provider, model)
     if (!ambiguous(provider, model)) {
       if (visible) raw.delete(legacy)
@@ -120,7 +129,10 @@ export function hiddenIndex(list) {
   const { raw, hasRoute } = preferences(list)
   return { hasRoute, has(key) {
     if (typeof key !== 'string') return false
-    if (key.includes('/')) return raw.has(key)
+    if (key.includes('/')) {
+      const pair = routeFields(key)
+      return pair ? hasRoute(...pair) : raw.has(key)
+    }
     const parsed = parseTag(key)
     return parsed?.kind === 'hide' && hasRoute(parsed.provider, parsed.model)
   } }
@@ -130,6 +142,6 @@ export function hiddenIndex(list) {
 export function editHiddenRoutes(list, routes, visible) {
   const prefs = preferences(list)
   let changed = false
-  for (const { provider, model } of routes) if (prefs.setRoute(provider, model, visible)) changed = true
+  for (const { provider, model, kind, name } of routes) if (prefs.setRoute(provider, model, visible, kind, name)) changed = true
   return changed ? [...prefs.raw] : list
 }

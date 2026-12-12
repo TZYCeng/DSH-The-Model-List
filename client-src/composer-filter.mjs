@@ -44,7 +44,7 @@ export function patchDirectoryStore(store, form) {
     let changed = false
     for (const group of baseSnapshot.groups ?? []) {
       const all = group.models ?? []
-      const models = all.filter((model) => !hidden.hasRoute(group.id, model.id) ||
+      const models = all.filter((model) => !hidden.hasRoute(group.id, model.id, model.kind, model.name) ||
         (selection?.provider === group.id && selection.model === model.id))
       if (models.length === all.length) groups.push(group)
       else {

@@ -6,11 +6,11 @@ DeepSeek Harness（DSH）的模型目录、能力核验与响应兼容插件。�
 
 ![设置 → 模型：提供商管理、模型目录和模型工具；目录支持独立的音频与决策模型筛选](docs/overview.png)
 
-**3.0.0** 将插件并入 DSH 原生「模型」设置页，加入模型类型编辑和子智能体调度提示，并移除插件自带的用量统计。详见 [3.0.0 发布说明与升级提示](docs/RELEASE-3.0.0.md)。
+**3.1.0** 新增家族与上下文区间筛选、写入前确认和可编辑预览、基于全量重查的全面复写。见 [升级说明](docs/RELEASE-3.1.0.md)。
 
 ## 安装与启用
 
-1. 在 DSH「插件 → 添加插件」中输入 `dsh-the-model-list@3.0.0`，或从 [GitHub Releases](https://github.com/TZYCeng/DSH-The-Model-List/releases) 下载 `.tgz` 离线安装。
+1. 在 DSH「插件 → 添加插件」中输入 `dsh-the-model-list@3.1.0`，或从 [GitHub Releases](https://github.com/TZYCeng/DSH-The-Model-List/releases) 下载 `.tgz` 离线安装。
 2. 从 2.x 更新后重启 DSH 并刷新页面。在「设置 → 模型」切换「提供商管理」「模型目录」和「模型工具」；新增、编辑、删除提供商、管理密钥和获取模型均使用原生表单。
 3. 扩展行（按需在插件列表中启用）：
    - **模型响应兼容**（`dsh-the-model-list/response`）：将上游明确标记的 thinking 分离到 DSH 思考区，并识别支持的协议包装。
@@ -19,9 +19,9 @@ DeepSeek Harness（DSH）的模型目录、能力核验与响应兼容插件。�
 ## 核心功能
 
 ### 1. 聊天模型菜单整理
-- 按提供商分组、搜索名称或模型 ID，按模型类型（对话 / 生图 / 生视频 / 音频 / 向量嵌入 / 决策模型 / 其它）、菜单可见性、图像输入、思考推理与上下文窗口筛选。
+- 按提供商分组、搜索名称或模型 ID，按模型类型（对话 / 生图 / 生视频 / 音频 / 向量嵌入 / 决策模型）、菜单可见性、图像输入、思考推理与上下文窗口筛选。
 - 支持单项切换、分组批量显隐及确认式全量显隐；切换或筛选时保留当前会话选中模型与未保存的编辑草稿。
-- 折叠分组会收起其中的编辑器，展开后可继续编辑未保存的草稿。切分或重连 Host 后自动重新同步显隐状态与实例版本。
+- 折叠分组会收起其中的编辑器，展开后可继续编辑未保存的草稿。切换或重连 Host 后自动重新同步显隐状态与实例版本。
 
 ### 2. 模型能力目录与人工标注
 - 展示模型类型、输入模态、上下文长度、输出上限与思考档位，区分**适配器实际档位**与**目录参考档位**。
@@ -34,8 +34,8 @@ DeepSeek Harness（DSH）的模型目录、能力核验与响应兼容插件。�
 ### 3. 能力核验与批量补填
 - **三种核验模式**：仅使用公开目录（`models.dev`、OpenRouter、Hugging Face 及镜像）、公开目录 + 校验员补漏、仅校验员联网。
 - **精细化核验控制**：支持选择校验员模型、增量或全量核验、并发数、模糊匹配与安全取消；隔离冲突来源与路由歧义，分列有效、未知、模型失败与来源失败。
-- **批量补填图片输入和思考档位**：开启总开关后，自动按已验证的精确与别名证据补填当前提供商模型中缺失的图片输入与思考档位（不改写已有手工配置），开启期间持续响应后续核验结果；提供逐项写入回执与状态追踪，关闭开关即停止新写入。
-- **Our Free Model** 及其挂载的受保护线路不参与能力核验、额外探测或自动写回；目录仍可做本地类型识别和标注，保留适配器原有的能力信息。
+- **批量补填**：开启前确认风险，可选预览并裁剪计划。支持精确与别名证据，跳过本地人工标注；全面复写只使用本轮全量重查得到的有效证据。已填入不代表线路可用。
+- **已识别的官方 API、官方订阅及 Our Free Model** 线路不参与能力核验、额外探测或自动写回；目录仍可做本地类型识别和标注，保留适配器原有的能力信息。
 
 ![能力校验的三种来源模式与批量补填开关](docs/online-verification.png)
 
@@ -93,6 +93,6 @@ npm test
 | :---: | :---: | :---: | :---: |
 | ![GPT-6.1 Sol](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-1sol.jpg) | ![GPT-6.2 Astra](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-2astra.png) | ![GPT-6.2 Sol](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-2sol.png) | ![Kimi K3](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/kimi-k3.jpg) |
 
-| Gemini 4 Hydrogen | MiniMax M4 | | |
+| Gemini 4 Hydrogen | MiniMax M4 | GPT-6.3 Astra | |
 | :---: | :---: | :---: | :---: |
-| ![Gemini 4 Hydrogen](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gemini-4-hydrogen.jpg) | ![MiniMax M4](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/minimax_m4.png) | | |
+| ![Gemini 4 Hydrogen](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gemini-4-hydrogen.jpg) | ![MiniMax M4](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/minimax_m4.png) | ![GPT-6.3 Astra](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-3astra.png) | |

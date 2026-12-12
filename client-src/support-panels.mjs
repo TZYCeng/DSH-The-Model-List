@@ -90,13 +90,13 @@ function versionCheckLabel(state, t) {
   return t(!state.error && data?.error === 'timeout' ? 'support.checkTimeout' : 'support.checkFailed')
 }
 
-export function AboutPanel({ t, features }) {
+export function AboutPanel({ t, features, active = true }) {
   const supported = has(features, 'versionInfo')
   const canCheck = supported && has(features, 'versionCheck')
   const [open, setOpen] = React.useState(false)
   const s = useSupportRequest(supported)
   const check = useSupportRequest(canCheck)
-  React.useEffect(() => { if (open && supported) void s.call('version') }, [open, supported])
+  React.useEffect(() => { if (active && open && supported) void s.call('version') }, [active, open, supported])
   const current = s.data?.current ?? check.data?.current
   const updateAvailable = !check.busy && !check.error && check.data?.comparison === 'update-available'
   return h('details', { className: 'mvp_support mvp_supportAbout', open, onToggle: e => setOpen(e.currentTarget.open) },
@@ -108,7 +108,9 @@ export function AboutPanel({ t, features }) {
       canCheck ? h('div', { className: 'mvp_supportLine' },
         h('span', { role: 'status' }, versionCheckLabel(check, t)),
         updateAvailable ? externalLink(PROJECT_URL + '/releases', t('support.releases')) : null) : null,
-      h('p', null, externalLink(PROJECT_URL, t('support.successor'))),
-      h('p', null, externalLink(PROJECT_URL, t('support.star'))),
-      h('p', null, externalLink(PROJECT_URL + '/issues', t('support.issues')))) : null)
+      h('div', { className: 'mvp_supportLine' }, externalLink(PROJECT_URL, t('support.successor')),
+        externalLink(PROJECT_URL, t('support.star')), externalLink(PROJECT_URL + '/issues', t('support.issues'))),
+      active && has(features, 'diagnostics') ? h('section', { className: 'mvp_diagnosticsCard', 'aria-label': t('page.diagnosticsTitle') },
+        h('strong', { className: 'mvp_cardTitle' }, t('page.diagnosticsTitle')),
+        h(DebugPanel, { t, features })) : null) : null)
 }

@@ -444,9 +444,11 @@ test('the checker dictionary explains both capabilities, persisted changes and i
     }
     for (const status of ['pending','written','skipped','failed']) assert.ok(language['bulk.status.' + status])
   }
-  assert.match(CHECKER_ZH['bulk.title'], /图片输入和思考档位/)
-  assert.match(CHECKER_EN['bulk.title'], /image input and reasoning levels/)
-  assert.match(CHECKER_EN['bulk.onHint'], /saved settings stay in place/)
+  assert.match(CHECKER_ZH['bulk.title'], /批量/)
+  assert.match(CHECKER_ZH['bulk.scope'], /输入.*上下文.*思考档位/)
+  assert.match(CHECKER_EN['bulk.title'], /bulk/i)
+  assert.match(CHECKER_EN['bulk.scope'], /input.*context.*reasoning/i)
+  assert.match(CHECKER_EN['bulk.onHint'], /(?:saved|remain|kept|undo|stay)/i)
 })
 
 test('patchDirectoryStore rewrites snapshots in place and restores', () => {
@@ -485,10 +487,11 @@ test('the client bundle builds deterministically from the sources', (t) => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-bundle-'))
   t.after(() => fs.rmSync(fixture, { recursive: true, force: true }))
   fs.cpSync(path.join(root, 'client-src'), path.join(fixture, 'client-src'), { recursive: true })
-  fs.mkdirSync(path.join(fixture, 'scripts'))
-  fs.copyFileSync(path.join(root, 'scripts/build-client.mjs'), path.join(fixture, 'scripts/build-client.mjs'))
+  fs.mkdirSync(path.join(fixture, 'lib'))
+  fs.copyFileSync(path.join(root, 'lib/model-id.js'), path.join(fixture, 'lib/model-id.js'))
+  // Use the actual builder and pinned dev dependency, writing only to the fixture.
   const build = () => {
-    execFileSync(process.execPath, ['scripts/build-client.mjs'], { cwd: fixture, stdio: 'ignore' })
+    execFileSync(process.execPath, [path.join(root, 'scripts/build-client.mjs'), '--root', fixture], { cwd: fixture, stdio: 'ignore' })
     return fs.readFileSync(path.join(fixture, 'client.js'), 'utf8')
   }
   const built = build()

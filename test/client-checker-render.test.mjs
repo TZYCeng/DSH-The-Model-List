@@ -6,6 +6,7 @@ import vm from 'node:vm'
 import { DICT as BASE } from '../client-src/dict.mjs'
 import { CHECKER_EN, CHECKER_ZH } from '../client-src/checker-dict.mjs'
 import { CSS } from '../client-src/css.mjs'
+import { CHECKER_CSS } from '../client-src/checker-style.mjs'
 import * as diagnosticEvents from '../client-src/diagnostic-events.mjs'
 
 const DICT = { en: { ...BASE.en, ...CHECKER_EN }, zh: { ...BASE.zh, ...CHECKER_ZH } }
@@ -51,7 +52,7 @@ function renderPanel(progress = {}, options = {}) {
     useState(initial) {
       const index = cursor++
       if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial
-      return [slots[index], (value) => { slots[index] = value }]
+      return [slots[index], (value) => { slots[index] = typeof value === 'function' ? value(slots[index]) : value }]
     },
     useCallback: (fn) => fn,
     useMemo: (fn) => fn(),
@@ -76,6 +77,7 @@ function renderPanel(progress = {}, options = {}) {
     return modules[name]
   }
   modules.hooks = loadComponent('hooks', requireModule, window)
+  modules['checker-preview'] = loadComponent('checker-preview', requireModule, window)
   modules['checker-bulk'] = loadComponent('checker-bulk', requireModule, window, { AbortController, Date, setTimeout, clearTimeout })
   const { VerifyPanel } = loadComponent('checker-view', requireModule, window)
   const verify = {
@@ -98,7 +100,8 @@ function renderPanel(progress = {}, options = {}) {
   const render = () => {
     cursor = 0
     if (options.bulkPart) {
-      tree = modules['checker-bulk'][options.bulkPart]({ api: bulk, t, canEnable: options.canEnable ?? true, ...options.componentProps })
+      const component = modules['checker-bulk'][options.bulkPart] ?? modules['checker-preview'][options.bulkPart]
+      tree = component({ api: bulk, t, canEnable: options.canEnable ?? true, ...options.componentProps })
       return
     }
     tree = VerifyPanel({
@@ -352,7 +355,7 @@ test('checker translations stay in sync and explain web costs, errors and no tar
 test('new checker markup uses only existing theme CSS classes', () => {
   const source = readFileSync(new URL('../client-src/checker-view.mjs', import.meta.url), 'utf8')
   const used = new Set([...source.matchAll(/mvp_[A-Za-z]+/g)].map((match) => match[0]))
-  const defined = new Set([...CSS.matchAll(/\.(mvp_[A-Za-z]+)/g)].map((match) => match[1]))
+  const defined = new Set([...(CSS + CHECKER_CSS).matchAll(/\.(mvp_[A-Za-z]+)/g)].map((match) => match[1]))
   assert.deepEqual([...used].filter((name) => !defined.has(name)), [])
 })
 
@@ -489,12 +492,18 @@ test('a fatal run still reports partial outcomes and usage', () => {
 })
 
 test('verification cancel remains visible when the enriched catalog is unavailable', () => {
-  const panel = renderPanel(RUNNING, { canUse: false })
+  const panel = renderPanel({ ...RUNNING, runId: 'r7' }, { canUse: false })
   const cancel = panel.findAll((node) => node.props.title === panel.t('checker.cancelTitle'))
   assert.equal(cancel.length, 1, 'a running sweep exposes cancel even before expanding')
   assert.equal(cancel[0].props.disabled, false)
   cancel[0].props.onClick()
-  assert.deepEqual(panel.cancels, [undefined])
+  assert.deepEqual(panel.cancels, ['r7'])
+  for (const runId of [undefined, '', '  ']) {
+    const old = renderPanel({ ...RUNNING, runId }, { canUse: false, features: [] })
+    const [disabled] = old.findAll(n => n.props.title === old.t('checker.stopNoId'))
+    assert.equal(disabled.props.disabled, true)
+    disabled.props.onClick(); assert.deepEqual(old.cancels, [])
+  }
   const done = renderPanel({ phase: 'done' }, { canUse: false, pick: { provider: 'relay', model: 'checker' } })
   done.open()
   const start = done.findAll((node) => node.props.title === done.t('checker.startTitle'))[0]
@@ -569,14 +578,18 @@ const bulkShape = () => ({ status: 'ready', epoch: 1, pending: false, snapshot: 
   counts: { pending: 0, written: 0, failed: 0, skipped: 0 } } })
 function bulkFixture(options = {}) {
   const state = bulkShape(), calls = []
+  if (options.modern) Object.assign(state.snapshot, { preview: false, overwrite: false })
   const api = { subscribe: () => () => {}, getSnapshot: () => state,
-    async enable(...args) { calls.push({ action: 'enable', args }); await options.enableReply; state.snapshot.enabled = true },
+    async enable(...args) { calls.push({ action: 'enable', args }); await options.enableReply; Object.assign(state.snapshot, args[0], { enabled: true }) },
+    async applyPreview(value) { calls.push({ action: 'apply', value }); state.snapshot.previewId = null },
+    async cancelPreview(value) { calls.push({ action: 'cancel', value }); state.snapshot.previewId = null },
     async disable() { calls.push({ action: 'disable' }); state.snapshot.enabled = false },
     async load() { calls.push({ action: 'status' }) },
   }
   const p = renderPanel({}, { bulkPart: 'BulkEffortsControl', bulk: api, ...options })
   const switchNode = () => p.findAll(n => n.props.role === 'switch')[0]
-  return { state, calls, api, p, switchNode, toggle: () => switchNode().props.onClick() }
+  const confirm = () => p.findAll(n => n.type === 'button' && p.text(n) === p.t('bulk.confirmEnable'))[0].props.onClick()
+  return { state, calls, api, p, switchNode, confirm, toggle: () => switchNode().props.onClick() }
 }
 
 test('an advertised Host exposes its bulk switch without opening the checker', () => {
@@ -621,10 +634,16 @@ test('under catalog fallback the confirmed switch can disable; an unconfirmed on
   assert.deepEqual(f.calls.map(c => c.action), ['disable', 'disable'])
 })
 
-test('the switch directly enables and disables with duplicate clicks blocked during the request', async () => {
+test('legacy bulk enable needs confirmation, disable is immediate and duplicate clicks are blocked', async () => {
   const reply = Promise.withResolvers(), f = bulkFixture({ enableReply: reply.promise })
   assert.ok(f.p.text().includes(f.p.t('bulk.offHint')))
   f.toggle(); f.toggle(); f.p.render()
+  assert.deepEqual(f.calls, [])
+  const dialog = f.p.findAll(n => n.type === 'dialog')[0]
+  assert.ok(dialog); dialog.props.onCancel({ preventDefault() {} }); f.p.render()
+  assert.equal(f.p.findAll(n => n.type === 'dialog').length, 0)
+  assert.deepEqual(f.calls, [])
+  f.toggle(); f.p.render(); f.confirm(); f.confirm(); f.p.render()
   assert.deepEqual(f.calls, [{ action: 'enable', args: [] }])
   assert.equal(f.switchNode().props['aria-disabled'], true)
   assert.equal(f.p.findAll(n => n.type === 'dialog').length, 0)
@@ -640,7 +659,7 @@ test('a stale switch cannot act on a replacement Host; a failed write only rerea
   const d = Promise.withResolvers(), f = bulkFixture({ enableReply: d.promise })
   f.state.epoch++
   f.toggle(); assert.deepEqual(f.calls, [])
-  f.p.render(); f.toggle(); d.reject(new Error('lost reply')); await new Promise(setImmediate); f.p.render()
+  f.p.render(); f.toggle(); f.p.render(); f.confirm(); d.reject(new Error('lost reply')); await new Promise(setImmediate); f.p.render()
   assert.deepEqual(f.calls.map(c => c.action), ['enable', 'status'])
   assert.ok(f.p.text().includes(f.p.t('bulk.actionError', { message: 'lost reply' })))
 })
@@ -649,7 +668,7 @@ for (const language of ['zh', 'en']) {
   test(`${language}: receipts show exact target, image input, levels, evidence and independent skips`, () => {
     const rows = [
       { provider: 'relay', model: 'model:free', alias: true, matchedId: 'example/model', status: 'written', source: 'models.dev',
-        reason: 'verified', writtenInput: ['text', 'image'], writtenFields: ['input', 'reasoningEfforts'], writtenEfforts: ['high'] },
+        reason: 'verified', writtenContextWindow: 64000, writtenInput: ['text', 'image'], writtenFields: ['input', 'reasoningEfforts'], writtenEfforts: ['high'] },
       { provider: 'relay', model: 'pending', status: 'pending', reason: 'ready', input: ['text', 'image'], additions: ['high'] },
       { provider: 'relay', model: 'partial', status: 'written', reason: 'partial', effortReason: 'protocol-unmapped', writtenInput: ['text', 'image'] },
     ]
@@ -663,6 +682,7 @@ for (const language of ['zh', 'en']) {
     const input = `${list.t('modality.text')} / ${list.t('modality.image')}`
     for (const label of [list.t('bulk.provider', { id: rows[0].provider }), list.t('bulk.model', { id: rows[0].model }),
       list.t('bulk.aliasMatch', { id: rows[0].matchedId }), list.t('bulk.source', { source: rows[0].source }),
+      list.t('bulk.writtenContext', { value: 64000 }),
       list.t('bulk.writtenLevels', { levels: 'high' }), list.t('bulk.writtenInput', { input }),
       list.t('bulk.writtenFields', { fields: `${list.t('override.field.input')} / ${list.t('override.field.reasoningEfforts')}` }),
     ]) assert.ok(written.includes(label), label)
@@ -750,4 +770,158 @@ test('override editor saves the captured revision and preserves untouched fields
   render().find((node) => node.props.children[0] === 'override.saveLocal').props.onClick()
   assert.deepEqual(JSON.parse(JSON.stringify(saves)), [{ revision: 'r1', payload: { ...entry,
     contextWindow: 64_000, applyToProvider: false } }])
+})
+
+const picks = { provider: 'relay', model: 'checker', writeBack: true }
+const bulkButtons = p => p.findAll(n => n.props.role === 'switch')
+const buttonText = (p, label) => p.findAll(n => n.type === 'button' && p.text(n) === label)[0]
+const reviewProps = p => p.findAll(n => n.type?.name === 'BulkPreview')[0]?.props
+const plain = value => JSON.parse(JSON.stringify(value))
+
+for (const language of ['zh', 'en']) {
+  test(`${language}: choose a mode before enabling, explain aliases, limits and permanence, never write on opening`, async () => {
+    const f = bulkFixture({ language, modern: true }), { p } = f
+    assert.deepEqual(bulkButtons(p).map(n => p.text(n).trim()), ['bulk.title', 'bulk.preview', 'bulk.overwrite'].map(key => p.t(key)))
+    assert.equal(bulkButtons(p)[2].props['aria-disabled'], true)
+    bulkButtons(p)[2].props.onClick(); p.render(); assert.equal(bulkButtons(p)[2].props['aria-checked'], false)
+    bulkButtons(p)[1].props.onClick(); p.render(); f.toggle(); p.render()
+    const [dialog] = p.findAll(n => n.type === 'dialog')
+    assert.ok(dialog.props['aria-labelledby'] && dialog.props['aria-describedby'])
+    for (const key of ['bulk.disclaimer', 'bulk.scope', 'bulk.safeguards', 'bulk.confirmPreview']) assert.ok(p.text(dialog).includes(p.t(key)))
+    assert.match(p.text(dialog), language === 'zh' ? /模型支持.*提供商开放.*账号.*线路.*别名.*人工标注优先.*不撤回/ : /model supports.*provider.*account or route.*aliases.*Manual annotations.*does not undo/)
+    assert.deepEqual(f.calls, [])
+    buttonText(p, p.t('override.cancel')).props.onClick(); p.render(); assert.deepEqual(f.calls, [])
+    f.toggle(); p.render(); f.confirm(); await new Promise(setImmediate); p.render()
+    assert.deepEqual(plain(f.calls), [{ action: 'enable', args: [{ preview: true, overwrite: false }] }])
+    assert.equal(bulkButtons(p)[1].props['aria-disabled'], true)
+    assert.equal(bulkButtons(p)[1].props['aria-checked'], true)
+    assert.equal(reviewProps(p), undefined, 'empty plan must not pop up')
+    f.state.snapshot.previewId = 'later-plan'; f.state.snapshot.rows = [{ provider: 'relay', model: 'target', status: 'pending', additions: ['high'] }]
+    p.render(); const initial = reviewProps(p)
+    assert.equal(initial.visible, true, 'a later verification result opens automatically')
+    initial.onLater(); p.render(); assert.equal(reviewProps(p).visible, false)
+    assert.equal(f.calls.length, 1)
+    buttonText(p, p.t('bulk.reviewTitle')).props.onClick(); p.render()
+    assert.equal(reviewProps(p).visible, true)
+    f.state.snapshot.previewId = 'new-plan'; initial.onCancel(); initial.onApply([{ provider: 'relay', model: 'target', additions: ['high'] }])
+    assert.equal(f.calls.length, 1, 'no stale apply or cancellation against a new ticket')
+    p.render(); const current = reviewProps(p); current.onCancel(); current.onCancel(); await new Promise(setImmediate)
+    assert.deepEqual(plain(f.calls.at(-1)), { action: 'cancel', value: { previewId: 'new-plan' } })
+    assert.equal(f.calls.length, 2); assert.equal(f.state.snapshot.enabled, true)
+  })
+
+  test(`${language}: full replacement is explicit, silent without preview and locked until disabled`, async () => {
+    const f = bulkFixture({ language, modern: true, componentProps: { fullScan: true } })
+    const { p } = f
+    bulkButtons(p)[2].props.onClick(); p.render(); f.toggle(); p.render()
+    assert.ok(p.text().includes(p.t('bulk.replaceWarning')))
+    assert.ok(p.text().includes(p.t('bulk.confirmReplaceAuto')))
+    f.confirm(); await new Promise(setImmediate); p.render()
+    assert.deepEqual(plain(f.calls), [{ action: 'enable', args: [{ preview: false, overwrite: true }] }])
+    assert.equal(bulkButtons(p)[2].props['aria-checked'], true)
+    assert.equal(bulkButtons(p)[2].props['aria-disabled'], true)
+    assert.equal(reviewProps(p), undefined)
+    f.toggle(); await new Promise(setImmediate); assert.equal(f.calls.at(-1).action, 'disable')
+  })
+}
+
+test('ordinary automatic fill is also confirmed, and a stale confirmation cannot cross Host epochs', async () => {
+  const f = bulkFixture({ modern: true }), { p } = f
+  f.toggle(); p.render(); assert.ok(p.text().includes(p.t('bulk.confirmAuto')))
+  f.state.epoch++; f.confirm(); p.render(); assert.deepEqual(f.calls, [])
+  f.toggle(); p.render(); f.confirm(); await new Promise(setImmediate)
+  assert.deepEqual(plain(f.calls), [{ action: 'enable', args: [{ preview: false, overwrite: false }] }])
+})
+
+test('review stays deferred on a hidden Tools page, binds drafts to the current ticket and posts only that plan', async () => {
+  const componentProps = { active: false }
+  const f = bulkFixture({ modern: true, componentProps }), { p } = f
+  const row = { provider: 'p', model: 'a', additions: ['max'] }
+  Object.assign(f.state.snapshot, { enabled: true, preview: true, previewId: 'plan-3', rows: [{ ...row, status: 'pending' }] })
+  p.render(); assert.equal(reviewProps(p).visible, false)
+  componentProps.active = true; p.render(); const modal = reviewProps(p)
+  assert.equal(modal.visible, true)
+  modal.onApply([]); assert.deepEqual(f.calls, [])
+  modal.onApply([row]); modal.onApply([row]); await new Promise(setImmediate)
+  assert.deepEqual(plain(f.calls), [{ action: 'apply', value: { previewId: 'plan-3', rows: [row] } }])
+})
+
+test('preview only includes pending model pairs, preserves text, crops efforts and validates an editable context', () => {
+  const rows = [
+    { provider: 'relay', model: 'same', status: 'pending', input: ['text', 'image'], additions: ['low', 'high'], requiredEffort: 'high', contextWindow: 64000, alias: true, matchedId: 'org/ref', source: 'public' },
+    { provider: 'b', model: 'same', status: 'pending', input: ['text'] },
+    { provider: 'b', model: 'not-supported', status: 'pending', disableReasoning: true },
+    { provider: 'b', model: 'skip-unticked', status: 'pending', disableReasoning: true },
+    { provider: 'b', model: 'skip-empty', status: 'pending' },
+    { provider: 'b', model: 'skip-sent', status: 'pending', dispatched: true, input: ['text', 'image'] },
+    { provider: 'b', model: 'skip-known', status: 'skipped', additions: ['xhigh'] },
+  ]
+  const posts = []
+  const p = renderPanel({}, { bulkPart: 'BulkPreview', componentProps: { visible: true, overwrite: true, rows, onApply: changes => posts.push(plain(changes)) } })
+  const items = () => p.byClass('mvp_planItem')
+  const context = () => p.findAll(n => n.props.type === 'number')[0]
+  const apply = () => p.byClass('mvp_button--accent')[0]
+  const check = (idx, checkIndex, checked) => {
+    const box = p.findAll(n => n.props.type === 'checkbox', items()[idx])[checkIndex]
+    box.props.onChange({ target: { checked } }); p.render()
+  }
+  assert.equal(items().length, 4); assert.match(p.text(), /org\/ref/); assert.doesNotMatch(p.text(), /skip-empty|skip-sent|skip-known/)
+  assert.ok(p.text().includes(p.t('bulk.reviewReplace')))
+  assert.equal(buttonText(p, p.t('modality.text')).props.disabled, true)
+  buttonText(p, p.t('modality.image')).props.onClick(); p.render()
+  assert.equal(buttonText(p, 'high').props.disabled, true, 'the provider default is required when writing any levels')
+  check(0, 2, false); assert.equal(buttonText(p, 'high').props['aria-pressed'], false)
+  buttonText(p, 'low').props.onClick(); p.render()
+  assert.equal(buttonText(p, 'high').props['aria-pressed'], true, 'choosing another level restores the required provider default')
+  buttonText(p, 'low').props.onClick(); p.render()
+  check(1, 0, false); check(3, 1, false)
+  for (const value of ['', '0', '-1', '2.5', '9007199254740992']) {
+    context().props.onChange({ target: { value } }); p.render()
+    assert.equal(context().props['aria-invalid'], true); assert.equal(apply().props.disabled, true); apply().props.onClick()
+  }
+  assert.deepEqual(posts, [])
+  context().props.onChange({ target: { value: '32000' } }); p.render(); apply().props.onClick()
+  assert.deepEqual(posts, [[{ provider: 'relay', model: 'same', input: ['text'], additions: ['high'], contextWindow: 32000 },
+    { provider: 'b', model: 'not-supported', disableReasoning: true }]])
+  check(0, 1, false); check(0, 3, false); apply().props.onClick()
+  assert.deepEqual(posts.at(-1)[0], { provider: 'relay', model: 'same', additions: ['high'] })
+  buttonText(p, p.t('bulk.clearAll')).props.onClick(); p.render(); assert.equal(apply().props.disabled, true)
+  buttonText(p, p.t('bulk.selectAll')).props.onClick(); p.render(); assert.equal(apply().props.disabled, false)
+  assert.deepEqual(rows[0].additions, ['low', 'high']); assert.deepEqual(rows[0].input, ['text', 'image'])
+})
+
+test('full replacement requires a full run, warns beside Start, suppresses normal write-back and does not persist one-shot full scan', () => {
+  const f = bulkFixture({ modern: true })
+  Object.assign(f.state.snapshot, { enabled: true, overwrite: true })
+  const p = renderPanel({}, { features: ['bulkEfforts'], bulk: f.api, pick: picks, canSetSourceMode: true })
+  p.open(); const startNotice = () => p.findAll(n => n.props.id === p.startControl().props['aria-describedby'])[0]
+  assert.ok(p.text(startNotice()).includes(p.t('checker.requiresFull')))
+  assert.ok(p.text(startNotice()).includes(p.t('bulk.replaceWarning')))
+  assert.equal(p.checkbox('checker.writeBack').props.checked, false); assert.equal(p.checkbox('checker.writeBack').props.disabled, true)
+  p.start(); assert.equal(p.starts.length, 0)
+  p.checkbox('checker.fullScan').props.onChange({ target: { checked: true } }); p.render()
+  assert.equal(p.startControl().props.disabled, false)
+  assert.ok(p.text(startNotice()).includes(p.t('bulk.replaceWarning')))
+  p.start(); p.render(); assert.equal(p.starts[0].writeBack, false); assert.equal(p.starts[0].fullScan, true)
+  assert.equal(p.startControl().props.disabled, true); assert.deepEqual(p.writes, [])
+  p.chooseMode('checker'); p.start(); assert.equal(p.starts.at(-1).fullScan, true); assert.equal(p.starts.at(-1).writeBack, false)
+  p.chooseMode('public'); assert.equal(p.startControl().props.disabled, true)
+})
+
+test('pending or unknown bulk status and outstanding previews block starts; preview cannot be bypassed with stale writeBack', () => {
+  const f = bulkFixture({ modern: true })
+  const p = renderPanel({}, { features: ['bulkEfforts'], bulk: f.api, pick: picks })
+  p.open(); const stale = p.startControl()
+  Object.assign(f.state.snapshot, { enabled: true, preview: true })
+  stale.props.onClick(); assert.equal(p.starts.length, 0)
+  p.render(); assert.equal(p.checkbox('checker.writeBack').props.disabled, true)
+  p.start(); assert.equal(p.starts.length, 1); assert.equal(p.starts[0].writeBack, false)
+  for (const prop of ['pending', 'mayBeEnabled']) {
+    f.state[prop] = true; p.render(); assert.equal(p.startControl().props.disabled, true); p.start(); f.state[prop] = false
+  }
+  f.state.status = 'error'; p.render(); p.start(); assert.equal(p.startControl().props.disabled, true)
+  f.state.status = 'ready'; f.state.snapshot.previewId = 'wait'; p.render()
+  assert.ok(p.text().includes(p.t('checker.reviewFirst'))); p.start(); assert.equal(p.starts.length, 1)
+  f.state.snapshot.previewId = null; f.state.snapshot.enabled = false; p.render()
+  assert.equal(p.checkbox('checker.writeBack').props.checked, true, 'the previous preference was not destroyed')
 })

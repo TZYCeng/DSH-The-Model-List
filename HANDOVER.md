@@ -1,6 +1,6 @@
 # 模型目录 · 开发与发布
 
-当前主版本 **v3.0.0** · Node.js 24 · ESM。用法见 [README](README.md)，升级事项见 [3.0.0 发布说明](docs/RELEASE-3.0.0.md)。原「模型显示」包为独立归档，参见 [v1.16.1 发布说明](docs/RELEASE-1.16.1.md)。
+当前主版本 **v3.1.0** · Node.js 24 · ESM。用法见 [README](README.md)，升级事项见 [3.1.0 发布说明](docs/RELEASE-3.1.0.md)。原「模型显示」包为独立归档，参见 [v1.16.1 发布说明](docs/RELEASE-1.16.1.md)。
 
 ## 1. 本地启动与验证
 
@@ -8,10 +8,12 @@
 npm ci
 npm run build
 npm test
+npm run check:client
+# 当前 Desktop 的集成测试（可选）：pwsh -File scripts/test-installed.ps1
 npm pack --dry-run
 ```
 
-源码在 `client-src/`，由 [构建器](scripts/build-client.mjs) 组装成提交到 Git 的 [client.js](client.js)。不要手改生成物。React 从 DSH 的 ModuleLoader 取得，不另装一份 React；入口标识与包名、Cordis 行保持一致。Host 逻辑改动要重载 Host 或重启 DSH，再刷新原有页面。不要起替代 Web 服务器；只有同一 DSH checkout 的 Web 构建监听器正在运行时，才可期待客户端 HMR。
+源码在 `client-src/`，由使用 esbuild 的 [构建器](scripts/build-client.mjs) 组装成提交到 Git 的 [client.js](client.js)。不要手改生成物。React 从 DSH 的 ModuleLoader 取得，不另装一份 React；入口标识与包名、Cordis 行保持一致。Host 逻辑改动要重载 Host 或重启 DSH，再刷新原有页面。不要起替代 Web 服务器；只有同一 DSH checkout 的 Web 构建监听器正在运行时，才可期待客户端 HMR。
 
 ## 2. 模块地图：遇到问题先看哪条路径
 
@@ -45,7 +47,7 @@ npm pack --dry-run
 | `/models` | GET；普通读取或强制刷新。能力元数据可降级，不重置浏览器筛选。 |
 | `/overrides` | GET 列表与 revision；POST 写入或移除。实际写入 Provider 另需明确动作。 |
 | `/verify` | GET 只取进度；POST 开始或 `{cancel:true,runId}`。 |
-| `/bulk-efforts` | GET 读取状态。POST `enable` 直接开始写入已知图片输入和思考档位。`disable` 停止新派发。 |
+| `/bulk-efforts` | GET 读取状态。POST `enable` 可传 `preview` 和 `overwrite`。预览提交与取消都要携带 `previewId`。`disable` 停止新派发。 |
 | `/export?type=models` | GET；导出模型清单 CSV，包含菜单可见性和能力。 |
 | `/command-mode` | GET 读取指挥指令注入状态；POST 只写注入开关。校验 Host 实例和设置 revision，写后确认。Host 的[提示段](lib/command-mode.js)在组装主 Agent 提示时读取 `commandModeInPrompt`（默认关闭）。完整系统提示优先，工具和权限由当前预设决定。 |
 | `/diagnostics`、`/version` | GET 不改变采集状态。调试 POST 支持 `toggle`、`clear` 和经 epoch 校验的 `append`。版本只读取当前包。 |

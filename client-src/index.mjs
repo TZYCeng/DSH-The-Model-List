@@ -10,6 +10,7 @@ const React = require('react')
 const h = React.createElement
 
 import { ENTRY, MODELS_FOOTER_SLOT, NS } from './constants.mjs'
+import { DIRECTORY_EN, DIRECTORY_ZH } from './directory-dict.mjs'
 import { DICT } from './dict.mjs'
 import { CHECKER_EN, CHECKER_ZH } from './checker-dict.mjs'
 import { SUPPORT_DICT } from './support-dict.mjs'
@@ -27,8 +28,8 @@ const inject = ['slots', 'locale', 'remote', 'remote.session']
 function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, {
     ...DICT,
-    en: { ...DICT.en, ...CHECKER_EN, ...SUPPORT_DICT.en, ...SUBAGENT_DICT.en },
-    zh: { ...DICT.zh, ...CHECKER_ZH, ...SUPPORT_DICT.zh, ...SUBAGENT_DICT.zh },
+    en: { ...DICT.en, ...DIRECTORY_EN, ...CHECKER_EN, ...SUPPORT_DICT.en, ...SUBAGENT_DICT.en },
+    zh: { ...DICT.zh, ...DIRECTORY_ZH, ...CHECKER_ZH, ...SUPPORT_DICT.zh, ...SUBAGENT_DICT.zh },
   }), 'the-model-list: dictionaries')
 
   ctx.effect(() => {

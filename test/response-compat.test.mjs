@@ -179,6 +179,24 @@ test('supports OpenAI Chat SSE and a completed Responses envelope', async () => 
   assertObservational(await send([sse([{ type: 'response.completed', response }])], verifiedOptions), expected)
 })
 
+test('Responses max_output_tokens keeps completed output without exposing an unfinished function call', async () => {
+  for (const status of ['incomplete', 'in_progress']) {
+    const response = {
+      id: 'resp_cut', object: 'response', status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' },
+      output: [
+        { type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'answer' }] },
+        { type: 'function_call', id: 'func_cut', status, name: capturedToolName, arguments: '{"secret":"unfinished' },
+      ],
+    }
+    const stream = sse([{ type: 'response.incomplete', response }])
+    for (const parts of [[JSON.stringify(response)], [stream.slice(0, 3), stream.slice(3)]]) {
+      assert.deepEqual(await send(parts, verifiedOptions), [
+        ...textBlock(['answer']), usage, { type: 'finish', reason: { kind: 'max-tokens' } },
+      ])
+    }
+  }
+})
+
 test('preserves upstream failures, cancellation, throws, and early consumer closure', async () => {
   const body = JSON.stringify({ object: 'response', id: 'external', status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'answer' }] }] })
   for (const reason of [

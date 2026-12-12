@@ -31,29 +31,37 @@ function ModelRowsFacts({ model, t, onClose }) {
 }
 
 /** Return host elements (not an intermediate component) so the page can interleave its single keyed editor with these rows. */
-function modelRow({ model, group, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t }) {
-  const tags = capabilityTags(model, t)
+function modelRow({ model, group, provider, folded = false, onFold, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t }) {
+  const label = model.name || model.id
+  const accessibleName = provider ? `${provider} / ${model.id}` : label
+  const meta = provider ? model.id : model.name && model.id !== model.name ? model.id : null
+  const tags = folded ? [] : capabilityTags(model, t)
   const kind = kindOf(model)
   const tinted = ['image', 'video', 'embedding', 'rerank', 'audio', 'classifier', 'translation', 'decision'].includes(kind)
   return h('div', { key: 'row:' + rowId, className: 'mvp_modelBlock' },
     h('div', { className: 'mvp_row' + (isGenerationKind(kind) ? ' mvp_row--gen' : '') + (shown ? '' : ' mvp_row--off') + (tinted ? ' mvp_row--kind-' + kind : '') },
       h('div', { className: 'mvp_rowText' },
         h('div', { className: 'mvp_rowHead' },
-          h('span', { className: 'mvp_rowTitle' }, model.name || model.id), model.id !== model.name && model.name ? h('span', { className: 'mvp_rowMeta' }, model.id) : null,
-          !shown ? h('span', { className: 'mvp_visibilityLabel' }, t('page.visibility.disabled')) : null,
+          provider ? h('button', { type: 'button', className: 'mvp_foldedRoute', title: `${group.id} / ${label}`, onClick: onFold,
+            'aria-label': t(folded ? 'group.expandNamed' : 'group.collapseNamed', { name: accessibleName }), 'aria-expanded': !folded },
+            h('span', { className: 'mvp_chevron', 'aria-hidden': true }, folded ? '▸' : '▾'),
+            h('span', { className: folded ? 'mvp_groupCount' : 'mvp_rowTitle' }, provider))
+            : h('span', { className: 'mvp_rowTitle', title: label }, label),
+          meta ? h('span', { className: 'mvp_rowMeta', title: meta }, meta) : null,
+          !folded && !shown ? h('span', { className: 'mvp_visibilityLabel' }, t('page.visibility.disabled')) : null,
         ),
-        h('div', { className: 'mvp_tags' }, tags.map((tag) => h('span', { key: tag.key, className: tagClassOf(tag), title: tag.title || undefined }, tag.label)),
-          h('button', { type: 'button', className: 'mvp_factsButton', 'aria-label': t('row.factsNamed', { name: model.name || model.id }), 'aria-expanded': facts,
+        !folded && h('div', { className: 'mvp_tags' }, tags.map((tag) => h('span', { key: tag.key, className: tagClassOf(tag), title: tag.title || undefined }, tag.label)),
+          h('button', { type: 'button', className: 'mvp_factsButton', 'aria-label': t('row.factsNamed', { name: accessibleName }), 'aria-expanded': facts,
             onClick: () => showFacts(!facts) }, t('row.facts')),
         ),
       ),
-      h('div', { className: 'mvp_rowActions' },
+      !folded && h('div', { className: 'mvp_rowActions' },
         exposeEditor ? h('button', { type: 'button', className: 'mvp_button mvp_editButton', ref: isEditing ? editRef : undefined, 'aria-expanded': isEditing,
-          'aria-controls': isEditing ? editorId : undefined, 'aria-label': t('row.edit') + ': ' + (model.name || model.id),
+          'aria-controls': isEditing ? editorId : undefined, 'aria-label': t('row.edit') + ': ' + accessibleName,
           title: t(canOpenEditor || isEditing ? 'row.editTitle' : 'override.listNotReady'), disabled: editDisabled || (!canOpenEditor && !isEditing), onClick: edit,
         }, t('row.edit')) : null,
         h('button', { type: 'button', role: 'switch', className: 'mvp_switch', 'aria-checked': shown, disabled,
-          'aria-label': t('row.visibilityNamed', { provider: group.name || group.id, name: model.name || model.id }), onClick: toggle }, h('span', { className: 'mvp_thumb' })),
+          'aria-label': t('row.visibilityNamed', { provider: provider || group.name || group.id, name: provider ? model.id : label }), onClick: toggle }, h('span', { className: 'mvp_thumb' })),
       ),
     ),
     facts ? h(ModelRowsFacts, { model, t, onClose: () => showFacts(false) }) : null,

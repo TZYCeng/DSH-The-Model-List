@@ -234,6 +234,26 @@ test('SSE errors, missing terminal events and unoffered tools reject', async t =
   await assert.rejects(collect(state.adapter.stream(options({ tools: [tool] }))), { code: 'MALFORMED_RESPONSE' })
 })
 
+test('Messages refusal emits merged cumulative usage once before CONTENT_REFUSED', async t => {
+  let frames = [
+    start({ input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 20, cache_creation_input_tokens: 30 }),
+    stop(null, { output_tokens: 3, cache_read_input_tokens: 25 }),
+    stop('refusal', { output_tokens: 7, cache_creation_input_tokens: 35 }), done,
+  ]
+  const base = await serve(t, (_req, res) => send(res, frames))
+  const state = context()
+  await apply(state.ctx, settings(base))
+  const stream = state.adapter.stream(options())
+  assert.deepEqual((await stream.next()).value, {
+    type: 'usage', usage: { inputTokens: 10, outputTokens: 7, cacheReadTokens: 25, cacheWriteTokens: 35, totalTokens: 77 },
+  })
+  await assert.rejects(stream.next(), { code: 'CONTENT_REFUSED' })
+  assert.equal((await stream.next()).done, true)
+
+  frames = [start(), stop('refusal')]
+  await assert.rejects(state.adapter.stream(options()).next(), { code: 'CONTENT_REFUSED' })
+})
+
 test('aborting a live stream interrupts the SSE body and request', async t => {
   const base = await serve(t, (_req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream' })
