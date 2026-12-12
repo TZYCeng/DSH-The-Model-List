@@ -11,6 +11,9 @@ const h = React.createElement
 
 import { ENTRY, MODELS_FOOTER_SLOT, NS } from './constants.mjs'
 import { DIRECTORY_EN, DIRECTORY_ZH } from './directory-dict.mjs'
+import { ORDER_EN, ORDER_ZH, ORDER_CSS } from './order-view.mjs'
+import { SUBAGENT_CSS } from './subagent-extras.mjs'
+import { BACKUP_CSS } from './backup.mjs'
 import { DICT } from './dict.mjs'
 import { CHECKER_EN, CHECKER_ZH } from './checker-dict.mjs'
 import { SUPPORT_DICT } from './support-dict.mjs'
@@ -28,14 +31,14 @@ const inject = ['slots', 'locale', 'remote', 'remote.session']
 function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, {
     ...DICT,
-    en: { ...DICT.en, ...DIRECTORY_EN, ...CHECKER_EN, ...SUPPORT_DICT.en, ...SUBAGENT_DICT.en },
-    zh: { ...DICT.zh, ...DIRECTORY_ZH, ...CHECKER_ZH, ...SUPPORT_DICT.zh, ...SUBAGENT_DICT.zh },
+    en: { ...DICT.en, ...ORDER_EN, ...DIRECTORY_EN, ...CHECKER_EN, ...SUPPORT_DICT.en, ...SUBAGENT_DICT.en },
+    zh: { ...DICT.zh, ...ORDER_ZH, ...DIRECTORY_ZH, ...CHECKER_ZH, ...SUPPORT_DICT.zh, ...SUBAGENT_DICT.zh },
   }), 'the-model-list: dictionaries')
 
   ctx.effect(() => {
     const tag = document.createElement('style')
     tag.dataset.plugin = 'dsh-model-visibility'
-    tag.textContent = MODELS_CSS + '\n@scope (.mvp_page) {\n' + CSS + CHECKER_CSS + '\n}\n' + WALLPAPER_MODELS_CSS
+    tag.textContent = MODELS_CSS + '\n@scope (.mvp_page) {\n' + CSS + CHECKER_CSS + BACKUP_CSS + SUBAGENT_CSS + ORDER_CSS + '\n}\n' + WALLPAPER_MODELS_CSS
     document.head.appendChild(tag)
     return () => { tag.remove() }
   }, 'the-model-list: models styles')

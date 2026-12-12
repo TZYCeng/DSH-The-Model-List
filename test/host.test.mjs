@@ -185,7 +185,7 @@ test('Host omits the usage route and only exports the model catalog as CSV', asy
   const csv = await download('?type=models')
   assert.equal(csv.status, 200)
   assert.equal(csv.headers.get('content-type'), 'text/csv; charset=utf-8')
-  assert.match(csv.headers.get('content-disposition'), /^attachment; filename="the-model-list-models-\d{4}-\d{2}-\d{2}\.csv"$/)
+  assert.match(csv.headers.get('content-disposition'), /^attachment; filename="models-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.\d{3}Z-5\.csv"$/)
   const body = await csv.text()
   assert.match(body, /^provider,model,hidden,/)
   assert.match(body, /^relay,mystery-model,1,chat,/m)

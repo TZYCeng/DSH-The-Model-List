@@ -1,3 +1,4 @@
+import { readPreferences, checkedPreferences } from './selection-preferences.mjs'
 import { API } from './constants.mjs'
 import { hiddenIndex } from './visibility-codec.mjs'
 import { clientTrace, tracedFetch } from './diagnostic-events.mjs'
@@ -196,12 +197,30 @@ export function createVisibility(options) {
       throw new Error('Malformed visibility snapshot.')
     }
     return { status: 'ready', instance: value.instance, revision: value.revision, writable: value.writable,
-      value: { hidden: [...value.hidden] } }
+      value: { hidden: [...value.hidden], preferences: readPreferences(value.preferences) } }
   }
   const store = mirror({ name: 'visibility', initial, timeoutMs: options?.timeoutMs,
     cadence: state => state.status === 'error' ? (options?.retryMs ?? 5000) : 0,
     read: async (signal) => decode(await request('/visibility', signal)) })
-  return { ...store, async writeRoutes(routes, visible, displayed = store.getSnapshot()) {
+  return { ...store, async savePreferences(input, displayed = store.getSnapshot()) {
+    const current = store.getSnapshot()
+    if (current.status !== 'ready' || !current.writable || current.pending || current.refreshing ||
+        current.epoch !== displayed.epoch || current.instance !== displayed.instance || current.revision !== displayed.revision) return false
+    const preferences = checkedPreferences(input)
+    const { instance, revision: expectedRevision } = current
+    try {
+      await store.mutate('preferences', signal => request('/visibility', signal, { instance, expectedRevision, preferences }), value => {
+        const next = decode(value)
+        if (next.instance !== instance || next.revision < expectedRevision || !value.preferences ||
+            JSON.stringify(next.value.preferences) !== JSON.stringify(preferences)) throw Error('Unconfirmed preference update.')
+        return next
+      })
+      return true
+    } catch (error) {
+      if (store.getSnapshot().epoch === current.epoch) void store.invalidate({ reset: error.code === 'visibility/instance' })
+      return false
+    }
+  }, async writeRoutes(routes, visible, displayed = store.getSnapshot()) {
     const current = store.getSnapshot()
     if (current.status !== 'ready' || !current.writable || current.pending || current.refreshing ||
         current.epoch !== displayed.epoch || current.instance !== displayed.instance || current.revision !== displayed.revision || !routes.length) return false
@@ -331,6 +350,9 @@ export function createSubagentDescriptionsApi(options) {
     if (typeof value.instance !== 'string' || !value.instance || !isRevision(value.revision) ||
         (value.nativeRevision !== null && !isRevision(value.nativeRevision)) || !Array.isArray(value.routes) ||
         !['writable', 'enabled', 'nativeAvailable', 'nativeEnabled'].every(key => typeof value[key] === 'boolean') ||
+        (value.nativeAvailable && (value.nativeRevision === null || value.nativeEnabled && !value.routes.length)) ||
+        (!value.nativeAvailable && (value.routes.length || value.nativeEnabled || value.nativeWritable)) ||
+        (Object.hasOwn(value, 'nativeWritable') && typeof value.nativeWritable !== 'boolean') ||
         (Object.hasOwn(value, 'injectIntoPrompt') && typeof value.injectIntoPrompt !== 'boolean')) {
       throw new Error('Malformed subagent settings.')
     }
@@ -356,19 +378,34 @@ export function createSubagentDescriptionsApi(options) {
         current.revision !== displayed.snapshot?.revision || current.nativeRevision !== displayed.snapshot?.nativeRevision) throw changed()
     if (state.status !== 'ready' || state.refreshing || state.pending || !current.writable) throw new Error('Subagent settings are not ready.')
     const { instance, revision: expectedRevision, nativeRevision: expectedNativeRevision } = current
+    const id = row => overrideIdentity(row.provider, row.model)
+    const changesModels = Boolean(patch.add?.length || patch.remove?.length)
+    if (changesModels && !current.nativeWritable) throw changed()
+    const selected = new Set(current.routes.map(id))
+    for (const row of patch.remove ?? []) if (!selected.delete(id(row))) throw changed()
+    for (const row of patch.add ?? []) {
+      if (selected.has(id(row))) throw changed()
+      selected.add(id(row))
+    }
+    const order = [...selected]
+    const notes = new Map([...current.routes, ...current.retained].filter(row => row.description).map(row => [id(row), row.description]))
+    for (const row of patch.edits ?? []) {
+      if (row.description) notes.set(id(row), row.description)
+      else notes.delete(id(row))
+    }
     const payload = { ...patch, instance, expectedRevision, expectedNativeRevision }
     try {
       return await store.mutate('save', signal => request(path, signal, payload), value => {
         const next = decode(value)
-        const selected = new Map(value.routes.map(row => [overrideIdentity(row.provider, row.model), row.description]))
-        const retained = new Set(next.snapshot.retained.map(row => overrideIdentity(row.provider, row.model)))
-        if (value.instance !== instance || value.revision < expectedRevision || value.nativeRevision !== expectedNativeRevision ||
-            (typeof patch.enabled === 'boolean' && value.enabled !== patch.enabled) ||
-            (typeof patch.injectIntoPrompt === 'boolean' && value.injectIntoPrompt !== patch.injectIntoPrompt) || patch.edits?.some(row => {
-              const key = overrideIdentity(row.provider, row.model)
-              if (selected.has(key)) return selected.get(key) !== row.description
-              return row.description !== '' || retained.has(key) || !current.retained.some(note => overrideIdentity(note.provider, note.model) === key)
-            })) {
+        // Require an exact receipt for the whole allowlist, including retained
+        // notes. A route-only save may leave the plugin revision unchanged.
+        if (value.instance !== instance || value.revision < expectedRevision ||
+            (changesModels ? !(value.nativeRevision > expectedNativeRevision) : value.nativeRevision !== expectedNativeRevision) ||
+            value.nativeAvailable !== current.nativeAvailable || value.nativeEnabled !== (current.nativeEnabled && selected.size > 0) ||
+            value.enabled !== (patch.enabled ?? current.enabled) || value.injectIntoPrompt !== (patch.injectIntoPrompt ?? current.injectIntoPrompt) ||
+            value.routes.length !== order.length || value.routes.some((row, index) => id(row) !== order[index]) ||
+            next.snapshot.retained.length !== [...notes.keys()].filter(key => !selected.has(key)).length ||
+            [...value.routes, ...next.snapshot.retained].some(row => row.description !== (notes.get(id(row)) ?? ''))) {
           throw new Error('Unconfirmed subagent settings receipt.')
         }
         return next

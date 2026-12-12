@@ -8,9 +8,13 @@ import { directoryGroups, directoryFamilies } from './directory-groups.mjs'
 import { OTHER_FAMILY } from './model-family.mjs'
 import { ModelOverrideEditor } from './override-editor.mjs'
 import { providerWriteNote } from './editor-receipt.mjs'
+import { SelectionOptions, rowOrder } from './order-view.mjs'
+import { readPreferences } from './selection-preferences.mjs'
+import { rankModels } from './composer-filter.mjs'
 import { modelRow } from './settings-rows.mjs'
 import { SettingsConfirm } from './settings-confirm.mjs'
 import { useHidden, useSource } from './hooks.mjs'
+import { BackupPanel } from './backup.mjs'
 import { ModelCsvExport } from './model-export.mjs'
 import { VerifyPanel } from './checker-view.mjs'
 import { AboutPanel } from './support-panels.mjs'
@@ -67,7 +71,12 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
 
     // Leave the keyed draft and any in-flight export mounted, not a hidden tree
     // of thousands of model rows. The Host epoch still fences the entire view.
-    const groups = active ? state.groups : EMPTY
+    const prefs = React.useMemo(() => readPreferences(snapshot.value?.preferences), [snapshot.value])
+    const [onlyFavorites, setOnlyFavorites] = React.useState(false)
+    const drag = React.useRef(null)
+    const [rankHint, announce] = React.useState('')
+    const groups = React.useMemo(() => !active ? EMPTY : state.groups.map(group => ({ ...group,
+      models: rankModels(group.models ?? [], group.id, prefs) })), [active, state.groups, prefs])
     const supportsOverrides = features.includes('overrides')
     const overridesReady = overrideState.status === 'ready' && overrideState.available === true
     const canOpenEditor = state.status === 'ready' && supportsOverrides && overridesReady && !overrideState.pending && !overrideState.refreshing
@@ -80,11 +89,14 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     }, [groups])
     const normalized = query.trim().toLowerCase()
     const byModel = Boolean(family)
-    const activeFilters = Boolean(filter !== 'all' || visibility !== 'all' || normalized || multimodalOnly || reasoningOnly || contextRange !== 'any' || family)
+    const activeFilters = Boolean(onlyFavorites || filter !== 'all' || visibility !== 'all' || normalized || multimodalOnly || reasoningOnly || contextRange !== 'any' || family)
     const blocks = React.useMemo(() => {
       const matches = activeFilters ? computeFilteredGroups(groups, { filter, visibility, query: normalized, multimodalOnly, reasoningOnly, contextRange, family, hidden }) : groups
-      return directoryGroups(matches, hidden, byModel)
-    }, [groups, activeFilters, filter, visibility, normalized, multimodalOnly, reasoningOnly, contextRange, family, hidden, byModel])
+      if (!onlyFavorites) return directoryGroups(matches, hidden, byModel)
+      const stars = new Set(prefs.favorites)
+      const chosen = matches.map(g => ({...g,models:g.models.filter(m=>stars.has(overrideIdentity(g.id,m.id)))})).filter(g=>g.models.length)
+      return directoryGroups(chosen, hidden, byModel)
+    }, [groups, prefs, onlyFavorites, activeFilters, filter, visibility, normalized, multimodalOnly, reasoningOnly, contextRange, family, hidden, byModel])
     const matchCount = blocks.reduce((sum, block) => sum + block.rows.length, 0)
     const duplicateProviders = React.useMemo(() => {
       const seen = new Set(), duplicates = new Set()
@@ -125,7 +137,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const changeFilter = (set, value) => { setMatchFold(null); set(value) }
     const resetFilters = () => {
       setQuery(''); setFilter('all'); setVisibility('all'); setMultimodalOnly(false); setReasoningOnly(false)
-      setContextRange('any'); setFamily(''); setMatchFold(null)
+      setContextRange('any'); setFamily(''); setOnlyFavorites(false); setMatchFold(null)
     }
     const hiddenWritable = snapshot.status === 'ready' && snapshot.writable && !snapshot.refreshing && !snapshot.pending
     const disabled = busy || !hiddenWritable || state.status !== 'ready'
@@ -243,7 +255,8 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           onClick: (event) => startConfirm({ kind: 'visibility', routes, visible, group: key, byModel, scope: name }, event) }, t(actionKey, { count: routes.length })),
       ))
       if (ownsEditor && !editedShown) rows.push(editor)
-      if (!folded) for (const row of matches) {
+      const keys = matches.map(row=>row.id)
+      if (!folded) for (const [rowIndex, row] of matches.entries()) {
         const { group, model, id, shown, route } = row
         const label = byModel ? providerLabel(group, t) || group.id : null
         const provider = duplicateProviders.has(label) ? `${label} (${group.id})` : label
@@ -252,7 +265,10 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           rows.push(modelRow({ group, model, provider, rowId: id, t, folded: true, onFold: () => fold([{ rows: [row] }], false) }))
           continue
         }
-        rows.push(modelRow({ group, model, provider, rowId: id, editorId, t, shown, disabled,
+        const order = rowOrder({prefs, disabled, group, model, keys, t, drag, epoch: snapshot.epoch,
+          revision: snapshot.revision, index: rowIndex, byModel, announce,
+          save: next => runWrite(() => visibilityStore.savePreferences(next,snapshot), 'page.visibilityFailed')})
+        rows.push(modelRow({ order, group, model, provider, rowId: id, editorId, t, shown, disabled,
           onFold: byModel ? () => fold([{ rows: [row] }], true) : undefined,
           exposeEditor: supportsOverrides && overrideState.available !== false, canOpenEditor, editDisabled: busy || overrideState.pending,
           isEditing: editing?.id === id, editRef: editTrigger, edit: (event) => askEditor(group, model, event),
@@ -300,6 +316,9 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           actionButton(reloading ? 'page.reloading' : 'page.reload', features.includes('reload') ? 'page.reloadTitle' : 'page.reloadUnavailable', () => runCatalogAction(true), busy || reloading || !features.includes('reload')),
         ),
       ),
+      rankHint ? h('div', {role:'status',className:'mvp_cardNote'},rankHint) : null,
+      h(BackupPanel, { key:'backups:'+state.epoch, t, active, onRestored: () => Promise.all([
+        visibilityStore.load({supersede:true}),overrides.load({supersede:true}),catalog.afterChange({fresh:false})]) }),
       h('div', { className: 'mvp_filters' },
         h('div', { className: 'mvp_filterFields' },
           h('input', { className: 'mvp_searchInput', type: 'search', value: query, ref: searchInput, placeholder: t('page.searchPlaceholder'), 'aria-label': t('page.searchPlaceholder'),
@@ -314,6 +333,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         ),
         h('div', { className: 'mvp_filterGroup', role: 'group', 'aria-label': t('override.kind') }, options.map(([key, count]) => filterButton(key, t('page.filter.' + key) + ' ' + count, filter === key, () => setFilter(key)))),
         h('div', { className: 'mvp_filterGroup' },
+          filterButton('favorites', t('order.only'), onlyFavorites, () => setOnlyFavorites(!onlyFavorites), t('order.rankHint')),
           filterButton('multimodal', t('page.capability.multimodal'), multimodalOnly, () => setMultimodalOnly(!multimodalOnly), t('page.capability.multimodalTitle')),
           filterButton('reasoning', t('page.capability.reasoning'), reasoningOnly, () => setReasoningOnly(!reasoningOnly), t('page.capability.reasoningTitle')),
         ),
@@ -353,6 +373,8 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const supportsVerify = canSetSourceMode || features.includes('verifyWeb')
     const observeVerify = !featuresKnown || features.includes('verify') || supportsVerify
     const activeTools = view.active === 'tools'
+    const vis = useSource(visibilityStore)
+    const [pickerError,setPickerError] = React.useState(false)
     // These tools have their own versioned, read-before-write APIs. Don't wait
     // for relay probes to finish, or destroy a draft on a temporary fallback.
     const canReadNotes = !featuresKnown || features.includes('subagentDescriptions')
@@ -360,8 +382,12 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const tools = h('section', {
       className: 'mvp_modelTools', id: toolsId, 'aria-label': t('page.tools'), hidden: !activeTools,
     }, view.tools ? [
+      h(SelectionOptions, {key:'selection',prefs:readPreferences(vis.value?.preferences),t,
+        disabled:!vis.writable || vis.status !== 'ready' || vis.refreshing || vis.pending,
+        save:async prefs=>{setPickerError(false);try{if(!await visibilityStore.savePreferences(prefs,vis))setPickerError(true)}catch{setPickerError(true)}}}),
+      pickerError ? h('p',{key:'picker-error',role:'alert',className:'mvp_cardNote'},t('page.visibilityFailed')) : null,
       activeTools && commandMode && (!featuresKnown || features.includes('commandMode')) ? h(CommandModeSettings, { key: 'command', api: commandMode, t }) : null,
-      subagentDescriptions && keepNotes ? h('div', { key: 'notes', hidden: !canReadNotes }, h(SubagentDescriptions, { api: subagentDescriptions, t })) : null,
+      subagentDescriptions && keepNotes ? h('div', { key: 'notes', hidden: !canReadNotes }, h(SubagentDescriptions, { api: subagentDescriptions, catalog: state, t })) : null,
       !canReadNotes && keepNotes ? h('p', { key: 'notes-paused', className: 'mvp_cardNote', role: 'status' }, t('directory.notesUnavailable')) : null,
       h(VerifyPanel, { key: 'verify', active: activeTools, verify, catalog: state, t, observeVerify, canUse: featuresKnown && state.status === 'ready' && supportsVerify, onFinished: catalog.afterChange,
         canFullScan: supportsVerify && features.includes('verifyFullScan'), canSetMode: features.includes('verifyModes'), canSetSourceMode }),

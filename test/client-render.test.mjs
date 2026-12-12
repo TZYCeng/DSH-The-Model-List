@@ -1265,7 +1265,10 @@ test('the notes card reads the native allowlist, preserves safe drafts and separ
     const before = writes.length
     assert.equal(button.props.disabled, false)
     button.props.onClick()
-    button.props.onClick()
+    ui.renderNotes()
+    assert.equal(writes.length, before, 'switch edits are local until Save')
+    const submit = byText(ui, 'subagent.save').props.onClick
+    submit(); submit()
     ui.renderNotes()
     assert.equal(writes.length, before + 1, 'a repeated click cannot start a second save')
     assert.ok(switches().every(node => node.props.disabled))
@@ -1342,4 +1345,18 @@ test('model updates are observed lazily and refresh only an active settings cata
   ui.render(); await settle(ui); const urls = () => ui.fetches.map((url) => url.slice(url.lastIndexOf('/')))
   assert.equal(urls().filter(x => x === '/models?fresh=1').length, 1)
   notify(); await pause(); assert.equal(urls().filter(x => x === '/models?fresh=1').length, 2)
+})
+
+
+test('expanded directory rows expose favorite, pin, and keyboard reorder controls; hidden panel does not', async () => {
+  const ui = await loaded()
+  const icons = () => ui.elements.filter(n=>n.props.className==='mvp_orderIcon')
+  const marked = () => icons().filter(n=>n.props.title==='order.favorite')
+  assert.ok(marked().length >= 2)
+  assert.equal(icons().filter(n=>n.props.title==='order.pin').length,marked().length)
+  assert.ok(icons().some(n=>n.props.draggable === true && typeof n.props.onKeyDown === 'function'))
+  assert.ok(marked().every(n=>n.props['aria-label'].includes(' / ')))
+  byText(ui,'order.only').props.onClick();ui.render();assert.equal(titles(ui).length,0)
+  byText(ui,'page.clearFilters').props.onClick();ui.render();assert.ok(marked().length>=2)
+  openPage(ui,'page.tools');assert.equal(icons().length,0);assert.ok(byRole(ui,'SelectionOptions'))
 })

@@ -77,6 +77,487 @@ var DIRECTORY_EN = {
   "directory.notesUnavailable": "This Host does not currently offer subagent notes. Drafts are kept on this page."
 };
 
+// client-src/selection-preferences.mjs
+var preferenceKey = (provider, model) => JSON.stringify([provider, model]);
+var preferenceLists = ["favorites", "pins", "order"];
+var preferenceFlags = ["takeover", "byFamily"];
+function readPreferences(input) {
+  const lists = Object.fromEntries(preferenceLists.map((k) => [k, [...new Set(Array.isArray(input?.[k]) ? input[k].filter(validRouteKey) : [])]]));
+  return { takeover: input?.takeover !== false, byFamily: input?.byFamily === true, ...lists };
+}
+function validRouteKey(key) {
+  if (typeof key !== "string" || key.length > 4e3) return false;
+  try {
+    const pair = JSON.parse(key);
+    return Array.isArray(pair) && pair.length === 2 && pair.every((v, i) => typeof v === "string" && v.trim() && v.length <= (i ? 1024 : 512)) && key === JSON.stringify(pair);
+  } catch {
+    return false;
+  }
+}
+function checkedPreferences(value) {
+  if (!value || typeof value !== "object" || Object.keys(value).length !== 5 || !preferenceFlags.every((k) => typeof value[k] === "boolean") || !preferenceLists.every((k) => Array.isArray(value[k]) && value[k].length <= 1e4 && new Set(value[k]).size === value[k].length && value[k].every(validRouteKey))) throw Error("Invalid selection preferences");
+  return readPreferences(value);
+}
+function toggleRoute(prefs, field, key) {
+  if (!["favorites", "pins"].includes(field) || !validRouteKey(key)) return prefs;
+  const list = prefs[field];
+  return { ...prefs, [field]: list.includes(key) ? list.filter((item) => item !== key) : [key, ...list] };
+}
+function moveRoute(prefs, orderedKeys, source, destination) {
+  const keys2 = [...new Set(orderedKeys)];
+  const from = keys2.indexOf(source), to = keys2.indexOf(destination);
+  if (from < 0 || to < 0 || from === to) return prefs;
+  const pins = new Set(prefs.pins), favorites = new Set(prefs.favorites);
+  const tier = (key) => pins.has(key) ? 0 : favorites.has(key) ? 1 : 2;
+  if (tier(source) !== tier(destination)) return prefs;
+  keys2.splice(from, 1);
+  keys2.splice(to, 0, source);
+  const changed = new Set(keys2);
+  let index = 0;
+  const order = prefs.order.map((key) => changed.has(key) ? keys2[index++] : key).concat(keys2.slice(index));
+  return { ...prefs, order };
+}
+
+// client-src/order-view.mjs
+var React = require("react");
+var h = React.createElement;
+var ORDER_ZH = {
+  "order.requires": "开启同步后生效。",
+  "order.selectors": "模型选择器",
+  "order.takeover": "同步其他选模列表",
+  "order.takeoverHint": "让使用 DSH 共享目录的工具遵循显隐和排序。",
+  "order.byFamily": "对话按模型家族分组",
+  "order.byFamilyHint": "用 Claude、GPT、Kimi 等分组，保留真实提供商前缀。",
+  "order.favorite": "收藏",
+  "order.pin": "置顶",
+  "order.drag": "拖动排序，或按 Alt + ↑ / ↓ 移动同组模型",
+  "order.only": "仅收藏",
+  "order.removeFavorite": "取消收藏",
+  "order.unpin": "取消置顶",
+  "order.rankHint": "置顶优先，其次是收藏；同一层级内可拖动排序。"
+};
+var ORDER_EN = {
+  "order.requires": "Enable sync to use this.",
+  "order.selectors": "Model pickers",
+  "order.takeover": "Sync other model pickers",
+  "order.takeoverHint": "Apply visibility and order to tools using the shared DSH catalog.",
+  "order.byFamily": "Group chat models by family",
+  "order.byFamilyHint": "Group by Claude, GPT, Kimi and more. Keep the provider prefix.",
+  "order.favorite": "Favorite",
+  "order.pin": "Pin",
+  "order.drag": "Drag or use Alt + ↑ / ↓ to reorder in the same group",
+  "order.only": "Favorites",
+  "order.removeFavorite": "Remove favorite",
+  "order.unpin": "Unpin",
+  "order.rankHint": "Pinned first, then favorites. Drag to reorder within each tier."
+};
+var ORDER_CSS = `
+.mvp_orderControls{display:inline-flex;align-items:center;gap:2px;flex-shrink:0}
+.mvp_orderIcon{display:inline-grid;place-items:center;min-width:24px;height:26px;font:inherit;font-size:15px;background:transparent;border:0;border-radius:6px;color:var(--dsw-alias-label-secondary);cursor:pointer;padding:0 4px}
+.mvp_orderIcon:hover,.mvp_orderIcon[aria-pressed=true]{color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-module-platform)}
+.mvp_orderIcon[disabled]{opacity:.42;cursor:default}.mvp_orderIcon[draggable=true]{cursor:grab}
+.mvp_orderIcon:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+.mvp_pickerOption{display:flex;align-items:center;gap:8px;font-size:13px;line-height:1.5;margin:8px 0}
+.mvp_pickerOption input{accent-color:var(--dsw-alias-brand-primary)}
+.mvp_pickerOption small{display:block;font-size:12px;line-height:1.4;color:var(--dsw-alias-label-secondary)}
+.mvp_row:has(.mvp_orderControls){flex-wrap:wrap}
+`;
+function SelectionOptions({ prefs, save, disabled, t }) {
+  return h(
+    "section",
+    { className: "mvp_card", "aria-label": t("order.selectors") },
+    h("strong", { className: "mvp_cardTitle" }, t("order.selectors")),
+    ["takeover", "byFamily"].map((field) => h(
+      "label",
+      { key: field, className: "mvp_pickerOption" },
+      h("input", {
+        type: "checkbox",
+        role: "switch",
+        "aria-checked": prefs[field],
+        checked: prefs[field],
+        disabled: disabled || field === "byFamily" && !prefs.takeover,
+        onChange: (event) => save({ ...prefs, [field]: event.target.checked })
+      }),
+      h("span", null, t("order." + field), h("small", null, t(field === "byFamily" && !prefs.takeover ? "order.requires" : "order." + field + "Hint")))
+    ))
+  );
+}
+function rowOrder({ prefs, save, disabled, group, model, keys: keys2, t, drag, epoch, revision, index, byModel, announce }) {
+  const key = preferenceKey(group.id, model.id);
+  const tier = (id2) => prefs.pins.includes(id2) ? 0 : prefs.favorites.includes(id2) ? 1 : 2;
+  const drop = (source) => {
+    if (disabled || !source || source.epoch !== epoch || source.revision !== revision || source.provider !== group.id) return;
+    if (tier(key) !== tier(source.key)) {
+      announce(t("order.rankHint"));
+      return;
+    }
+    announce("");
+    const next = moveRoute(prefs, keys2, source.key, key);
+    if (next !== prefs) save(next);
+  };
+  const props = { onDragOver: (e) => {
+    if (drag.current?.provider === group.id && !disabled) {
+      if (tier(drag.current.key) === tier(key)) e.preventDefault();
+      else announce(t("order.rankHint"));
+    }
+  }, onDrop: (e) => {
+    e.preventDefault();
+    drop(drag.current);
+    drag.current = null;
+  } };
+  const action = (field, yes, no, on, off) => {
+    const pressed = prefs[field].includes(key), label2 = t(pressed ? yes : no);
+    return h("button", {
+      type: "button",
+      className: "mvp_orderIcon",
+      disabled,
+      title: label2,
+      "aria-pressed": pressed,
+      "aria-label": label2 + " · " + group.id + " / " + model.id,
+      onClick: () => save(toggleRoute(prefs, field, key))
+    }, pressed ? on : off);
+  };
+  const controls = h(
+    "span",
+    { className: "mvp_orderControls" },
+    action("favorites", "order.removeFavorite", "order.favorite", "★", "☆"),
+    action("pins", "order.unpin", "order.pin", "⇈", "↑"),
+    !byModel && keys2.length > 1 ? h("button", {
+      type: "button",
+      className: "mvp_orderIcon",
+      disabled,
+      draggable: !disabled,
+      title: t("order.drag"),
+      "aria-label": t("order.drag") + " · " + group.id + " / " + model.id,
+      onDragStart: (e) => {
+        drag.current = { key, epoch, revision, provider: group.id };
+        e.dataTransfer?.setData("text/plain", key);
+      },
+      onDragEnd: () => {
+        drag.current = null;
+      },
+      onKeyDown: (e) => {
+        if (!e.altKey || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
+        e.preventDefault();
+        const target = keys2[index + (e.key === "ArrowUp" ? -1 : 1)];
+        if (!target || tier(target) !== tier(key)) {
+          announce(t("order.rankHint"));
+          return;
+        }
+        announce("");
+        save(moveRoute(prefs, keys2, key, target));
+      }
+    }, "⠿") : null
+  );
+  return { props, controls };
+}
+
+// client-src/subagent-extras.mjs
+var SUBAGENT_CSS = `
+.mvp_sad_select{display:flex;align-items:center;gap:8px}
+.mvp_sad_select>button:first-child{flex:1;justify-content:flex-start;text-align:start}
+.mvp_sad_select>button:first-child::before{content:'▸';margin-inline-end:6px}
+.mvp_sad_select>button[aria-expanded=true]:first-child::before{content:'▾'}
+.mvp_sad_picker{display:grid;gap:6px;min-inline-size:0}
+.mvp_sad_candidates{display:grid;max-block-size:min(30vh,240px);overflow:auto;gap:2px;overscroll-behavior:contain}
+.mvp_sad_candidates .mvp_button{justify-content:space-between;gap:8px;min-inline-size:0;height:auto;padding-block:6px;text-align:start;overflow-wrap:anywhere;white-space:normal}
+.mvp_sad_candidates small{color:var(--dsw-alias-label-secondary)}
+.mvp_sad_row.mvp_sad_choice{grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto}
+.mvp_sad_choice .mvp_sad_remove{min-inline-size:30px;font-size:16px}
+.mvp_sad_choice .mvp_sad_remove:hover:not(:disabled){color:var(--dsw-alias-state-warn-primary)}
+.mvp_sad_body [role=alert]{color:var(--dsw-alias-state-warn-primary)}
+@container mvp-catalog (max-width:420px){
+  .mvp_sad_row.mvp_sad_choice{grid-template-columns:minmax(0,1fr) auto}
+  .mvp_sad_choice .mvp_sad_input{grid-row:2;grid-column:1/-1}
+}
+`;
+
+// client-src/backup.mjs
+var React2 = require("react");
+var h2 = React2.createElement;
+var BACKUP_CSS = `
+.mvp_backup{min-width:0;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.55}
+.mvp_backup summary{cursor:pointer;font-weight:500;width:fit-content;max-width:100%}
+.mvp_backup :focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.mvp_backup p{margin:6px 0;color:var(--dsw-alias-label-secondary)}
+.mvp_backupActions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.mvp_backupActions .mvp_select{flex:1 1 175px;min-width:0;max-width:100%;text-overflow:ellipsis}
+.mvp_backupResult{border-top:1px solid var(--dsw-alias-border-l2);padding-top:8px;margin-top:8px}
+.mvp_backupResult ul{padding:0;list-style:none;max-height:210px;overflow:auto;margin:6px 0}
+.mvp_backupResult li{padding:5px 0;border-top:1px solid var(--dsw-alias-border-l2);white-space:pre-wrap}
+.mvp_backupResult code{display:block;white-space:pre-wrap;font-size:11px;color:var(--dsw-alias-label-secondary)}
+.mvp_backup [role=alert]{color:var(--dsw-alias-state-warn-primary);margin-top:6px}
+.mvp_backup [role=status]:not(:empty){margin-top:6px}
+`;
+var endpoint = API + "/backups";
+var limit = 4 * 1024 * 1024;
+async function request(body, signal) {
+  const response = await fetch(endpoint, {
+    method: body ? "POST" : "GET",
+    credentials: "same-origin",
+    cache: "no-store",
+    signal,
+    ...body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}
+  });
+  const data = await response.json();
+  if (!response.ok || !data?.ok) throw new Error(data?.error?.code ?? "backup/unavailable");
+  return data.value;
+}
+function reason(code, tr) {
+  switch (code) {
+    case "provider":
+      return tr("非可写自定义提供商，或当前未注册", "Not a writable custom provider or not registered");
+    case "missing":
+      return tr("清单行无可迁移配置", "Inventory only; no configuration to migrate");
+    case "unsafe":
+      return tr("配置含表达式或来源不明确", "Expression or unverified configuration");
+    case "default":
+      return tr("与当前默认推理档位冲突", "Conflicts with the default reasoning level");
+    case "visibility":
+      return tr("显隐偏好未确认", "Visibility not confirmed");
+    case "manual":
+      return tr("本地标注未确认", "Manual labels not confirmed");
+    case "conflict":
+      return tr("配置发生变化", "Configuration changed");
+    default:
+      return tr("写入或回读未确认，请刷新核对", "Write unconfirmed; refresh and check");
+  }
+}
+function errorText(code, tr) {
+  switch (code) {
+    case "backup/limit":
+      return tr("备份上限为 4 MiB、10,000 个模型。", "Backups are limited to 4 MiB and 10,000 models.");
+    case "backup/version":
+      return tr("请使用本面板生成的 v1 备份 CSV，普通模型报表不能恢复。", "Use a v1 backup CSV from this panel, not the model report.");
+    case "backup/duplicate":
+      return tr("备份含重复的提供商与模型组合。", "Duplicate provider/model pair in backup.");
+    case "backup/file":
+    case "backup/name":
+      return tr("找不到该备份，或文件已变更。请刷新。", "Backup missing or changed. Refresh the list.");
+    case "backup/config":
+    case "backup/csv":
+    case "backup/preferences":
+    case "backup/manual":
+      return tr("CSV 格式或字段无效。请检查备份内容与 UTF-8 编码。", "Invalid CSV or fields. Check the backup and UTF-8 encoding.");
+    case "backup/safety":
+      return tr("无法创建恢复前的备份，未写入。", "Could not save the pre-restore backup. No changes made.");
+    case "backup/stale":
+    case "backup/busy":
+      return tr("预览已过期、正在恢复或配置已变化。请重新预览。", "Preview expired, busy or settings changed. Preview again.");
+    case "backup/open":
+      return tr("无法打开主机备份目录。", "Cannot open the backup folder on the host.");
+    default:
+      return tr("操作未确认。请检查主机连接与备份目录，刷新后再试。", "Operation unconfirmed. Check the host and backup folder, then refresh.");
+  }
+}
+function routeLabel(row) {
+  return h2("bdi", null, row.provider, " · ", row.model);
+}
+function problems(rows, tr) {
+  if (!rows?.length) return null;
+  return h2(
+    "details",
+    null,
+    h2("summary", null, tr("查看原因", "View reasons") + ` (${rows.length})`),
+    h2("ul", { tabIndex: 0 }, rows.map((row, i) => h2("li", { key: i }, routeLabel(row), " — ", reason(row.code, tr))))
+  );
+}
+function diff(label2, before, after, tr) {
+  const show = (value) => value == null ? tr("无", "None") : JSON.stringify(value);
+  return h2("code", null, label2, ": ", show(before), " → ", show(after));
+}
+function describe(file, tr) {
+  const stamp = file.timestamp.replace(/^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-\d{3}$/, "$1-$2-$3 $4:$5:$6");
+  return `${stamp} · ${file.count} ${tr("个模型", "models")}${file.automatic ? tr(" · 恢复前", " · pre-restore") : ""}`;
+}
+function BackupPanel({ t, onRestored }) {
+  const zh = /[\u3400-\u9fff]/u.test(t("export.models"));
+  const tr = (cn, en) => zh ? cn : en;
+  const [files, setFiles] = React2.useState([]);
+  const [choice, setChoice] = React2.useState("");
+  const [busy, setBusy] = React2.useState(false);
+  const [error, setError] = React2.useState("");
+  const [message, setMessage] = React2.useState("");
+  const [preview, setPreview] = React2.useState(null);
+  const [result, setResult] = React2.useState(null);
+  const [page, setPage] = React2.useState(0);
+  const upload = React2.useRef(null);
+  const lock = React2.useRef(null);
+  React2.useEffect(() => () => lock.current?.abort(), []);
+  const reset = () => {
+    setPreview(null);
+    setResult(null);
+    setError("");
+    setMessage("");
+    setPage(0);
+  };
+  async function run(job) {
+    if (lock.current) return;
+    const controller = new AbortController();
+    lock.current = controller;
+    const timer2 = setTimeout(() => controller.abort(), 12e4);
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await job(controller.signal);
+    } catch (e) {
+      setError(errorText(e?.message, tr));
+    } finally {
+      clearTimeout(timer2);
+      lock.current = null;
+      setBusy(false);
+    }
+  }
+  const refresh = () => run(async (signal) => {
+    const list = (await request(null, signal)).files;
+    setFiles(list);
+    setChoice((prev) => list.some((file) => file.name === prev) ? prev : list[0]?.name ?? "");
+  });
+  const selectFile = (file) => {
+    setFiles((prev) => [file, ...prev.filter((f) => f.name !== file.name)].slice(0, 250));
+    setChoice(file.name);
+  };
+  const create = () => run(async (signal) => {
+    reset();
+    const data = await request({ action: "create" }, signal);
+    selectFile(data.file);
+    setMessage(tr(
+      `已备份 ${data.file.count} 个模型，其中 ${data.configured} 个含配置。跳过 ${data.skipped} 项。`,
+      `Saved ${data.file.count} models, ${data.configured} configured. Skipped ${data.skipped}.`
+    ));
+  });
+  const open = () => run(async (signal) => {
+    await request({ action: "open" }, signal);
+    setMessage(tr("已请求在主机打开目录。", "Requested folder on the host."));
+  });
+  const inspect = (file) => run(async (signal) => {
+    reset();
+    if (file && file.size > limit) throw new Error("backup/limit");
+    const source = file ? { csv: await file.text() } : { name: choice };
+    const data = await request({ action: "preview", ...source }, signal);
+    setPreview({ ...data, label: file?.name ?? choice });
+  });
+  const restore = () => run(async (signal) => {
+    const token = preview.token;
+    setPreview(null);
+    const data = await request({ action: "restore", token, confirm: true }, signal);
+    setResult(data);
+    selectFile(data.safety);
+    try {
+      await onRestored?.(data);
+    } catch {
+      setError(tr("恢复已返回结果，请手动刷新目录。", "Restore finished; refresh the catalog manually."));
+    }
+  });
+  const button2 = (label2, onClick, disabled = false, primary = false) => h2("button", {
+    type: "button",
+    disabled: busy || disabled,
+    className: "mvp_button" + (primary ? " mvp_button--primary" : ""),
+    onClick
+  }, label2);
+  const counts = preview?.totals;
+  const offset = page * 30;
+  return h2(
+    "details",
+    { className: "mvp_card mvp_backup", onToggle: (event) => {
+      if (event.target === event.currentTarget && event.currentTarget.open && !preview) refresh();
+    } },
+    h2("summary", null, tr("CSV 备份与迁移", "CSV backup & migration")),
+    h2("p", null, tr(
+      "备份模型清单、自定义提供商的输入、上下文、推理映射、本地标注和显隐。不含密钥或地址。仅支持此处生成的 CSV。",
+      "Back up inventory, custom-provider input, context, reasoning maps, labels and visibility. No keys or URLs. Only CSVs made here can be restored."
+    )),
+    h2(
+      "div",
+      { className: "mvp_backupActions" },
+      button2(tr("创建备份", "Back up"), create),
+      button2(tr("打开主机目录", "Open host folder"), open),
+      button2(tr("上传 CSV 预览", "Preview upload"), () => upload.current?.click()),
+      h2("input", { type: "file", accept: ".csv,text/csv", hidden: true, ref: upload, disabled: busy, onChange: (event) => {
+        const file = event.target.files?.[0];
+        event.target.value = "";
+        if (file) inspect(file);
+      } })
+    ),
+    h2(
+      "div",
+      { className: "mvp_backupActions" },
+      h2(
+        "select",
+        {
+          className: "mvp_select",
+          value: choice,
+          disabled: busy || !files.length,
+          "aria-label": tr("已存备份", "Saved backups"),
+          title: choice,
+          onChange: (event) => {
+            reset();
+            setChoice(event.target.value);
+          }
+        },
+        files.length ? files.map((f) => h2("option", { value: f.name, key: f.name }, describe(f, tr))) : h2("option", { value: "" }, tr("暂无备份", "No backups yet"))
+      ),
+      button2(tr("刷新", "Refresh"), refresh),
+      choice && !busy ? h2("a", { className: "mvp_button", href: endpoint + "?download=" + encodeURIComponent(choice), download: choice }, tr("下载", "Download")) : null,
+      button2(tr("预览恢复", "Preview restore"), () => inspect(), !choice)
+    ),
+    h2("div", { role: "status" }, busy ? tr("处理中…", "Working…") : message),
+    error ? h2("div", { role: "alert" }, error) : null,
+    preview ? h2(
+      "div",
+      { className: "mvp_backupResult" },
+      h2("strong", null, tr("变更预览：", "Preview: "), preview.label),
+      h2("p", { role: "status" }, tr(
+        `新增 ${counts.add} · 修改 ${counts.update} · 标注 ${counts.manual} · 显隐 ${counts.visibility} · 不变 ${counts.unchanged} · 跳过 ${preview.skipped.length}`,
+        `Add ${counts.add} · Update ${counts.update} · Labels ${counts.manual} · Visibility ${counts.visibility} · Unchanged ${counts.unchanged} · Skipped ${preview.skipped.length}`
+      )),
+      problems(preview.skipped, tr),
+      preview.token ? h2(
+        React2.Fragment,
+        null,
+        h2("ul", { key: page, tabIndex: 0 }, preview.changes.slice(offset, offset + 30).map((row, i) => h2(
+          "li",
+          { key: i },
+          row.add ? tr("新增 ", "Add ") : "",
+          routeLabel(row),
+          row.after !== void 0 ? diff(tr("配置", "Config"), row.before, row.after, tr) : null,
+          row.manualAfter !== void 0 ? diff(tr("标注", "Labels"), row.manualBefore, row.manualAfter, tr) : null,
+          row.hidden !== void 0 ? h2("code", null, row.hidden ? tr("隐藏", "Hide") : tr("显示", "Show")) : null
+        ))),
+        preview.changes.length > 30 ? h2(
+          "div",
+          { className: "mvp_backupActions" },
+          button2(tr("上一页", "Previous"), () => setPage(page - 1), page === 0),
+          `${page + 1} / ${Math.ceil(preview.changes.length / 30)}`,
+          button2(tr("下一页", "Next"), () => setPage(page + 1), offset + 30 >= preview.changes.length)
+        ) : null,
+        h2("p", null, tr(
+          "仅按完全相同的提供商和模型 ID 恢复。可能清除已列出的配置或标注；不删除模型，不新建提供商。写入前自动备份。",
+          "Matches exact provider and model IDs. Listed fields or labels may be cleared. No models deleted or providers created. A backup is saved first."
+        ))
+      ) : null,
+      h2(
+        "div",
+        { className: "mvp_backupActions" },
+        preview.token ? button2(tr("确认恢复", "Confirm restore"), restore, false, true) : null,
+        button2(tr("关闭预览", "Close preview"), reset)
+      )
+    ) : null,
+    result ? h2(
+      "div",
+      { className: "mvp_backupResult" },
+      h2("strong", { role: result.failures.length ? "alert" : "status" }, tr(
+        `已确认 ${result.applied} · 未完全确认 ${result.failures.length} · 跳过 ${result.skipped}`,
+        `Confirmed ${result.applied} · Incomplete ${result.failures.length} · Skipped ${result.skipped}`
+      )),
+      h2("p", null, tr("恢复前备份：", "Pre-restore backup: "), result.safety.name),
+      problems(result.failures, tr),
+      result.refreshFailed ? h2("p", null, tr("请手动刷新目录。", "Please refresh the catalog.")) : null
+    ) : null
+  );
+}
+
 // client-src/dict.mjs
 var DICT = {
   zh: {
@@ -187,7 +668,7 @@ var DICT = {
     "page.learnedNote": "学习快照 {models} 条（{date}）",
     "export.preparing": "正在准备模型 CSV…",
     "export.failed": "CSV 下载失败：{message}",
-    "export.models": "模型 CSV",
+    "export.models": "导出报表 CSV",
     "export.modelsTitle": "下载全部提供商模型的可见性与能力表",
     "checker.title": "能力校验",
     "checker.sourceMode": "校验来源",
@@ -607,7 +1088,7 @@ var DICT = {
     "page.learnedNote": "Learned {models} facts ({date})",
     "export.preparing": "Preparing the models CSV…",
     "export.failed": "CSV download failed: {message}",
-    "export.models": "Models CSV",
+    "export.models": "Export report CSV",
     "export.modelsTitle": "Download visibility and capability table of every provider model",
     "checker.title": "Capability verification",
     "checker.sourceMode": "Verification source",
@@ -2171,7 +2652,7 @@ function bounded(controller, timeoutMs, operation) {
     signal.removeEventListener("abort", rejectAbort);
   });
 }
-async function request(path, signal, payload) {
+async function request2(path, signal, payload) {
   const response = await tracedFetch(API + path, {
     headers: payload === void 0 ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
     credentials: "same-origin",
@@ -2360,7 +2841,7 @@ function createVisibility(options) {
       instance: value.instance,
       revision: value.revision,
       writable: value.writable,
-      value: { hidden: [...value.hidden] }
+      value: { hidden: [...value.hidden], preferences: readPreferences(value.preferences) }
     };
   };
   const store = mirror({
@@ -2368,9 +2849,25 @@ function createVisibility(options) {
     initial,
     timeoutMs: options?.timeoutMs,
     cadence: (state) => state.status === "error" ? options?.retryMs ?? 5e3 : 0,
-    read: async (signal) => decode(await request("/visibility", signal))
+    read: async (signal) => decode(await request2("/visibility", signal))
   });
-  return { ...store, async writeRoutes(routes, visible, displayed = store.getSnapshot()) {
+  return { ...store, async savePreferences(input, displayed = store.getSnapshot()) {
+    const current = store.getSnapshot();
+    if (current.status !== "ready" || !current.writable || current.pending || current.refreshing || current.epoch !== displayed.epoch || current.instance !== displayed.instance || current.revision !== displayed.revision) return false;
+    const preferences2 = checkedPreferences(input);
+    const { instance, revision: expectedRevision } = current;
+    try {
+      await store.mutate("preferences", (signal) => request2("/visibility", signal, { instance, expectedRevision, preferences: preferences2 }), (value) => {
+        const next = decode(value);
+        if (next.instance !== instance || next.revision < expectedRevision || !value.preferences || JSON.stringify(next.value.preferences) !== JSON.stringify(preferences2)) throw Error("Unconfirmed preference update.");
+        return next;
+      });
+      return true;
+    } catch (error) {
+      if (store.getSnapshot().epoch === current.epoch) void store.invalidate({ reset: error.code === "visibility/instance" });
+      return false;
+    }
+  }, async writeRoutes(routes, visible, displayed = store.getSnapshot()) {
     const current = store.getSnapshot();
     if (current.status !== "ready" || !current.writable || current.pending || current.refreshing || current.epoch !== displayed.epoch || current.instance !== displayed.instance || current.revision !== displayed.revision || !routes.length) return false;
     const { instance, revision: expectedRevision } = current;
@@ -2381,7 +2878,7 @@ function createVisibility(options) {
       ...typeof name === "string" ? { name } : {}
     }));
     try {
-      await store.mutate("save", (signal) => request("/visibility", signal, { instance, expectedRevision, visible, routes: owned }), (value) => {
+      await store.mutate("save", (signal) => request2("/visibility", signal, { instance, expectedRevision, visible, routes: owned }), (value) => {
         const next = decode(value);
         const index = hiddenIndex(next.value.hidden);
         if (next.instance !== instance || next.revision < expectedRevision || owned.some((r) => index.hasRoute(r.provider, r.model, r.kind, r.name) !== !visible)) {
@@ -2433,7 +2930,7 @@ function createCatalog(ctx, options) {
       try {
         signal.throwIfAborted();
         const query = priority === 2 ? "?fresh=1&reload=1" : priority === 1 ? "?fresh=1" : "";
-        const value = await bounded(primary, primaryBudgetMs, (local) => request("/models" + query, local));
+        const value = await bounded(primary, primaryBudgetMs, (local) => request2("/models" + query, local));
         if (!Array.isArray(value.groups)) throw new Error("Malformed capability catalog.");
         return {
           groups: value.groups,
@@ -2482,7 +2979,7 @@ function createOverrides(options) {
     timeoutMs: options?.timeoutMs,
     read: async (signal) => {
       try {
-        return readyState(await request("/overrides", signal));
+        return readyState(await request2("/overrides", signal));
       } catch (error) {
         if (error.status === 404) return unavailable;
         throw error;
@@ -2497,7 +2994,7 @@ function createOverrides(options) {
     }
     return store.mutate(
       payload.remove ? "remove" : "save",
-      (signal) => request("/overrides", signal, { ...payload, expectedRevision }),
+      (signal) => request2("/overrides", signal, { ...payload, expectedRevision }),
       (value) => value.localReadUnavailable === true && typeof value.provider?.written === "boolean" ? { ...state, status: "error", error: "overrides/read-after-save" } : readyState(value),
       (error) => error.status === 404 ? unavailable : { ...state, status: "error", error: failureText(error) }
     );
@@ -2512,7 +3009,7 @@ function createSubagentDescriptionsApi(options) {
   const isRevision = (value) => Number.isSafeInteger(value) && value >= 0;
   const changed = () => Object.assign(new Error("The subagent settings changed."), { status: 409 });
   const decode = (value) => {
-    if (typeof value.instance !== "string" || !value.instance || !isRevision(value.revision) || value.nativeRevision !== null && !isRevision(value.nativeRevision) || !Array.isArray(value.routes) || !["writable", "enabled", "nativeAvailable", "nativeEnabled"].every((key) => typeof value[key] === "boolean") || Object.hasOwn(value, "injectIntoPrompt") && typeof value.injectIntoPrompt !== "boolean") {
+    if (typeof value.instance !== "string" || !value.instance || !isRevision(value.revision) || value.nativeRevision !== null && !isRevision(value.nativeRevision) || !Array.isArray(value.routes) || !["writable", "enabled", "nativeAvailable", "nativeEnabled"].every((key) => typeof value[key] === "boolean") || value.nativeAvailable && (value.nativeRevision === null || value.nativeEnabled && !value.routes.length) || !value.nativeAvailable && (value.routes.length || value.nativeEnabled || value.nativeWritable) || Object.hasOwn(value, "nativeWritable") && typeof value.nativeWritable !== "boolean" || Object.hasOwn(value, "injectIntoPrompt") && typeof value.injectIntoPrompt !== "boolean") {
       throw new Error("Malformed subagent settings.");
     }
     const retained = value.retained ?? [];
@@ -2531,7 +3028,7 @@ function createSubagentDescriptionsApi(options) {
     initial,
     timeoutMs: options?.timeoutMs,
     warnOnLost: (action) => action === "save",
-    read: async (signal) => decode(await request(path, signal))
+    read: async (signal) => decode(await request2(path, signal))
   });
   return { ...store, async save(patch, displayed) {
     const state = store.getSnapshot();
@@ -2539,17 +3036,26 @@ function createSubagentDescriptionsApi(options) {
     if (state.epoch !== displayed?.epoch || !current || current.instance !== displayed.snapshot?.instance || current.revision !== displayed.snapshot?.revision || current.nativeRevision !== displayed.snapshot?.nativeRevision) throw changed();
     if (state.status !== "ready" || state.refreshing || state.pending || !current.writable) throw new Error("Subagent settings are not ready.");
     const { instance, revision: expectedRevision, nativeRevision: expectedNativeRevision } = current;
+    const id2 = (row) => overrideIdentity(row.provider, row.model);
+    const changesModels = Boolean(patch.add?.length || patch.remove?.length);
+    if (changesModels && !current.nativeWritable) throw changed();
+    const selected = new Set(current.routes.map(id2));
+    for (const row of patch.remove ?? []) if (!selected.delete(id2(row))) throw changed();
+    for (const row of patch.add ?? []) {
+      if (selected.has(id2(row))) throw changed();
+      selected.add(id2(row));
+    }
+    const order = [...selected];
+    const notes = new Map([...current.routes, ...current.retained].filter((row) => row.description).map((row) => [id2(row), row.description]));
+    for (const row of patch.edits ?? []) {
+      if (row.description) notes.set(id2(row), row.description);
+      else notes.delete(id2(row));
+    }
     const payload = { ...patch, instance, expectedRevision, expectedNativeRevision };
     try {
-      return await store.mutate("save", (signal) => request(path, signal, payload), (value) => {
+      return await store.mutate("save", (signal) => request2(path, signal, payload), (value) => {
         const next = decode(value);
-        const selected = new Map(value.routes.map((row) => [overrideIdentity(row.provider, row.model), row.description]));
-        const retained = new Set(next.snapshot.retained.map((row) => overrideIdentity(row.provider, row.model)));
-        if (value.instance !== instance || value.revision < expectedRevision || value.nativeRevision !== expectedNativeRevision || typeof patch.enabled === "boolean" && value.enabled !== patch.enabled || typeof patch.injectIntoPrompt === "boolean" && value.injectIntoPrompt !== patch.injectIntoPrompt || patch.edits?.some((row) => {
-          const key = overrideIdentity(row.provider, row.model);
-          if (selected.has(key)) return selected.get(key) !== row.description;
-          return row.description !== "" || retained.has(key) || !current.retained.some((note) => overrideIdentity(note.provider, note.model) === key);
-        })) {
+        if (value.instance !== instance || value.revision < expectedRevision || (changesModels ? !(value.nativeRevision > expectedNativeRevision) : value.nativeRevision !== expectedNativeRevision) || value.nativeAvailable !== current.nativeAvailable || value.nativeEnabled !== (current.nativeEnabled && selected.size > 0) || value.enabled !== (patch.enabled ?? current.enabled) || value.injectIntoPrompt !== (patch.injectIntoPrompt ?? current.injectIntoPrompt) || value.routes.length !== order.length || value.routes.some((row, index) => id2(row) !== order[index]) || next.snapshot.retained.length !== [...notes.keys()].filter((key) => !selected.has(key)).length || [...value.routes, ...next.snapshot.retained].some((row) => row.description !== (notes.get(id2(row)) ?? ""))) {
           throw new Error("Unconfirmed subagent settings receipt.");
         }
         return next;
@@ -2572,7 +3078,7 @@ function createCommandModeApi() {
     name: "command-mode",
     initial: emptySnapshot(),
     warnOnLost: () => true,
-    read: async (signal) => decode(await request(path, signal))
+    read: async (signal) => decode(await request2(path, signal))
   });
   return { ...store, async save(enabled, displayed) {
     const state = store.getSnapshot();
@@ -2581,7 +3087,7 @@ function createCommandModeApi() {
     if (typeof enabled !== "boolean" || state.epoch !== displayed?.epoch || current.instance !== displayed.snapshot?.instance || current.revision !== displayed.snapshot?.revision) return false;
     const { instance, revision: expectedRevision } = current;
     try {
-      await store.mutate("save", (signal) => request(path, signal, { instance, expectedRevision, enabled }), (value) => {
+      await store.mutate("save", (signal) => request2(path, signal, { instance, expectedRevision, enabled }), (value) => {
         const next = decode(value);
         if (value.instance !== instance || value.revision < expectedRevision || value.enabled !== enabled) {
           throw new Error("Unconfirmed command mode settings receipt.");
@@ -2606,12 +3112,12 @@ function createVerifyApi(options) {
     name: "verify",
     initial: emptySnapshot(),
     timeoutMs: options?.timeoutMs,
-    read: async (signal) => verifyValue(await request("/verify", signal)),
+    read: async (signal) => verifyValue(await request2("/verify", signal)),
     cadence: ({ snapshot }) => snapshot?.state?.running || snapshot?.state?.pendingWrite ? 2e3 : 6e4
   });
   const post = (action, payload) => store.mutate(
     action,
-    (signal) => request("/verify", signal, payload),
+    (signal) => request2("/verify", signal, payload),
     (value) => {
       const next = verifyValue(value);
       const { runId, running, phase } = value.state;
@@ -2673,7 +3179,7 @@ function createBulkEffortsApi(options) {
     warnOnLost: () => true,
     read: async (signal) => {
       try {
-        return valueOf(await request("/bulk-efforts", signal));
+        return valueOf(await request2("/bulk-efforts", signal));
       } catch (error) {
         if (error.status === 404 && store.getSnapshot().available !== true) return { available: false };
         throw error;
@@ -2689,7 +3195,7 @@ function createBulkEffortsApi(options) {
   };
   const change = (action, fields) => store.mutate(
     action,
-    (signal) => request("/bulk-efforts", signal, { ...fields, action }),
+    (signal) => request2("/bulk-efforts", signal, { ...fields, action }),
     valueOf,
     (error) => {
       const state = store.getSnapshot();
@@ -3001,8 +3507,8 @@ function directoryGroups(groups, hidden, byModel) {
 var MODEL_KINDS = Object.freeze(["chat", "image", "video", "embedding", "rerank", "audio", "classifier", "translation", "decision"]);
 
 // client-src/override-editor.mjs
-var React = require("react");
-var h = React.createElement;
+var React3 = require("react");
+var h3 = React3.createElement;
 function toggleItem(set, item) {
   const next = new Set(set);
   if (next.has(item)) next.delete(item);
@@ -3035,35 +3541,35 @@ function ModelOverrideEditor({
   referenceSource = "",
   referenceAlias = false
 }) {
-  const [kind, setKind] = React.useState(entry.kind ?? "");
-  const [context, setContext] = React.useState(entry.contextWindow === void 0 ? "" : String(entry.contextWindow));
-  const [input, setInput] = React.useState(() => new Set(entry.input ?? []));
-  const [efforts, setEfforts] = React.useState(() => new Set((entry.efforts ?? []).map((effort) => effort.id)));
-  const [noReasoning, setNoReasoning] = React.useState(entry.reasoningSupported === false);
-  const [defaultEffort, setDefaultEffort] = React.useState(entry.defaultEffort ?? "");
-  const [wireValues, setWireValues] = React.useState({});
-  const [omitOff, setOmitOff] = React.useState(false);
-  const [referenceApplied, setReferenceApplied] = React.useState(entry.referencePrefill === true);
-  const [touched, setTouched] = React.useState(false);
-  const [preview, setPreview] = React.useState(false);
-  const [advanced, setAdvanced] = React.useState(false);
-  const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState(null);
-  const saving = React.useRef(false);
-  const title = React.useRef(null);
-  const contextInput = React.useRef(null);
-  const referenceButton = React.useRef(null);
-  const previewHeading = React.useRef(null);
-  const restoreReference = React.useRef(false);
-  const titleId = React.useId();
-  const previewId = React.useId();
-  const advancedId = React.useId();
-  const hintId = React.useId();
-  const kindHintId = React.useId();
-  React.useEffect(() => {
+  const [kind, setKind] = React3.useState(entry.kind ?? "");
+  const [context, setContext] = React3.useState(entry.contextWindow === void 0 ? "" : String(entry.contextWindow));
+  const [input, setInput] = React3.useState(() => new Set(entry.input ?? []));
+  const [efforts, setEfforts] = React3.useState(() => new Set((entry.efforts ?? []).map((effort) => effort.id)));
+  const [noReasoning, setNoReasoning] = React3.useState(entry.reasoningSupported === false);
+  const [defaultEffort, setDefaultEffort] = React3.useState(entry.defaultEffort ?? "");
+  const [wireValues, setWireValues] = React3.useState({});
+  const [omitOff, setOmitOff] = React3.useState(false);
+  const [referenceApplied, setReferenceApplied] = React3.useState(entry.referencePrefill === true);
+  const [touched, setTouched] = React3.useState(false);
+  const [preview, setPreview] = React3.useState(false);
+  const [advanced, setAdvanced] = React3.useState(false);
+  const [busy, setBusy] = React3.useState(false);
+  const [error, setError] = React3.useState(null);
+  const saving = React3.useRef(false);
+  const title = React3.useRef(null);
+  const contextInput = React3.useRef(null);
+  const referenceButton = React3.useRef(null);
+  const previewHeading = React3.useRef(null);
+  const restoreReference = React3.useRef(false);
+  const titleId = React3.useId();
+  const previewId = React3.useId();
+  const advancedId = React3.useId();
+  const hintId = React3.useId();
+  const kindHintId = React3.useId();
+  React3.useEffect(() => {
     title.current?.focus();
   }, []);
-  React.useEffect(() => {
+  React3.useEffect(() => {
     if (preview) previewHeading.current?.focus();
     else if (restoreReference.current) {
       restoreReference.current = false;
@@ -3186,7 +3692,7 @@ function ModelOverrideEditor({
     };
     void send();
   };
-  const chip = (id3, label2, pressed, disabled, action) => h("button", {
+  const chip = (id3, label2, pressed, disabled, action) => h3("button", {
     key: id3,
     type: "button",
     className: "mvp_chip",
@@ -3197,8 +3703,8 @@ function ModelOverrideEditor({
       action();
     }
   }, label2);
-  const labelField = (label2, control) => h("label", { className: "mvp_field" }, h("span", { className: "mvp_fieldLabel" }, label2), control);
-  const select = (label2, value2, options, setter, description) => h("select", {
+  const labelField = (label2, control) => h3("label", { className: "mvp_field" }, h3("span", { className: "mvp_fieldLabel" }, label2), control);
+  const select = (label2, value2, options, setter, description) => h3("select", {
     className: "mvp_select",
     "aria-label": t(label2),
     "aria-describedby": description,
@@ -3208,11 +3714,11 @@ function ModelOverrideEditor({
       dirty();
       setter(event.target.value);
     }
-  }, options.map(([id3, name2]) => h("option", { key: id3, value: id3 }, name2)));
+  }, options.map(([id3, name2]) => h3("option", { key: id3, value: id3 }, name2)));
   const automatic = !entry.kind && routeKind ? t("override.kindAutoCurrent", { kind: kindLabel(routeKind, t) }) : t("override.kindAuto");
   const kinds = [["", automatic], ...MODEL_KINDS.map((id3) => [id3, kindLabel(id3, t)])];
   const defaults = [["", t("override.defaultEffortAuto")], ...[...standalone, ...selected].map((id3) => [id3, effortLabel(id3, t)])];
-  return h(
+  return h3(
     "section",
     {
       id: id2,
@@ -3228,30 +3734,30 @@ function ModelOverrideEditor({
         }
       }
     },
-    h(
+    h3(
       "div",
       { className: "mvp_editorHead" },
-      h("h3", { className: "mvp_editorTitle", id: titleId, ref: title, tabIndex: -1 }, name && name !== entry.model ? t("override.title") + " · " + name : t("override.title")),
-      h("span", { className: "mvp_rowMeta", title: entry.provider + " / " + entry.model }, entry.provider + " / " + entry.model)
+      h3("h3", { className: "mvp_editorTitle", id: titleId, ref: title, tabIndex: -1 }, name && name !== entry.model ? t("override.title") + " · " + name : t("override.title")),
+      h3("span", { className: "mvp_rowMeta", title: entry.provider + " / " + entry.model }, entry.provider + " / " + entry.model)
     ),
-    detached ? h("p", { className: "mvp_editorNote" }, t("override.detached")) : null,
-    missing ? h("p", { className: "mvp_editorError", role: "alert" }, t("override.missingRoute")) : null,
-    h(
+    detached ? h3("p", { className: "mvp_editorNote" }, t("override.detached")) : null,
+    missing ? h3("p", { className: "mvp_editorError", role: "alert" }, t("override.missingRoute")) : null,
+    h3(
       "div",
       { className: "mvp_editorGrid" },
-      h(
+      h3(
         "label",
         { className: "mvp_field" },
-        h(
+        h3(
           "span",
           { className: "mvp_fieldLabel" },
           t("override.kind"),
           " · ",
-          h("span", { id: kindHintId, className: "mvp_editorScope" }, t("override.kindScope"))
+          h3("span", { id: kindHintId, className: "mvp_editorScope" }, t("override.kindScope"))
         ),
         select("override.kind", kind, kinds, setKind, kindHintId)
       ),
-      labelField(t("override.context"), h("input", {
+      labelField(t("override.context"), h3("input", {
         className: "mvp_number",
         type: "number",
         min: "1",
@@ -3266,17 +3772,17 @@ function ModelOverrideEditor({
           setContext(event.target.value);
         }
       })),
-      h(
+      h3(
         "fieldset",
         { className: "mvp_field mvp_field--wide" },
-        h("legend", { className: "mvp_fieldLabel" }, t("override.input")),
-        h("div", { className: "mvp_chips" }, OVERRIDE_MODALITIES.map((id3) => chip(id3, modalityLabel(id3, t), input.has(id3), editingLocked, () => setInput(toggleItem(input, id3)))))
+        h3("legend", { className: "mvp_fieldLabel" }, t("override.input")),
+        h3("div", { className: "mvp_chips" }, OVERRIDE_MODALITIES.map((id3) => chip(id3, modalityLabel(id3, t), input.has(id3), editingLocked, () => setInput(toggleItem(input, id3)))))
       ),
-      h(
+      h3(
         "fieldset",
         { className: "mvp_field mvp_field--wide" },
-        h("legend", { className: "mvp_fieldLabel" }, t("override.efforts")),
-        h(
+        h3("legend", { className: "mvp_fieldLabel" }, t("override.efforts")),
+        h3(
           "div",
           { className: "mvp_chips" },
           [.../* @__PURE__ */ new Set([...OVERRIDE_EFFORTS, ...selected])].map((id3) => chip(
@@ -3287,7 +3793,7 @@ function ModelOverrideEditor({
             () => setEfforts(toggleItem(efforts, id3))
           )),
           chip("no-reasoning", t("tag.noReasoning"), noReasoning, editingLocked, () => setNoReasoning(!noReasoning)),
-          suggested.length ? h("button", {
+          suggested.length ? h3("button", {
             ref: referenceButton,
             type: "button",
             className: "mvp_button mvp_button--quiet",
@@ -3298,19 +3804,19 @@ function ModelOverrideEditor({
             onClick: () => togglePreview(true)
           }, t("override.useReference")) : null
         ),
-        h("div", { id: previewId, hidden: !preview }, preview ? h(
+        h3("div", { id: previewId, hidden: !preview }, preview ? h3(
           "div",
           { className: "mvp_preview", role: "group", "aria-label": t("override.referencePreview") },
-          h("div", { className: "mvp_editorTitle", tabIndex: -1, ref: previewHeading }, t("override.referencePreview")),
-          h("div", null, t("override.referenceSource", { source: sourceText })),
-          levels(suggested) !== levels(merged) ? h("div", null, t("override.referenceLevels", { levels: levels(suggested) })) : null,
-          h("div", null, t("override.referenceDraft", { levels: levels(merged) })),
-          skipped.length ? h("div", null, t("override.referenceLimit", { levels: levels(skipped) })) : null,
-          h(
+          h3("div", { className: "mvp_editorTitle", tabIndex: -1, ref: previewHeading }, t("override.referencePreview")),
+          h3("div", null, t("override.referenceSource", { source: sourceText })),
+          levels(suggested) !== levels(merged) ? h3("div", null, t("override.referenceLevels", { levels: levels(suggested) })) : null,
+          h3("div", null, t("override.referenceDraft", { levels: levels(merged) })),
+          skipped.length ? h3("div", null, t("override.referenceLimit", { levels: levels(skipped) })) : null,
+          h3(
             "div",
             { className: "mvp_editorActions" },
-            h("button", { type: "button", className: "mvp_button", onClick: () => togglePreview(false) }, t("override.cancelReference")),
-            h("button", {
+            h3("button", { type: "button", className: "mvp_button", onClick: () => togglePreview(false) }, t("override.cancelReference")),
+            h3("button", {
               type: "button",
               className: "mvp_button mvp_button--accent",
               disabled: locked || !suggested.some((id3) => merged.includes(id3)),
@@ -3318,24 +3824,24 @@ function ModelOverrideEditor({
             }, t("override.confirmReference"))
           )
         ) : null),
-        referenceApplied && !preview ? h("span", { className: "mvp_editorNote", role: "status" }, t("override.referenceApplied")) : null
+        referenceApplied && !preview ? h3("span", { className: "mvp_editorNote", role: "status" }, t("override.referenceApplied")) : null
       ),
       !noReasoning && (selected.length || defaultEffort) ? labelField(t("override.defaultEffort"), select("override.defaultEffort", selectedDefault, defaults, setDefaultEffort)) : null
     ),
-    h(
+    h3(
       "div",
       { className: "mvp_editorExtras" },
-      h(
+      h3(
         "details",
         { className: "mvp_details" },
-        h("summary", null, t("override.referenceSafeguards")),
-        h("p", null, t("override.hint")),
-        h("p", null, t("override.inputHelp")),
-        h("p", null, t("override.effortHint")),
-        h("p", null, t("override.referencePreservation")),
-        h("p", null, t("override.referenceRevert"))
+        h3("summary", null, t("override.referenceSafeguards")),
+        h3("p", null, t("override.hint")),
+        h3("p", null, t("override.inputHelp")),
+        h3("p", null, t("override.effortHint")),
+        h3("p", null, t("override.referencePreservation")),
+        h3("p", null, t("override.referenceRevert"))
       ),
-      mappable.length ? h("button", {
+      mappable.length ? h3("button", {
         type: "button",
         className: "mvp_button mvp_button--quiet",
         "aria-expanded": advanced,
@@ -3343,21 +3849,21 @@ function ModelOverrideEditor({
         onClick: () => setAdvanced(!advanced)
       }, t("override.writeDetails") + (hasMappings ? " · " + t("override.hasMapping") : "")) : null
     ),
-    h("div", { id: advancedId, hidden: !advanced || !mappable.length }, advanced && mappable.length ? h(
+    h3("div", { id: advancedId, hidden: !advanced || !mappable.length }, advanced && mappable.length ? h3(
       "div",
       { className: "mvp_editorNote mvp_preview" },
-      h(
+      h3(
         "fieldset",
         { className: "mvp_field" },
-        h("legend", { className: "mvp_fieldLabel" }, t("override.wireTitle")),
-        h("p", null, t("override.wireHint")),
-        h("div", { className: "mvp_chips" }, mappable.map((id3) => {
+        h3("legend", { className: "mvp_fieldLabel" }, t("override.wireTitle")),
+        h3("p", null, t("override.wireHint")),
+        h3("div", { className: "mvp_chips" }, mappable.map((id3) => {
           const label2 = t("override.wireValue", { level: effortLabel(id3, t) });
-          return h(
+          return h3(
             "label",
             { className: "mvp_field", key: id3 },
             label2,
-            h("input", {
+            h3("input", {
               type: "text",
               className: "mvp_number",
               "aria-label": label2,
@@ -3373,10 +3879,10 @@ function ModelOverrideEditor({
             })
           );
         })),
-        efforts.has("off") ? h(
+        efforts.has("off") ? h3(
           "label",
           { className: "mvp_check" },
-          h("input", {
+          h3("input", {
             type: "checkbox",
             checked: omitOff,
             disabled: editingLocked,
@@ -3389,41 +3895,41 @@ function ModelOverrideEditor({
         ) : null
       )
     ) : null),
-    stale || error ? h("div", { className: "mvp_editorError", role: "alert" }, stale ? t("override.conflict") : error) : null,
-    h(
+    stale || error ? h3("div", { className: "mvp_editorError", role: "alert" }, stale ? t("override.conflict") : error) : null,
+    h3(
       "div",
       { className: "mvp_editorFooter" },
-      onlyKind || preview || directAllowed && !canWriteProvider ? null : h(
+      onlyKind || preview || directAllowed && !canWriteProvider ? null : h3(
         "div",
         { id: hintId, className: "mvp_editorNote" },
         !directAllowed ? t("override.directOldHost") : directReference ? t("override.directReference", { levels: levels(merged) }) : t("override.directScope"),
-        hasMappings ? h("div", null, t("override.mappingScope")) : null
+        hasMappings ? h3("div", null, t("override.mappingScope")) : null
       ),
-      h(
+      h3(
         "div",
         { className: "mvp_editorActions" },
-        hasOverride ? h("button", {
+        hasOverride ? h3("button", {
           type: "button",
           className: "mvp_button mvp_button--quiet",
           title: t("override.resetTitle"),
           disabled: editingLocked,
           onClick: () => submit("reset")
         }, t("override.reset")) : null,
-        h("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: busy || preview, onClick: onClose }, t("override.cancel")),
-        h("button", {
+        h3("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: busy || preview, onClick: onClose }, t("override.cancel")),
+        h3("button", {
           type: "button",
           className: onlyKind ? "mvp_button mvp_button--accent" : "mvp_button",
           disabled: editingLocked || !hasFields && !hasOverride,
           onClick: () => submit("local")
         }, t("override.saveLocal")),
-        h("button", {
+        h3("button", {
           type: "button",
           className: onlyKind ? "mvp_button" : "mvp_button mvp_button--accent",
           "aria-describedby": onlyKind ? kindHintId : !preview && (!directAllowed || canWriteProvider) ? hintId : void 0,
           disabled: editingLocked || !canWriteProvider,
           onClick: () => submit("provider")
         }, t("override.saveProvider")),
-        busy ? h("span", { className: "mvp_editorNote", role: "status" }, t("override.saving")) : null
+        busy ? h3("span", { className: "mvp_editorNote", role: "status" }, t("override.saving")) : null
       )
     )
   );
@@ -3445,12 +3951,12 @@ function providerWriteNote(result, t, action = {}, receipt = {}) {
   const localFields = new Set(strings(result?.localOnly));
   for (const field of strings(action.fields)) if (!writtenFields.includes(field)) localFields.add(field);
   const messages = [];
-  const reason = typeof result?.reason === "string" ? result.reason : "";
+  const reason2 = typeof result?.reason === "string" ? result.reason : "";
   const reused = strings(result?.reusedEfforts);
-  const alreadyMapped = result?.written === false && reason === "already-mapped";
+  const alreadyMapped = result?.written === false && reason2 === "already-mapped";
   const someExisting = !writtenFields.includes("reasoningEfforts") && (alreadyMapped || reused.length > 0);
   if (someExisting) localFields.delete("reasoningEfforts");
-  if (!writtenFields.length && ["override-changed", "overrides-unavailable"].includes(reason)) return t("override.recheckLocal", { reason: t("override.reason." + reason) });
+  if (!writtenFields.length && ["override-changed", "overrides-unavailable"].includes(reason2)) return t("override.recheckLocal", { reason: t("override.reason." + reason2) });
   if (writtenFields.length) {
     const partial = writtenFields.filter((field) => localFields.has(field));
     const fullyWritten = writtenFields.filter((field) => !localFields.has(field));
@@ -3461,16 +3967,16 @@ function providerWriteNote(result, t, action = {}, receipt = {}) {
     for (const field of partial) localFields.delete(field);
   } else if (alreadyMapped) {
     messages.push(t("override.reason.already-mapped"));
-  } else if (!result || result.written !== false || !reason || ["settings-unverified", "settings-failed", "write-pending"].includes(reason)) {
+  } else if (!result || result.written !== false || !reason2 || ["settings-unverified", "settings-failed", "write-pending"].includes(reason2)) {
     messages.push(t("override.providerUnconfirmed"));
-    if (reason === "write-pending") messages.push(t("override.reason.write-pending"));
+    if (reason2 === "write-pending") messages.push(t("override.reason.write-pending"));
   } else {
-    const key = "override.reason." + reason;
+    const key = "override.reason." + reason2;
     const label2 = t(key);
-    messages.push(t("override.providerSkipped", { reason: label2 === key ? reason : label2 }));
+    messages.push(t("override.providerSkipped", { reason: label2 === key ? reason2 : label2 }));
   }
   if (localFields.size > 0 && !localWarning) {
-    messages.push(t(!writtenFields.length && (!reason || ["settings-unverified", "settings-failed", "write-pending"].includes(reason) || result?.written !== false) ? "override.localRetained" : "override.localOnly", { fields: labels2([...localFields]) }));
+    messages.push(t(!writtenFields.length && (!reason2 || ["settings-unverified", "settings-failed", "write-pending"].includes(reason2) || result?.written !== false) ? "override.localRetained" : "override.localOnly", { fields: labels2([...localFields]) }));
   }
   if (reused.length) messages.push(t("override.reusedEfforts", { levels: reused.map((id2) => effortLabel(id2, t)).join(" / ") }));
   if (someExisting && !alreadyMapped && strings(result?.localOnly).includes("reasoningEfforts")) messages.push(t("override.ladderRetained"));
@@ -3487,10 +3993,531 @@ function providerWriteNote(result, t, action = {}, receipt = {}) {
     "expression-backed": "override.reason.expression-backed",
     "config-provenance-unavailable": "override.reason.config-provenance-unavailable"
   }[result?.reasoningConflict];
-  if (typeof conflict === "string" && (writtenFields.length || reason !== result.reasoningConflict)) messages.push(t(conflict));
+  if (typeof conflict === "string" && (writtenFields.length || reason2 !== result.reasoningConflict)) messages.push(t(conflict));
   const kept = strings(result?.protectedEfforts);
   if (kept.length) messages.push(t("override.referencePreservedEfforts", { levels: kept.map((id2) => effortLabel(id2, t)).join(" / ") }));
   return join(...messages);
+}
+
+// client-src/selector-models.mjs
+var EMPTY = Object.freeze([]);
+var array = (value) => Array.isArray(value) ? value : EMPTY;
+var keyOf2 = (provider, id2) => JSON.stringify([provider, id2]);
+var originals = /* @__PURE__ */ new WeakMap();
+function ranking(preferences2) {
+  const pins = new Set(array(preferences2?.pins));
+  const favorites = new Set(array(preferences2?.favorites));
+  const order = /* @__PURE__ */ new Map();
+  for (const key of array(preferences2?.order)) if (!order.has(key)) order.set(key, order.size);
+  const tier = (key) => pins.has(key) ? 0 : favorites.has(key) ? 1 : 2;
+  return {
+    compare: (a, b) => tier(a) - tier(b) || (order.get(a) ?? order.size) - (order.get(b) ?? order.size),
+    suffix: (key) => (pins.has(key) ? " 📌" : "") + (favorites.has(key) ? " ★" : ""),
+    empty: !pins.size && !favorites.size && !order.size
+  };
+}
+function sorted(models, provider, rank) {
+  if (rank.empty || models.length < 2) return models;
+  const rows = models.map((model) => ({ model, key: keyOf2(provider, model.id) }));
+  rows.sort((a, b) => rank.compare(a.key, b.key));
+  return rows.every((row, i) => row.model === models[i]) ? models : rows.map((row) => row.model);
+}
+function rankModels(models, provider, preferences2) {
+  return sorted(models, provider, ranking(preferences2));
+}
+function familyEnabled(preferences2) {
+  return preferences2?.byFamily === true && preferences2.takeover !== false;
+}
+function matches(route, provider, id2) {
+  return route?.provider === provider && route.model === id2;
+}
+function marked(model, suffix) {
+  const original = originals.get(model) ?? model;
+  if (!suffix) return original;
+  const name = (original.name || original.id) + suffix;
+  if (model.name === name) return model;
+  const display = { ...original, name };
+  originals.set(display, original);
+  return display;
+}
+function makeProjection(value) {
+  const preferences2 = value?.preferences;
+  if (preferences2?.takeover === false) return (catalog) => catalog;
+  const hidden = hiddenIndex(value?.[FIELD]);
+  const rank = ranking(preferences2);
+  return (catalog, current = catalog?.current ?? catalog?.default) => {
+    if (!Array.isArray(catalog?.groups)) return catalog;
+    let changed = false;
+    const groups = [];
+    for (const group of catalog.groups) {
+      if (!Array.isArray(group?.models)) return catalog;
+      const visible = [];
+      for (const row of group.models) {
+        const model = originals.get(row) ?? row;
+        if (!matches(current, group.id, model.id) && !matches(catalog.pending, group.id, model.id) && !matches(catalog.default, group.id, model.id) && hidden.hasRoute(group.id, model.id, model.kind, model.name)) continue;
+        visible.push(marked(row, rank.empty ? "" : rank.suffix(keyOf2(group.id, model.id))));
+      }
+      const models = sorted(visible, group.id, rank);
+      if (models.length === group.models.length && models.every((m, i) => m === group.models[i])) groups.push(group);
+      else {
+        changed = true;
+        if (models.length) groups.push({ ...group, models });
+      }
+    }
+    return changed ? { ...catalog, groups } : catalog;
+  };
+}
+function createSelectorView(form) {
+  let lastList, lastPreferences, project2;
+  return {
+    subscribe: (listener) => form.subscribe(listener),
+    project(catalog, current) {
+      const value = form.getSnapshot()?.value;
+      const list = array(value?.[FIELD]);
+      if (lastList !== list || lastPreferences !== value?.preferences) {
+        project2 = makeProjection(value);
+        lastList = list;
+        lastPreferences = value?.preferences;
+      }
+      return project2(catalog, current);
+    }
+  };
+}
+function groupFamilies(entries, preferences2) {
+  const rank = ranking(preferences2);
+  if (!rank.empty) entries.sort((a, b) => rank.compare(a.key, b.key));
+  const families2 = /* @__PURE__ */ new Map();
+  for (const row of entries) {
+    const family = modelFamily(row.id, row.name);
+    if (!families2.has(family)) families2.set(family, []);
+    families2.get(family).push(row);
+  }
+  return [...families2].map(([family, rows]) => {
+    const labels2 = /* @__PURE__ */ new Set(), ambiguous2 = /* @__PURE__ */ new Set();
+    for (const { label: label2 } of rows) {
+      if (labels2.has(label2)) ambiguous2.add(label2);
+      labels2.add(label2);
+    }
+    for (const row of rows) if (ambiguous2.has(row.label)) row.label += ` (${row.provider} · ${row.id})`;
+    return { family, rows };
+  });
+}
+function familyChoices(snapshot, preferences2, accountName) {
+  const entries = [];
+  for (const group of snapshot.groups) {
+    const provider = group.id;
+    const label2 = provider === "deepseek-account" && accountName ? accountName : group.name || provider;
+    for (const model of group.models) {
+      const original = originals.get(model) ?? model;
+      entries.push({
+        key: keyOf2(provider, model.id),
+        provider,
+        id: model.id,
+        name: original.name,
+        label: `${label2} · ${model.name || model.id}`,
+        selected: matches(snapshot.current, provider, model.id)
+      });
+    }
+  }
+  return groupFamilies(entries, preferences2);
+}
+function familyOptions(options, snapshot, preferences2) {
+  if (!familyEnabled(preferences2) || !Array.isArray(options)) return options;
+  const lookup = /* @__PURE__ */ new Map();
+  for (const group of snapshot.groups) {
+    for (const model of group.models) {
+      const id2 = `${group.id}/${model.id}`;
+      if (lookup.has(id2)) return options;
+      lookup.set(id2, { provider: group.id, model });
+    }
+  }
+  const entries = [], failures = [];
+  for (const option of options) {
+    if (!option.group) {
+      failures.push(option);
+      continue;
+    }
+    const route = lookup.get(option.id);
+    if (!route || route.provider !== option.group.name) return options;
+    const { provider, model } = route;
+    const original = originals.get(model) ?? model;
+    entries.push({
+      option,
+      provider,
+      key: keyOf2(provider, model.id),
+      id: model.id,
+      name: original.name,
+      label: `${option.group.label || provider} · ${option.label}`
+    });
+  }
+  const result = [];
+  for (const { family, rows } of groupFamilies(entries, preferences2)) {
+    const group = { name: family, label: family };
+    for (const { option, label: label2 } of rows) result.push({ ...option, group, label: label2 });
+  }
+  return result.concat(failures);
+}
+
+// client-src/selector-picker.mjs
+var SLOT = "conversation.input.model.options";
+var NS2 = "the-model-list.selector";
+var DICT2 = {
+  zh: {
+    title: "按家族选模型",
+    search: "搜索模型、家族或提供商",
+    empty: "没有匹配的模型",
+    unavailable: "暂无可用模型",
+    failed: "无法切换模型，请重新打开菜单后重试。",
+    account: "DeepSeek 账号"
+  },
+  en: {
+    title: "Models by family",
+    search: "Search models, families or providers",
+    empty: "No matching models",
+    unavailable: "No models available",
+    failed: "Could not switch models. Reopen the menu and try again.",
+    account: "DeepSeek Account"
+  }
+};
+var CSS2 = `
+.mvp_family { min-height:0; display:flex; flex-direction:column; font-size:13px; }
+.mvp_family button { display:flex; align-items:center; gap:8px; min-height:32px; width:100%;
+  padding:5px 7px; border:0; border-radius:6px; font:inherit; color:inherit;
+  background:transparent; text-align:start; cursor:pointer; }
+.mvp_family button:disabled { color:var(--dsw-alias-label-dimmed); cursor:default; }
+.mvp_family button:focus-visible, .mvp_family button:not(:disabled):hover { background:var(--dsw-alias-interactive-bg-hover); }
+.mvp_family button span:first-child { flex:1; min-width:0; overflow-wrap:anywhere; white-space:normal; }
+.mvp_family input { min-width:0; width:100%; box-sizing:border-box; padding:6px 7px; background:transparent;
+  color:inherit; font:inherit; font-size:12px; border:1px solid var(--dsw-alias-border-l1); border-radius:6px; }
+.mvp_family_list { min-height:0; overflow:auto; overscroll-behavior:contain; max-height:min(176px,30dvh); }
+.mvp_family_hint { padding:5px 7px; font-size:12px; color:var(--dsw-alias-label-caption); }
+@media (pointer:coarse) { .mvp_family input { font-size:16px; } .mvp_family button { min-height:40px; } }
+`;
+function selectFamilyRoute(directory, row) {
+  const state = directory.store.getSnapshot();
+  if (state.pending || state.status === "selecting") return;
+  const group = state.groups.find((group2) => group2.id === row.provider);
+  const model = group?.models.find((model2) => model2.id === row.id);
+  if (!model) return;
+  if (state.current?.provider === group.id && state.current.model === model.id) return { ok: true };
+  return directory.select({ provider: group.id, model: model.id });
+}
+function component(React16, form) {
+  const h15 = React16.createElement;
+  function Choices({ picker, locked, reportFailure, dismiss, t, preferences: preferences2 }) {
+    const directory = picker.directory;
+    const snapshot = React16.useSyncExternalStore((fn) => directory.store.subscribe(fn), () => directory.store.getSnapshot());
+    const [open, expand] = React16.useState(true);
+    const [query, setQuery] = React16.useState("");
+    const toggle = React16.useRef(null);
+    const search = React16.useRef(null);
+    const list = React16.useRef(null);
+    const inFlight = React16.useRef(false);
+    const mounted = React16.useRef(false);
+    React16.useEffect(() => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
+      };
+    }, []);
+    React16.useEffect(() => {
+      if (open) {
+        if (!globalThis.matchMedia?.("(pointer: coarse)").matches) search.current?.focus();
+        list.current?.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest" });
+      }
+    }, [open]);
+    const families2 = React16.useMemo(() => open ? familyChoices(snapshot, preferences2, t("account")) : [], [open, snapshot, preferences2, t]);
+    const disabled = locked || Boolean(snapshot.pending) || snapshot.status === "selecting";
+    const term = query.trim().toLowerCase();
+    const sections = [];
+    const choose = async (row) => {
+      if (disabled || inFlight.current || !familyEnabled(form.getSnapshot()?.value?.preferences)) return;
+      inFlight.current = true;
+      try {
+        search.current?.focus({ preventScroll: true });
+        const result = picker.available() && await selectFamilyRoute(directory, row);
+        if (!mounted.current) return;
+        if (result?.ok) dismiss();
+        else reportFailure(result?.error?.message || t("failed"));
+      } catch {
+        if (mounted.current) reportFailure(t("failed"));
+      } finally {
+        inFlight.current = false;
+      }
+    };
+    for (const { family, rows } of families2) {
+      const visible = term ? rows.filter((row) => `${family} ${row.provider} ${row.label} ${row.id}`.toLowerCase().includes(term)) : rows;
+      if (!visible.length) continue;
+      sections.push(h15(
+        "div",
+        { key: family, role: "group", "aria-label": family },
+        h15("div", { className: "mvp_family_hint", "aria-hidden": true }, family),
+        visible.map((row) => {
+          const title = `${row.label} (${row.provider} / ${row.id})`;
+          return h15(
+            "button",
+            {
+              key: row.key,
+              type: "button",
+              role: "menuitemradio",
+              "aria-label": title,
+              "aria-checked": row.selected,
+              disabled,
+              title,
+              onClick: () => {
+                void choose(row);
+              }
+            },
+            h15("span", null, row.label),
+            row.selected ? h15("span", { "aria-hidden": true }, "✓") : null
+          );
+        })
+      ));
+    }
+    const close = () => {
+      expand(false);
+      setQuery("");
+      toggle.current?.focus();
+    };
+    const onKeyDown = (event) => {
+      if (!open) return;
+      if (event.nativeEvent?.isComposing) {
+        event.stopPropagation();
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      } else if (event.target === search.current && ["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const rows = list.current?.querySelectorAll("button:not(:disabled)");
+        if (!rows?.length) return;
+        if (event.key === "Enter" && term && rows.length === 1) rows[0].click();
+        else if (event.key === "Enter") (list.current.querySelector('[aria-checked="true"]') ?? rows[0]).focus();
+        else rows[event.key === "ArrowUp" ? rows.length - 1 : 0].focus();
+      }
+    };
+    return h15(
+      "div",
+      { className: "mvp_family", onKeyDown, "aria-busy": Boolean(snapshot.pending) },
+      h15("style", null, CSS2),
+      h15("button", {
+        type: "button",
+        role: "menuitem",
+        disabled,
+        ref: toggle,
+        "aria-expanded": open,
+        onClick: () => open ? close() : expand(true)
+      }, h15("span", null, t("title")), h15("span", { "aria-hidden": true }, open ? "⌃" : "⌄")),
+      open && h15("input", {
+        type: "search",
+        ref: search,
+        readOnly: disabled,
+        placeholder: t("search"),
+        "aria-label": t("search"),
+        value: query,
+        onChange: (event) => setQuery(event.target.value)
+      }),
+      open && h15("div", { ref: list, className: "mvp_family_list" }, sections.length ? sections : h15("div", { role: "status", className: "mvp_family_hint" }, t(term ? "empty" : "unavailable")))
+    );
+  }
+  return function FamilyPicker(props) {
+    const preferences2 = React16.useSyncExternalStore((fn) => form.subscribe(fn), () => form.getSnapshot()?.value?.preferences);
+    return familyEnabled(preferences2) && props.picker ? h15(Choices, { ...props, preferences: preferences2 }) : null;
+  };
+}
+function installFamilyPicker(scope, form) {
+  const { slots, locale, sessions, modelDirectories } = scope;
+  scope.effect(() => locale.register(NS2, DICT2), "the-model-list: family picker dictionary");
+  slots.inject(SLOT, () => slots.register({
+    name: SLOT,
+    id: NS2,
+    locale: NS2,
+    inject: (sessionId) => {
+      try {
+        if (sessions.subagentAddress(sessionId) !== void 0) return { picker: null };
+        const directory = modelDirectories.directoryFor(sessionId);
+        return { picker: { directory, available: () => sessions.subagentAddress(sessionId) === void 0 && modelDirectories.directoryFor(sessionId) === directory } };
+      } catch {
+        return { picker: null };
+      }
+    }
+  }, component(require("react"), form)));
+}
+
+// client-src/composer-filter.mjs
+function replaceMethod(target, name, wrapper) {
+  const original = Object.getOwnPropertyDescriptor(target, name);
+  Object.defineProperty(target, name, {
+    configurable: original?.configurable ?? true,
+    enumerable: original?.enumerable ?? false,
+    writable: original && "writable" in original ? original.writable : true,
+    value: wrapper
+  });
+  return () => {
+    if (Object.getOwnPropertyDescriptor(target, name)?.value !== wrapper) return;
+    if (original) Object.defineProperty(target, name, original);
+    else delete target[name];
+  };
+}
+function patchDirectoryStore(store, form, view = createSelectorView(form)) {
+  const readBase = store.getSnapshot.bind(store);
+  const publishBase = typeof store.set === "function" ? store.set.bind(store) : null;
+  let active2 = true;
+  let snapshot = readBase();
+  let published = snapshot;
+  let lastBase, lastList, lastPreferences;
+  const current = () => {
+    const baseSnapshot = readBase();
+    if (!active2) return baseSnapshot;
+    const value = form.getSnapshot()?.value;
+    const list = value?.[FIELD];
+    const preferences2 = value?.preferences;
+    if (baseSnapshot === lastBase && list === lastList && preferences2 === lastPreferences) return snapshot;
+    const next = view.project(baseSnapshot);
+    const sameGroups = baseSnapshot === lastBase && next !== baseSnapshot && snapshot !== baseSnapshot && next.groups.length === snapshot.groups.length && next.groups.every((group, index) => {
+      const prior = snapshot.groups[index];
+      return group === prior || group.id === prior.id && group.models.length === prior.models.length && group.models.every((model, modelIndex) => model === prior.models[modelIndex]);
+    });
+    lastBase = baseSnapshot;
+    lastList = list;
+    lastPreferences = preferences2;
+    if (!sameGroups) snapshot = next;
+    return snapshot;
+  };
+  const restoreSnapshot = replaceMethod(store, "getSnapshot", current);
+  const notify = () => {
+    if (publishBase) publishBase({ ...readBase() });
+  };
+  return {
+    emit() {
+      if (published === current()) return;
+      notify();
+      published = current();
+    },
+    restore({ notifyReaders = true } = {}) {
+      if (!active2) return;
+      const changed = current() !== readBase();
+      active2 = false;
+      restoreSnapshot();
+      if (changed && notifyReaders) notify();
+      snapshot = published = lastBase = lastList = lastPreferences = null;
+    }
+  };
+}
+function patchModelCommand(scope, form) {
+  const contributions = scope.commandUi?.live?.contributions;
+  if (!(contributions instanceof Map)) return;
+  let active2 = true;
+  let attached, restore;
+  const attach = () => {
+    if (!active2) return;
+    const command = contributions.get("model");
+    const ui = command?.ui;
+    if (ui === attached) return;
+    restore?.();
+    restore = attached = void 0;
+    if (command?.name !== "model" || ui?.kind !== "popupSelect" || ui.searchMode !== "fuzzy-label" || typeof ui.options !== "function" || typeof ui.onSelect !== "function") return;
+    const original = ui.options;
+    try {
+      restore = replaceMethod(ui, "options", function(...args) {
+        const result = original.apply(this, args);
+        if (!active2 || attached !== ui || !familyEnabled(form.getSnapshot()?.value?.preferences)) return result;
+        return Promise.resolve(result).then((options) => {
+          if (!active2 || attached !== ui || args[1]?.aborted) return options;
+          try {
+            const preferences2 = form.getSnapshot()?.value?.preferences;
+            if (!familyEnabled(preferences2)) return options;
+            const snapshot = scope.modelDirectories.directoryFor(args[0].sessionId).store.getSnapshot();
+            return familyOptions(options, snapshot, preferences2);
+          } catch {
+            return options;
+          }
+        });
+      });
+      attached = ui;
+    } catch {
+    }
+  };
+  attach();
+  void Promise.resolve().then(attach);
+  const unsubscribe = form.subscribe(attach);
+  return () => {
+    active2 = false;
+    unsubscribe();
+    restore?.();
+    attached = void 0;
+  };
+}
+function installComposerFilter(scope, form) {
+  const models = scope.modelDirectories;
+  const original = models.directoryFor;
+  if (typeof original !== "function") return;
+  const view = createSelectorView(form);
+  scope.effect(() => {
+    let active2 = true;
+    const records = /* @__PURE__ */ new Map();
+    const ensure = (directory) => {
+      const store = directory?.store;
+      if (!active2 || !store || records.has(store)) return directory;
+      let record2;
+      try {
+        record2 = patchDirectoryStore(store, form, view);
+        let restoreDispose;
+        const stop = (notifyReaders) => {
+          if (!records.delete(store)) return;
+          clientTrace("composer", "detach", { count: records.size });
+          restoreDispose?.();
+          record2.restore({ notifyReaders });
+        };
+        const dispose = directory.dispose;
+        if (typeof dispose !== "function") throw new Error("Directory has no scope disposer");
+        restoreDispose = replaceMethod(directory, "dispose", function(...args) {
+          stop(false);
+          return dispose.apply(this, args);
+        });
+        records.set(store, { emit: record2.emit, stop });
+        clientTrace("composer", "attach", { count: records.size });
+        record2.emit();
+      } catch {
+        const installed = records.get(store);
+        if (installed) installed.stop(false);
+        else record2?.restore({ notifyReaders: false });
+      }
+      return directory;
+    };
+    let restoreResolver;
+    try {
+      restoreResolver = replaceMethod(models, "directoryFor", function(...args) {
+        return ensure(original.apply(this, args));
+      });
+    } catch {
+      return;
+    }
+    const live = models.live?.directories?.values;
+    if (live instanceof Set) for (const directory of live) ensure(directory);
+    const stopForm = form.subscribe(() => {
+      for (const record2 of records.values()) record2.emit();
+    });
+    return () => {
+      active2 = false;
+      restoreResolver();
+      stopForm();
+      for (const record2 of records.values()) record2.stop(true);
+    };
+  }, "the-model-list: filtered model directory");
+  try {
+    scope.provide?.("modelListSelectors", view);
+  } catch {
+  }
+  scope.inject?.(["commandUi", "sessions", "remote", "remote.session"], (child) => {
+    child.effect(() => patchModelCommand(child, form), "the-model-list: /model family headings");
+  });
+  scope.inject?.(["slots", "locale", "sessions", "remote", "remote.session"], (child) => {
+    installFamilyPicker(child, form);
+  });
 }
 
 // client-src/tags.mjs
@@ -3699,8 +4726,8 @@ function tagClassOf(tag2) {
 }
 
 // client-src/settings-rows.mjs
-var React2 = require("react");
-var h2 = React2.createElement;
+var React4 = require("react");
+var h4 = React4.createElement;
 function evidenceUrls(fact) {
   const urls = /* @__PURE__ */ new Set();
   for (const text of Array.isArray(fact?.urls) ? fact.urls.slice(0, 4) : []) {
@@ -3715,42 +4742,42 @@ function evidenceUrls(fact) {
 }
 function ModelRowsFacts({ model, t, onClose }) {
   const tags = capabilityTags(model, t);
-  return h2(
+  return h4(
     "div",
     { className: "mvp_facts" },
-    h2("ul", null, tags.map((tag2) => {
+    h4("ul", null, tags.map((tag2) => {
       const urls = evidenceUrls(model.fieldEvidence?.[tag2.evidenceField]);
-      return h2(
+      return h4(
         "li",
         { key: tag2.key },
-        h2("strong", null, tag2.label),
+        h4("strong", null, tag2.label),
         tag2.title ? " — " + tag2.title : "",
-        urls.length ? h2("div", { className: "mvp_sourcesLinks" }, urls.map((url) => h2("a", { key: url, href: url, target: "_blank", rel: "noopener noreferrer", referrerPolicy: "no-referrer" }, url))) : null
+        urls.length ? h4("div", { className: "mvp_sourcesLinks" }, urls.map((url) => h4("a", { key: url, href: url, target: "_blank", rel: "noopener noreferrer", referrerPolicy: "no-referrer" }, url))) : null
       );
     })),
-    h2("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: onClose }, t("row.closeFacts"))
+    h4("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: onClose }, t("row.closeFacts"))
   );
 }
-function modelRow({ model, group, provider, folded = false, onFold, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t }) {
+function modelRow({ order, model, group, provider, folded = false, onFold, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t }) {
   const label2 = model.name || model.id;
   const accessibleName = provider ? `${provider} / ${model.id}` : label2;
   const meta = provider ? model.id : model.name && model.id !== model.name ? model.id : null;
   const tags = folded ? [] : capabilityTags(model, t);
   const kind = kindOf(model);
   const tinted = ["image", "video", "embedding", "rerank", "audio", "classifier", "translation", "decision"].includes(kind);
-  return h2(
+  return h4(
     "div",
     { key: "row:" + rowId, className: "mvp_modelBlock" },
-    h2(
+    h4(
       "div",
-      { className: "mvp_row" + (isGenerationKind(kind) ? " mvp_row--gen" : "") + (shown ? "" : " mvp_row--off") + (tinted ? " mvp_row--kind-" + kind : "") },
-      h2(
+      { ...order?.props, className: "mvp_row" + (isGenerationKind(kind) ? " mvp_row--gen" : "") + (shown ? "" : " mvp_row--off") + (tinted ? " mvp_row--kind-" + kind : "") },
+      h4(
         "div",
         { className: "mvp_rowText" },
-        h2(
+        h4(
           "div",
           { className: "mvp_rowHead" },
-          provider ? h2(
+          provider ? h4(
             "button",
             {
               type: "button",
@@ -3760,17 +4787,17 @@ function modelRow({ model, group, provider, folded = false, onFold, rowId, shown
               "aria-label": t(folded ? "group.expandNamed" : "group.collapseNamed", { name: accessibleName }),
               "aria-expanded": !folded
             },
-            h2("span", { className: "mvp_chevron", "aria-hidden": true }, folded ? "▸" : "▾"),
-            h2("span", { className: folded ? "mvp_groupCount" : "mvp_rowTitle" }, provider)
-          ) : h2("span", { className: "mvp_rowTitle", title: label2 }, label2),
-          meta ? h2("span", { className: "mvp_rowMeta", title: meta }, meta) : null,
-          !folded && !shown ? h2("span", { className: "mvp_visibilityLabel" }, t("page.visibility.disabled")) : null
+            h4("span", { className: "mvp_chevron", "aria-hidden": true }, folded ? "▸" : "▾"),
+            h4("span", { className: folded ? "mvp_groupCount" : "mvp_rowTitle" }, provider)
+          ) : h4("span", { className: "mvp_rowTitle", title: label2 }, label2),
+          meta ? h4("span", { className: "mvp_rowMeta", title: meta }, meta) : null,
+          !folded && !shown ? h4("span", { className: "mvp_visibilityLabel" }, t("page.visibility.disabled")) : null
         ),
-        !folded && h2(
+        !folded && h4(
           "div",
           { className: "mvp_tags" },
-          tags.map((tag2) => h2("span", { key: tag2.key, className: tagClassOf(tag2), title: tag2.title || void 0 }, tag2.label)),
-          h2("button", {
+          tags.map((tag2) => h4("span", { key: tag2.key, className: tagClassOf(tag2), title: tag2.title || void 0 }, tag2.label)),
+          h4("button", {
             type: "button",
             className: "mvp_factsButton",
             "aria-label": t("row.factsNamed", { name: accessibleName }),
@@ -3779,10 +4806,11 @@ function modelRow({ model, group, provider, folded = false, onFold, rowId, shown
           }, t("row.facts"))
         )
       ),
-      !folded && h2(
+      !folded && h4(
         "div",
         { className: "mvp_rowActions" },
-        exposeEditor ? h2("button", {
+        order?.controls,
+        exposeEditor ? h4("button", {
           type: "button",
           className: "mvp_button mvp_editButton",
           ref: isEditing ? editRef : void 0,
@@ -3793,7 +4821,7 @@ function modelRow({ model, group, provider, folded = false, onFold, rowId, shown
           disabled: editDisabled || !canOpenEditor && !isEditing,
           onClick: edit
         }, t("row.edit")) : null,
-        h2("button", {
+        h4("button", {
           type: "button",
           role: "switch",
           className: "mvp_switch",
@@ -3801,22 +4829,22 @@ function modelRow({ model, group, provider, folded = false, onFold, rowId, shown
           disabled,
           "aria-label": t("row.visibilityNamed", { provider: provider || group.name || group.id, name: provider ? model.id : label2 }),
           onClick: toggle
-        }, h2("span", { className: "mvp_thumb" }))
+        }, h4("span", { className: "mvp_thumb" }))
       )
     ),
-    facts ? h2(ModelRowsFacts, { model, t, onClose: () => showFacts(false) }) : null
+    facts ? h4(ModelRowsFacts, { model, t, onClose: () => showFacts(false) }) : null
   );
 }
 
 // client-src/settings-confirm.mjs
-var React3 = require("react");
-var h3 = React3.createElement;
+var React5 = require("react");
+var h5 = React5.createElement;
 function SettingsConfirm({ title, description, changed, confirmLabel, cancelLabel, onCancel, onConfirm, targets, targetLabel, disabled }) {
-  const dialog = React3.useRef(null);
-  const cancel = React3.useRef(null);
-  const headingId = React3.useId();
-  const descId = React3.useId();
-  React3.useEffect(() => {
+  const dialog = React5.useRef(null);
+  const cancel = React5.useRef(null);
+  const headingId = React5.useId();
+  const descId = React5.useId();
+  React5.useEffect(() => {
     const node = dialog.current;
     if (!node) return;
     if (!node.open) node.showModal();
@@ -3825,7 +4853,7 @@ function SettingsConfirm({ title, description, changed, confirmLabel, cancelLabe
       if (node.open) node.close();
     };
   }, []);
-  return h3(
+  return h5(
     "dialog",
     {
       className: "mvp_dialog",
@@ -3837,26 +4865,26 @@ function SettingsConfirm({ title, description, changed, confirmLabel, cancelLabe
         onCancel();
       }
     },
-    h3("h3", { className: "mvp_dialogTitle", id: headingId }, title),
-    h3("p", { id: descId }, description),
-    targets?.length > 0 ? h3(
+    h5("h3", { className: "mvp_dialogTitle", id: headingId }, title),
+    h5("p", { id: descId }, description),
+    targets?.length > 0 ? h5(
       "details",
       { className: "mvp_details" },
-      h3("summary", null, targetLabel),
-      h3("ul", { className: "mvp_targetList" }, targets.map(({ provider, model }) => h3("li", { key: JSON.stringify([provider, model]) }, provider + " / " + model)))
+      h5("summary", null, targetLabel),
+      h5("ul", { className: "mvp_targetList" }, targets.map(({ provider, model }) => h5("li", { key: JSON.stringify([provider, model]) }, provider + " / " + model)))
     ) : null,
-    changed ? h3("p", { className: "mvp_editorError", role: "alert" }, changed) : null,
-    h3(
+    changed ? h5("p", { className: "mvp_editorError", role: "alert" }, changed) : null,
+    h5(
       "div",
       { className: "mvp_editorActions" },
-      h3("button", { type: "button", className: "mvp_button", ref: cancel, onClick: onCancel }, cancelLabel),
-      h3("button", { type: "button", className: "mvp_button mvp_button--accent", disabled: disabled || Boolean(changed), onClick: onConfirm }, confirmLabel)
+      h5("button", { type: "button", className: "mvp_button", ref: cancel, onClick: onCancel }, cancelLabel),
+      h5("button", { type: "button", className: "mvp_button mvp_button--accent", disabled: disabled || Boolean(changed), onClick: onConfirm }, confirmLabel)
     )
   );
 }
 
 // client-src/hooks.mjs
-var React4 = require("react");
+var React6 = require("react");
 function subscribeOf(source) {
   return (fn) => source.subscribe(fn);
 }
@@ -3864,19 +4892,19 @@ function snapshotOf2(source) {
   return () => source.getSnapshot();
 }
 function useSource(source) {
-  const subscribe = React4.useCallback(subscribeOf(source), [source]);
-  const getSnapshot = React4.useCallback(snapshotOf2(source), [source]);
-  return React4.useSyncExternalStore(subscribe, getSnapshot);
+  const subscribe = React6.useCallback(subscribeOf(source), [source]);
+  const getSnapshot = React6.useCallback(snapshotOf2(source), [source]);
+  return React6.useSyncExternalStore(subscribe, getSnapshot);
 }
 function useHidden(form) {
   const snapshot = useSource(form);
-  const hidden = React4.useMemo(() => hiddenSetOf(snapshot), [snapshot]);
+  const hidden = React6.useMemo(() => hiddenSetOf(snapshot), [snapshot]);
   return { hidden, snapshot };
 }
 
 // client-src/model-export.mjs
-var React5 = require("react");
-var h4 = React5.createElement;
+var React7 = require("react");
+var h6 = React7.createElement;
 async function download(signal, save) {
   const response = await fetch(API + "/export?type=models", {
     headers: { accept: "text/csv" },
@@ -3917,11 +4945,11 @@ async function boundedDownload(controller, save) {
   }
 }
 function ModelCsvExport({ catalog, epoch, t }) {
-  const [pending, setPending] = React5.useState(false);
-  const [error, setError] = React5.useState(null);
-  const active2 = React5.useRef(null);
-  const link = React5.useRef(null);
-  React5.useEffect(() => () => {
+  const [pending, setPending] = React7.useState(false);
+  const [error, setError] = React7.useState(null);
+  const active2 = React7.useRef(null);
+  const link = React7.useRef(null);
+  React7.useEffect(() => () => {
     active2.current?.cancel();
   }, []);
   const start = () => {
@@ -3965,34 +4993,34 @@ function ModelCsvExport({ catalog, epoch, t }) {
       setPending(false);
     });
   };
-  return h4(
-    React5.Fragment,
+  return h6(
+    React7.Fragment,
     null,
-    h4("a", { hidden: true, ref: link, rel: "noopener" }),
-    h4("button", {
+    h6("a", { hidden: true, ref: link, rel: "noopener" }),
+    h6("button", {
       type: "button",
       className: "mvp_button",
       disabled: pending,
       title: t("export.modelsTitle"),
       onClick: start
     }, t("export.models")),
-    h4("span", { className: "mvp_exportStatus", role: "status" }, pending ? t("export.preparing") : ""),
-    error ? h4("span", { className: "mvp_exportStatus", role: "alert" }, t("export.failed", { message: error })) : null
+    h6("span", { className: "mvp_exportStatus", role: "status" }, pending ? t("export.preparing") : ""),
+    error ? h6("span", { className: "mvp_exportStatus", role: "alert" }, t("export.failed", { message: error })) : null
   );
 }
 
 // client-src/checker-preview.mjs
-var React6 = require("react");
-var h5 = React6.createElement;
+var React8 = require("react");
+var h7 = React8.createElement;
 var PAGE = 20;
 var positive = (value) => Number.isSafeInteger(value) && value > 0;
 var choices = (values) => Array.isArray(values) ? [...new Set(values.filter((id2) => typeof id2 === "string" && id2))] : [];
 function useBulkDialog(visible) {
-  const dialog = React6.useRef(null);
-  const heading = React6.useRef(null);
-  const titleId = React6.useId();
-  const descriptionId = React6.useId();
-  React6.useEffect(() => {
+  const dialog = React8.useRef(null);
+  const heading = React8.useRef(null);
+  const titleId = React8.useId();
+  const descriptionId = React8.useId();
+  React8.useEffect(() => {
     const node = dialog.current;
     if (!visible || !node) return;
     const previous = node.ownerDocument.activeElement;
@@ -4043,27 +5071,27 @@ function selection(items) {
   });
 }
 function BulkPreview({ t, rows, overwrite, visible, pending, onApply, onCancel, onLater }) {
-  const [items, setItems] = React6.useState(() => editableRows(rows));
-  const [limit, setLimit] = React6.useState(PAGE);
+  const [items, setItems] = React8.useState(() => editableRows(rows));
+  const [limit2, setLimit] = React8.useState(PAGE);
   const { dialog, heading, titleId, descriptionId } = useBulkDialog(visible);
   if (!visible) return null;
   const selected = selection(items);
   const invalid = items.some(invalidContext);
   const disabled = pending || !selected.length || invalid;
   const selectAll = (selected2) => setItems((previous) => previous.map((item) => ({ ...item, selected: selected2 })));
-  const check = (label2, checked, change, locked = false) => h5(
+  const check = (label2, checked, change, locked = false) => h7(
     "label",
     { className: "mvp_check" },
-    h5("input", { type: "checkbox", checked, disabled: pending || locked, onChange: (event) => change(event.target.checked) }),
+    h7("input", { type: "checkbox", checked, disabled: pending || locked, onChange: (event) => change(event.target.checked) }),
     label2
   );
   const entry = (item, index) => {
     const { row, selected: selected2 } = item;
     const change = (patch) => setItems((previous) => previous.map((old, i) => i === index ? { ...old, ...patch } : old));
-    const chips = (field, label2) => h5("div", { className: "mvp_chips" }, choices(row[field]).map((id2) => {
+    const chips = (field, label2) => h7("div", { className: "mvp_chips" }, choices(row[field]).map((id2) => {
       const pressed = item[field].includes(id2);
       const required = field === "input" ? id2 === "text" : id2 === row.requiredEffort;
-      return h5("button", {
+      return h7("button", {
         type: "button",
         key: id2,
         className: "mvp_chip",
@@ -4076,37 +5104,37 @@ function BulkPreview({ t, rows, overwrite, visible, pending, onApply, onCancel, 
       }, label2(id2, t));
     }));
     const info = [row.alias && row.matchedId ? t("bulk.aliasMatch", { id: row.matchedId }) : null, row.source].filter(Boolean);
-    return h5(
+    return h7(
       "li",
       { key: JSON.stringify([row.provider, row.model]), className: "mvp_planItem" },
-      h5(
+      h7(
         "div",
         { className: "mvp_planTitle" },
         check(`${row.provider} / ${row.model}`, selected2, (value) => change({ selected: value })),
-        info.length ? h5("span", { className: "mvp_bulkMeta" }, info.join(" · ")) : null
+        info.length ? h7("span", { className: "mvp_bulkMeta" }, info.join(" · ")) : null
       ),
-      selected2 ? h5(
+      selected2 ? h7(
         "fieldset",
         { className: "mvp_planFields", disabled: pending, "aria-label": `${row.provider} / ${row.model}` },
-        item.input.includes("text") ? h5(
+        item.input.includes("text") ? h7(
           "div",
           { className: "mvp_planField" },
           check(t("override.input"), item.useInput, (useInput) => change({ useInput })),
           chips("input", modalityLabel)
         ) : null,
-        row.additions?.length ? h5(
+        row.additions?.length ? h7(
           "div",
           { className: "mvp_planField" },
           check(t("override.efforts"), item.additions.length > 0, (on) => change({ additions: on ? choices(row.additions) : [] })),
           chips("additions", effortLabel),
-          row.requiredEffort ? h5("span", { className: "mvp_bulkMeta" }, t("bulk.defaultRequired")) : null
+          row.requiredEffort ? h7("span", { className: "mvp_bulkMeta" }, t("bulk.defaultRequired")) : null
         ) : null,
         row.disableReasoning === true ? check(t("bulk.disableReasoning"), item.disableReasoning, (disableReasoning) => change({ disableReasoning })) : null,
-        positive(row.contextWindow) ? h5(
+        positive(row.contextWindow) ? h7(
           "div",
           { className: "mvp_planField" },
           check(t("override.context"), item.useContext, (useContext) => change({ useContext })),
-          h5("input", {
+          h7("input", {
             type: "number",
             className: "mvp_number",
             value: item.context,
@@ -4118,12 +5146,12 @@ function BulkPreview({ t, rows, overwrite, visible, pending, onApply, onCancel, 
             placeholder: String(row.contextWindow),
             onChange: (event) => change({ context: event.target.value })
           }),
-          invalidContext(item) ? h5("span", { className: "mvp_editorError" }, t("override.contextInvalid")) : null
+          invalidContext(item) ? h7("span", { className: "mvp_editorError" }, t("override.contextInvalid")) : null
         ) : null
       ) : null
     );
   };
-  return h5(
+  return h7(
     "dialog",
     {
       ref: dialog,
@@ -4135,32 +5163,32 @@ function BulkPreview({ t, rows, overwrite, visible, pending, onApply, onCancel, 
         if (!pending) onLater();
       }
     },
-    h5("h3", { className: "mvp_dialogTitle", id: titleId, tabIndex: -1, ref: heading }, t("bulk.reviewTitle")),
-    h5("p", { id: descriptionId }, t(overwrite ? "bulk.reviewReplace" : "bulk.reviewHint")),
-    h5(
+    h7("h3", { className: "mvp_dialogTitle", id: titleId, tabIndex: -1, ref: heading }, t("bulk.reviewTitle")),
+    h7("p", { id: descriptionId }, t(overwrite ? "bulk.reviewReplace" : "bulk.reviewHint")),
+    h7(
       "div",
       { className: "mvp_planBar" },
-      h5("span", { role: "status" }, t("bulk.selected", { selected: selected.length, total: items.length })),
-      h5("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: pending, onClick: () => selectAll(true) }, t("bulk.selectAll")),
-      h5("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: pending, onClick: () => selectAll(false) }, t("bulk.clearAll"))
+      h7("span", { role: "status" }, t("bulk.selected", { selected: selected.length, total: items.length })),
+      h7("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: pending, onClick: () => selectAll(true) }, t("bulk.selectAll")),
+      h7("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: pending, onClick: () => selectAll(false) }, t("bulk.clearAll"))
     ),
-    items.length > limit ? h5("small", { role: "status", className: "mvp_checkerNote" }, t("bulk.reviewRange", { shown: limit, total: items.length })) : null,
-    h5(
+    items.length > limit2 ? h7("small", { role: "status", className: "mvp_checkerNote" }, t("bulk.reviewRange", { shown: limit2, total: items.length })) : null,
+    h7(
       "ol",
       { className: "mvp_planList", tabIndex: 0, "aria-label": t("bulk.reviewTitle") },
-      items.slice(0, limit).map(entry),
-      limit < items.length ? h5("li", null, h5("button", {
+      items.slice(0, limit2).map(entry),
+      limit2 < items.length ? h7("li", null, h7("button", {
         type: "button",
         className: "mvp_button",
-        onClick: () => setLimit(limit + PAGE)
-      }, t("bulk.listMore", { count: Math.min(PAGE, items.length - limit) }))) : null
+        onClick: () => setLimit(limit2 + PAGE)
+      }, t("bulk.listMore", { count: Math.min(PAGE, items.length - limit2) }))) : null
     ),
-    h5(
+    h7(
       "div",
       { className: "mvp_editorActions" },
-      h5("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: pending, onClick: onLater }, t("bulk.reviewLater")),
-      h5("button", { type: "button", className: "mvp_button", disabled: pending, onClick: onCancel }, t("bulk.discard")),
-      h5("button", {
+      h7("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: pending, onClick: onLater }, t("bulk.reviewLater")),
+      h7("button", { type: "button", className: "mvp_button", disabled: pending, onClick: onCancel }, t("bulk.discard")),
+      h7("button", {
         type: "button",
         className: "mvp_button mvp_button--accent",
         disabled,
@@ -4173,8 +5201,8 @@ function BulkPreview({ t, rows, overwrite, visible, pending, onApply, onCancel, 
 }
 
 // client-src/checker-bulk.mjs
-var React7 = require("react");
-var h6 = React7.createElement;
+var React9 = require("react");
+var h8 = React9.createElement;
 var outcomes = ["pending", "written", "skipped", "failed"];
 var PAGE2 = 40;
 var failText = (e) => String(e?.message ?? e);
@@ -4198,19 +5226,19 @@ function labels(values, key, param, t, prefix) {
   return names.length ? t(key, { [param]: names.join(" / ") }) : null;
 }
 function BulkRows({ rows, t }) {
-  const [limit, setLimit] = React7.useState(PAGE2);
-  const [open, setOpen] = React7.useState(false);
+  const [limit2, setLimit] = React9.useState(PAGE2);
+  const [open, setOpen] = React9.useState(false);
   if (!Array.isArray(rows) || !rows.length) return null;
   const label2 = t("bulk.receiptList", { count: rows.length });
-  return h6(
+  return h8(
     "details",
     {
       className: "mvp_checkerDetails mvp_bulkItems",
       open,
       onToggle: (event) => setOpen(event.currentTarget.open)
     },
-    h6("summary", null, label2),
-    open ? h6("ol", { tabIndex: 0, "aria-label": label2 }, rows.slice(0, limit).map((row) => {
+    h8("summary", null, label2),
+    open ? h8("ol", { tabIndex: 0, "aria-label": label2 }, rows.slice(0, limit2).map((row) => {
       const unknown = unverifiedWrite(row);
       const written = row.status === "written", pending = row.status === "pending";
       const detail = [
@@ -4233,22 +5261,22 @@ function BulkRows({ rows, t }) {
         typeof row.source === "string" && row.source ? t("bulk.source", { source: row.source }) : null,
         row.alias === true && typeof row.matchedId === "string" && row.matchedId ? t("bulk.aliasMatch", { id: row.matchedId }) : null
       ];
-      return h6(
+      return h8(
         "li",
         { key: JSON.stringify([row.provider, row.model]) },
-        h6("div", { className: "mvp_bulkKey" }, t("bulk.provider", { id: row.provider }), " · ", t("bulk.model", { id: row.model })),
-        h6("div", { className: "mvp_bulkMeta" }, detail.filter(Boolean).join(" · "))
+        h8("div", { className: "mvp_bulkKey" }, t("bulk.provider", { id: row.provider }), " · ", t("bulk.model", { id: row.model })),
+        h8("div", { className: "mvp_bulkMeta" }, detail.filter(Boolean).join(" · "))
       );
     })) : null,
-    open && limit < rows.length ? h6(
+    open && limit2 < rows.length ? h8(
       "div",
       null,
-      h6("span", null, t("bulk.listPosition", { shown: limit, total: rows.length })),
+      h8("span", null, t("bulk.listPosition", { shown: limit2, total: rows.length })),
       " ",
-      h6(
+      h8(
         "button",
-        { type: "button", className: "mvp_button", onClick: () => setLimit(limit + PAGE2) },
-        t("bulk.listMore", { count: Math.min(PAGE2, rows.length - limit) })
+        { type: "button", className: "mvp_button", onClick: () => setLimit(limit2 + PAGE2) },
+        t("bulk.listMore", { count: Math.min(PAGE2, rows.length - limit2) })
       )
     ) : null
   );
@@ -4267,17 +5295,17 @@ function bulkPolicy(state, advertised) {
 }
 function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false, active: active2 = true }) {
   const state = useSource(api);
-  const [error, setError] = React7.useState(null);
-  const [submitting, setSubmitting] = React7.useState(null);
-  const [confirm, setConfirm] = React7.useState(null);
-  const [later, setLater] = React7.useState(null);
-  const [options, setOptions] = React7.useState(null);
-  const action = React7.useRef(null);
-  const hint = React7.useId();
-  const modeHint = React7.useId();
+  const [error, setError] = React9.useState(null);
+  const [submitting, setSubmitting] = React9.useState(null);
+  const [confirm, setConfirm] = React9.useState(null);
+  const [later, setLater] = React9.useState(null);
+  const [options, setOptions] = React9.useState(null);
+  const action = React9.useRef(null);
+  const hint = React9.useId();
+  const modeHint = React9.useId();
   const value = state.snapshot, enabled = value?.enabled === true;
   const mayBeEnabled = state.mayBeEnabled === true && !enabled;
-  React7.useEffect(() => () => {
+  React9.useEffect(() => () => {
     action.current = null;
   }, [api]);
   const epoch = state.epoch;
@@ -4287,13 +5315,13 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
   const draft = options?.epoch === epoch ? options : null;
   const preview = modern && (enabled ? value.preview : draft?.preview ?? value.preview);
   const overwrite = modern && (enabled ? value.overwrite : fullScan && draft?.overwrite === true);
-  React7.useEffect(() => {
+  React9.useEffect(() => {
     if (!fullScan || enabled) setOptions((old) => old?.overwrite ? { ...old, overwrite: false } : old);
   }, [fullScan, enabled]);
   const pending = Boolean(submitting && submitting.epoch === epoch || state.pending);
   const locked = pending || !value || !enabled && (!canEnable || busy || mayBeEnabled || value.running || state.status !== "ready");
   const confirming = Boolean(active2 && confirm && confirm.epoch === epoch && !locked && !enabled && !previewId && confirm.preview === preview && confirm.overwrite === overwrite && confirm.modern === modern);
-  React7.useEffect(() => {
+  React9.useEffect(() => {
     if (confirm && !confirming) setConfirm(null);
   }, [confirm, confirming]);
   const { dialog, heading, titleId, descriptionId } = useBulkDialog(confirming);
@@ -4333,45 +5361,45 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
   const ownError = error?.epoch === epoch ? error.message : null;
   const counts = value?.counts;
   const unverified = value?.rows?.filter(unverifiedWrite).length ?? 0;
-  const toggle = (key, checked, disabled, describe, click) => h6(
+  const toggle = (key, checked, disabled, describe2, click) => h8(
     "button",
     {
       type: "button",
       role: "switch",
       className: "mvp_bulkToggle",
       "aria-checked": checked,
-      "aria-describedby": describe,
+      "aria-describedby": describe2,
       "aria-disabled": disabled,
       onClick: () => {
         if (!disabled && active2 && api.getSnapshot().epoch === epoch) click();
       }
     },
-    h6("span", { className: "mvp_switch", "aria-hidden": true, "aria-checked": checked }, h6("span", { className: "mvp_thumb" })),
-    h6("span", { className: "mvp_applyTitle" }, t(key))
+    h8("span", { className: "mvp_switch", "aria-hidden": true, "aria-checked": checked }, h8("span", { className: "mvp_thumb" })),
+    h8("span", { className: "mvp_applyTitle" }, t(key))
   );
   const canReview = state.status === "ready" && enabled && !value.running;
   const change = (patch) => setOptions({ epoch, preview, overwrite, ...patch });
   const reviewOpen = Boolean(active2 && ticket && later !== ticket && canReview);
-  return h6(
+  return h8(
     "section",
     { className: "mvp_bulkSection", "aria-label": t("bulk.title") },
-    h6(
+    h8(
       "div",
       { className: "mvp_applyRow" },
       value && !mayBeEnabled ? toggle("bulk.title", enabled, locked, hint, () => {
         if (enabled) void send("disable");
         else setConfirm({ epoch, preview, overwrite, modern });
-      }) : h6("span", { className: "mvp_applyTitle" }, t("bulk.title")),
+      }) : h8("span", { className: "mvp_applyTitle" }, t("bulk.title")),
       modern && !mayBeEnabled ? toggle("bulk.preview", preview, locked || enabled, modeHint, () => change({ preview: !preview })) : null,
       modern && !mayBeEnabled ? toggle("bulk.overwrite", overwrite, locked || enabled || !fullScan, modeHint, () => change({ overwrite: !overwrite })) : null
     ),
-    h6("div", { id: hint, className: "mvp_applyHint", role: "status" }, t(pending ? "bulk.submitting" : state.error || mayBeEnabled ? "bulk.unconfirmed" : !value ? "bulk.unknown" : enabled ? overwrite ? "bulk.waitFull" : preview ? "bulk.reviewOn" : "bulk.onHint" : value.running ? "bulk.draining" : !canEnable ? "bulk.unavailable" : busy ? "bulk.busy" : "bulk.offHint")),
-    modern && !mayBeEnabled ? h6(
+    h8("div", { id: hint, className: "mvp_applyHint", role: "status" }, t(pending ? "bulk.submitting" : state.error || mayBeEnabled ? "bulk.unconfirmed" : !value ? "bulk.unknown" : enabled ? overwrite ? "bulk.waitFull" : preview ? "bulk.reviewOn" : "bulk.onHint" : value.running ? "bulk.draining" : !canEnable ? "bulk.unavailable" : busy ? "bulk.busy" : "bulk.offHint")),
+    modern && !mayBeEnabled ? h8(
       "div",
       { className: "mvp_applyHint", id: modeHint },
       t(enabled ? "bulk.modeLocked" : !fullScan ? "bulk.fullRequired" : overwrite ? "bulk.replaceHint" : "bulk.modeHint")
     ) : null,
-    confirming ? h6(
+    confirming ? h8(
       "dialog",
       {
         ref: dialog,
@@ -4383,24 +5411,24 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
           setConfirm(null);
         }
       },
-      h6("h3", { className: "mvp_dialogTitle", id: titleId, tabIndex: -1, ref: heading }, t("bulk.confirmTitle")),
-      h6(
+      h8("h3", { className: "mvp_dialogTitle", id: titleId, tabIndex: -1, ref: heading }, t("bulk.confirmTitle")),
+      h8(
         "div",
         { id: descriptionId },
-        h6("p", null, t("bulk.disclaimer")),
-        h6("p", null, t(modern ? "bulk.scope" : "bulk.legacyScope")),
-        h6("p", null, t("bulk.safeguards")),
-        overwrite ? h6("p", { className: "mvp_banner mvp_banner--warn" }, t("bulk.replaceWarning")) : null,
-        h6("p", { className: "mvp_bulkSummary" }, t(overwrite ? preview ? "bulk.confirmReplacePreview" : "bulk.confirmReplaceAuto" : preview ? "bulk.confirmPreview" : "bulk.confirmAuto"))
+        h8("p", null, t("bulk.disclaimer")),
+        h8("p", null, t(modern ? "bulk.scope" : "bulk.legacyScope")),
+        h8("p", null, t("bulk.safeguards")),
+        overwrite ? h8("p", { className: "mvp_banner mvp_banner--warn" }, t("bulk.replaceWarning")) : null,
+        h8("p", { className: "mvp_bulkSummary" }, t(overwrite ? preview ? "bulk.confirmReplacePreview" : "bulk.confirmReplaceAuto" : preview ? "bulk.confirmPreview" : "bulk.confirmAuto"))
       ),
-      h6(
+      h8(
         "div",
         { className: "mvp_editorActions" },
-        h6("button", { type: "button", className: "mvp_button", onClick: () => setConfirm(null) }, t("override.cancel")),
-        h6("button", { type: "button", className: "mvp_button mvp_button--accent", onClick: () => void send("enable") }, t("bulk.confirmEnable"))
+        h8("button", { type: "button", className: "mvp_button", onClick: () => setConfirm(null) }, t("override.cancel")),
+        h8("button", { type: "button", className: "mvp_button mvp_button--accent", onClick: () => void send("enable") }, t("bulk.confirmEnable"))
       )
     ) : null,
-    ticket ? h6(BulkPreview, {
+    ticket ? h8(BulkPreview, {
       key: ticket,
       t,
       rows: value.rows,
@@ -4411,26 +5439,26 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
       onLater: () => setLater(ticket),
       onApply: (rows) => void send("apply", rows)
     }) : null,
-    ticket && !reviewOpen ? h6("button", {
+    ticket && !reviewOpen ? h8("button", {
       type: "button",
       className: "mvp_button mvp_button--accent",
       disabled: pending || !canReview,
       onClick: () => setLater(null)
     }, t("bulk.reviewTitle")) : null,
-    mayBeEnabled ? h6("button", { type: "button", className: "mvp_button", disabled: pending, onClick: () => void send("disable") }, t("bulk.stop")) : null,
-    state.lostReply ? h6(
+    mayBeEnabled ? h8("button", { type: "button", className: "mvp_button", disabled: pending, onClick: () => void send("disable") }, t("bulk.stop")) : null,
+    state.lostReply ? h8(
       "div",
       { className: "mvp_banner mvp_banner--warn", role: "alert" },
       t("bulk.previousHost"),
       " ",
-      h6("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: api.clearLostReply }, t("bulk.dismiss"))
+      h8("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: api.clearLostReply }, t("bulk.dismiss"))
     ) : null,
-    ownError || state.error ? h6(
+    ownError || state.error ? h8(
       "div",
       { className: "mvp_checkerNote mvp_checkerNote--warn", role: "alert" },
       ownError ?? t("bulk.readError", { message: state.error }),
       " ",
-      h6("button", {
+      h8("button", {
         className: "mvp_button mvp_button--quiet",
         type: "button",
         disabled: pending || state.refreshing,
@@ -4440,23 +5468,23 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
         }
       }, t("bulk.retry"))
     ) : null,
-    enabled && value.running ? h6("div", { className: "mvp_checkerNote", role: "status" }, t("bulk.running")) : null,
-    counts && (value.rows?.length || outcomes.some((k) => counts[k] > 0)) ? h6(
+    enabled && value.running ? h8("div", { className: "mvp_checkerNote", role: "status" }, t("bulk.running")) : null,
+    counts && (value.rows?.length || outcomes.some((k) => counts[k] > 0)) ? h8(
       "div",
       null,
-      h6("div", { className: "mvp_checkerProgressText", role: "status" }, unverified ? t(
+      h8("div", { className: "mvp_checkerProgressText", role: "status" }, unverified ? t(
         "bulk.receiptUnverified",
         { ...counts, failed: counts.failed - unverified, unverified }
       ) : t("bulk.receipt", counts)),
-      unverified ? h6("div", { className: "mvp_checkerOptionNote", role: "status" }, t("bulk.verifyManually")) : null,
-      h6(BulkRows, { key: state.epoch, rows: value.rows, t })
+      unverified ? h8("div", { className: "mvp_checkerOptionNote", role: "status" }, t("bulk.verifyManually")) : null,
+      h8(BulkRows, { key: state.epoch, rows: value.rows, t })
     ) : null
   );
 }
 
 // client-src/checker-view.mjs
-var React8 = require("react");
-var h7 = React8.createElement;
+var React10 = require("react");
+var h9 = React10.createElement;
 var PICK_KEY = "dsh-the-model-list:checker-pick:v1";
 var SOURCE_MODES = ["public", "supplement", "checker"];
 var MAX_ACTIVE_BATCH_LINES = 3;
@@ -4496,28 +5524,28 @@ function shortError(message) {
 }
 function errorsView(errors, t, alert) {
   function errorList(entries, shorten) {
-    return h7("ul", { className: "mvp_errorList" }, entries.map((entry, index) => h7("li", { key: index }, shorten ? shortError(entry) : String(entry))));
+    return h9("ul", { className: "mvp_errorList" }, entries.map((entry, index) => h9("li", { key: index }, shorten ? shortError(entry) : String(entry))));
   }
   const visible = errors.slice(0, MAX_ERROR_LINES);
   const hasDetails = errors.length > visible.length || visible.some((entry) => shortError(entry) !== String(entry));
-  return h7(
+  return h9(
     "div",
     { className: "mvp_checkerErrors" },
-    h7(
+    h9(
       "div",
       { role: alert ? "alert" : void 0 },
-      h7("div", { className: "mvp_checkerErrorsTitle" }, t("checker.errorTitle")),
+      h9("div", { className: "mvp_checkerErrorsTitle" }, t("checker.errorTitle")),
       errorList(visible, true)
     ),
-    hasDetails ? h7(
+    hasDetails ? h9(
       "details",
       { className: "mvp_checkerDetails" },
-      h7("summary", null, t("checker.errorDetails", { count: errors.length })),
+      h9("summary", null, t("checker.errorDetails", { count: errors.length })),
       errorList(errors, false)
     ) : null
   );
 }
-function routeLabel(checker) {
+function routeLabel2(checker) {
   return checker?.provider && checker?.model ? `${checker.provider}/${checker.model}` : null;
 }
 var noSubscription = () => () => {
@@ -4526,23 +5554,23 @@ var noBulk = () => null;
 function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, observeVerify = true, canFullScan = false, canSetMode = false, canSetSourceMode = false, onFinished }) {
   const cachedVerify = verify.getSnapshot();
   const keepVerify = cachedVerify.pending || cachedVerify.snapshot?.state?.running || cachedVerify.snapshot?.state?.pendingWrite;
-  const state = React8.useSyncExternalStore(observeVerify || keepVerify ? verify.subscribe : noSubscription, verify.getSnapshot);
-  const [pick, setPick] = React8.useState(readPick);
-  const [open, setOpen] = React8.useState(false);
-  const [message, setMessage] = React8.useState(null);
-  const [fullScan, setFullScan] = React8.useState(false);
-  const modeGroup = React8.useId();
-  const modeHint = React8.useId();
-  const panelId = React8.useId();
+  const state = React10.useSyncExternalStore(observeVerify || keepVerify ? verify.subscribe : noSubscription, verify.getSnapshot);
+  const [pick, setPick] = React10.useState(readPick);
+  const [open, setOpen] = React10.useState(false);
+  const [message, setMessage] = React10.useState(null);
+  const [fullScan, setFullScan] = React10.useState(false);
+  const modeGroup = React10.useId();
+  const modeHint = React10.useId();
+  const panelId = React10.useId();
   const hasFeatureList = catalog?.source === "host" && Array.isArray(catalog.learned?.features);
   const canEnableBulk = catalogAdvertisesBulk(catalog);
   const readBulk = canEnableBulk || open && (catalog?.status === "error" || !hasFeatureList && catalog?.status === "ready");
   const bulk = verify.bulk;
   const cachedBulk = bulk?.getSnapshot();
   const keepBulk = (next) => Boolean(next?.snapshot?.enabled || next?.snapshot?.previewId || next?.snapshot?.running || next?.mayBeEnabled || next?.pending || next?.lostReply || next?.snapshot?.rows?.length);
-  const bulkState = React8.useSyncExternalStore(bulk && (readBulk || keepBulk(cachedBulk)) ? bulk.subscribe : noSubscription, bulk?.getSnapshot ?? noBulk);
+  const bulkState = React10.useSyncExternalStore(bulk && (readBulk || keepBulk(cachedBulk)) ? bulk.subscribe : noSubscription, bulk?.getSnapshot ?? noBulk);
   const showBulk = bulk && (keepBulk(bulkState) || readBulk && (canEnableBulk || bulkState?.available !== false));
-  const scopeHint = React8.useId();
+  const scopeHint = React10.useId();
   const policy = bulkPolicy(bulkState, canEnableBulk);
   const progress = state.snapshot?.state;
   const running = progress?.running === true;
@@ -4563,44 +5591,44 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
   const needsFull = policy.overwrite && !selectedFull;
   const writeBack = usesChecker && !policy.protectedMode && pick.writeBack;
   const groups = catalog?.groups;
-  const routeOptions = React8.useMemo(() => checkerRoutesOf(groups), [groups]);
+  const routeOptions = React10.useMemo(() => checkerRoutesOf(groups), [groups]);
   const selectedRoute = running && progress?.checker ? progress.checker : pick;
   const route = routeOptions.find((entry) => entry.id === selectedRoute.provider) ?? null;
-  const models = React8.useMemo(
+  const models = React10.useMemo(
     () => checkerModelsOf((groups ?? []).find((group) => group.id === selectedRoute.provider)),
     [groups, selectedRoute.provider]
   );
   const validModel = models.some((model) => model.id === selectedRoute.model);
   const missingChecker = usesChecker && (route === null || !validModel);
   const excludedId = usesChecker && validModel ? selectedRoute.model : void 0;
-  const scope = React8.useMemo(() => checkerScopeOf(groups, excludedId), [groups, excludedId]);
+  const scope = React10.useMemo(() => checkerScopeOf(groups, excludedId), [groups, excludedId]);
   const runId = typeof progress?.runId === "string" && progress.runId.trim() ? progress.runId : void 0;
   const cancelLocked = pending || stopping || !runId;
   const startLocked = !canUse || locked || missingChecker || policy.blocked || needsFull || Boolean(pendingWrite);
   const showWriteWarning = running ? progress?.writeBack === true : writeBack;
   const showFullWarning = running ? progress?.fullScan === true : selectedFull;
-  React8.useEffect(() => {
+  React10.useEffect(() => {
     if (running || !canFullScan || autoFullScan) setFullScan(false);
   }, [running, canFullScan, autoFullScan]);
-  const lastFinished = React8.useRef(progress?.finishedAt);
-  React8.useEffect(() => {
+  const lastFinished = React10.useRef(progress?.finishedAt);
+  React10.useEffect(() => {
     if (running || progress?.finishedAt === void 0 || lastFinished.current === progress.finishedAt) return;
     lastFinished.current = progress.finishedAt;
     if (bulk?.getSnapshot().snapshot?.enabled) void bulk.load?.({ supersede: true });
     onFinished?.();
   }, [running, progress?.finishedAt, onFinished, bulk]);
-  const lastWrite = React8.useRef(latestWrite?.finishedAt);
-  React8.useEffect(() => {
+  const lastWrite = React10.useRef(latestWrite?.finishedAt);
+  React10.useEffect(() => {
     if (latestWrite?.finishedAt === void 0 || lastWrite.current === latestWrite.finishedAt) return;
     lastWrite.current = latestWrite.finishedAt;
     if (latestWrite.written === true && !running) onFinished?.();
   }, [latestWrite?.finishedAt, running, onFinished]);
   if (!observeVerify && !running && !pending && !pendingWrite && !canEnableBulk && !showBulk) {
-    return h7(
+    return h9(
       "div",
       { className: "mvp_card mvp_checker mvp_checker--unavailable" },
-      h7("strong", { className: "mvp_cardTitle" }, t("checker.title")),
-      h7("p", { className: "mvp_cardNote" }, t("checker.hostStale"))
+      h9("strong", { className: "mvp_cardTitle" }, t("checker.title")),
+      h9("p", { className: "mvp_cardNote" }, t("checker.hostStale"))
     );
   }
   const commit = (next) => {
@@ -4669,8 +5697,8 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
     routing.push(t("checker.reliable", { count: progress.publicReliable }));
   }
   if (Number.isFinite(progress?.checkerTargets)) routing.push(t("checker.checkerTargets", { count: progress.checkerTargets }));
-  if (routeLabel(progress?.checker) !== null && runMode !== "public") {
-    routing.push(t("checker.usedRoute", { target: routeLabel(progress.checker) }));
+  if (routeLabel2(progress?.checker) !== null && runMode !== "public") {
+    routing.push(t("checker.usedRoute", { target: routeLabel2(progress.checker) }));
   }
   const searchBackends = ["dsh-free-search", "host-web"].flatMap((backend) => {
     const count = progress?.searchBackends?.[backend];
@@ -4682,10 +5710,10 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
   const sources = Array.isArray(progress?.sources) ? progress.sources : [];
   const sourceFailures = progress?.sourceFailures ?? sources.filter((s) => ["http", "failed", "too-large", "bad-json"].includes(s.status)).length;
   const showWebUsage = runMode !== "public" && progress?.useChecker !== false && (counts.searchCalls > 0 || counts.fetchCalls > 0 || counts.tokens !== "0" || counts.total > 0 && progress?.checkerTargets !== 0);
-  const checkbox = (key, checked, change, disabled = false) => h7(
+  const checkbox = (key, checked, change, disabled = false) => h9(
     "label",
     { className: "mvp_check", title: t(key + "Title") },
-    h7("input", {
+    h9("input", {
       type: "checkbox",
       checked,
       disabled: locked || disabled,
@@ -4694,13 +5722,13 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
         if (!locked && !disabled) change(event.target.checked);
       }
     }),
-    h7("span", null, t(key))
+    h9("span", null, t(key))
   );
-  const select = (key, value, options, change, { placeholder, disabled, title } = {}) => h7(
+  const select = (key, value, options, change, { placeholder, disabled, title } = {}) => h9(
     "label",
     { className: "mvp_field", title },
-    h7("span", { className: "mvp_fieldLabel" }, t(key)),
-    h7(
+    h9("span", { className: "mvp_fieldLabel" }, t(key)),
+    h9(
       "select",
       {
         className: "mvp_select",
@@ -4709,25 +5737,25 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
         "aria-label": t(key),
         onChange: (event) => change(event.target.value)
       },
-      placeholder ? h7("option", { value: "" }, t(placeholder)) : null,
-      options.map(([id2, name]) => h7("option", { key: id2, value: id2 }, name))
+      placeholder ? h9("option", { value: "" }, t(placeholder)) : null,
+      options.map(([id2, name]) => h9("option", { key: id2, value: id2 }, name))
     )
   );
-  return h7(
+  return h9(
     "div",
     { className: "mvp_card mvp_checker" },
-    h7(
+    h9(
       "div",
       { className: "mvp_checkerBar" },
-      h7(
+      h9(
         "button",
         { type: "button", className: "mvp_checkerHead", "aria-expanded": open, "aria-controls": open ? panelId : void 0, onClick: () => setOpen((previous) => !previous) },
-        h7("span", { className: "mvp_chevron", "aria-hidden": true }, open ? "▾" : "▸"),
-        h7("span", { className: "mvp_checkerTitle" }, t("checker.title")),
-        h7("span", { className: "mvp_checkerSummary", "aria-live": "polite", "aria-atomic": true }, summary),
-        errors.length > 0 ? h7("span", { className: "mvp_badge" }, t("checker.errorBadge", { count: errors.length })) : null
+        h9("span", { className: "mvp_chevron", "aria-hidden": true }, open ? "▾" : "▸"),
+        h9("span", { className: "mvp_checkerTitle" }, t("checker.title")),
+        h9("span", { className: "mvp_checkerSummary", "aria-live": "polite", "aria-atomic": true }, summary),
+        errors.length > 0 ? h9("span", { className: "mvp_badge" }, t("checker.errorBadge", { count: errors.length })) : null
       ),
-      running ? h7("button", {
+      running ? h9("button", {
         type: "button",
         className: "mvp_button",
         disabled: cancelLocked,
@@ -4735,8 +5763,8 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
         onClick: cancel
       }, t(stopping ? "checker.stopping" : "checker.cancel")) : null
     ),
-    running && !runId ? h7("div", { className: "mvp_checkerNote mvp_checkerNotice", role: "status" }, t("checker.stopNoId")) : null,
-    showBulk ? h7(BulkEffortsControl, {
+    running && !runId ? h9("div", { className: "mvp_checkerNote mvp_checkerNotice", role: "status" }, t("checker.stopNoId")) : null,
+    showBulk ? h9(BulkEffortsControl, {
       api: bulk,
       t,
       active: active2,
@@ -4744,23 +5772,23 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
       busy: locked || Boolean(pendingWrite),
       fullScan: !locked && canUse && selectedFull
     }) : null,
-    pendingWrite?.waitEnded != null ? h7(
+    pendingWrite?.waitEnded != null ? h9(
       "div",
       { className: "mvp_checkerNote mvp_checkerNote--warn mvp_checkerNotice", role: "status" },
-      t("checker.pendingWrite", { target: routeLabel(pendingWrite) })
+      t("checker.pendingWrite", { target: routeLabel2(pendingWrite) })
     ) : null,
-    open ? h7(
+    open ? h9(
       "div",
       { id: panelId, className: "mvp_checkerBody" },
-      !canUse ? h7("p", { className: "mvp_checkerHint" }, t("checker.catalogNeeded")) : null,
-      canSetSourceMode ? h7(
+      !canUse ? h9("p", { className: "mvp_checkerHint" }, t("checker.catalogNeeded")) : null,
+      canSetSourceMode ? h9(
         "fieldset",
         { className: "mvp_checkerModes", disabled: locked, "aria-describedby": modeHint },
-        h7("legend", { className: "mvp_fieldLabel" }, t("checker.sourceMode")),
-        SOURCE_MODES.map((mode) => h7(
+        h9("legend", { className: "mvp_fieldLabel" }, t("checker.sourceMode")),
+        SOURCE_MODES.map((mode) => h9(
           "label",
           { key: mode, className: "mvp_checkerMode" },
-          h7("input", {
+          h9("input", {
             type: "radio",
             name: modeGroup,
             value: mode,
@@ -4771,11 +5799,11 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
               commit({ ...pick, mode });
             }
           }),
-          h7("span", null, t("checker.mode." + mode))
+          h9("span", null, t("checker.mode." + mode))
         ))
       ) : null,
-      h7("p", { id: modeHint, className: "mvp_checkerHint" }, t(canSetSourceMode ? "checker.hint." + shownMode : usesChecker ? "checker.description" : "checker.publicDescription")),
-      usesChecker || !canSetSourceMode && canSetMode ? h7(
+      h9("p", { id: modeHint, className: "mvp_checkerHint" }, t(canSetSourceMode ? "checker.hint." + shownMode : usesChecker ? "checker.description" : "checker.publicDescription")),
+      usesChecker || !canSetSourceMode && canSetMode ? h9(
         "div",
         { className: "mvp_checkerForm" },
         !canSetSourceMode && canSetMode ? checkbox("checker.useChecker", usesChecker, (useChecker) => commit({ ...pick, useChecker })) : null,
@@ -4794,16 +5822,16 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
           { placeholder: "checker.chooseModel", disabled: route === null }
         ) : null
       ) : null,
-      !locked && canUse && missingChecker && routeOptions.length === 0 ? h7(
+      !locked && canUse && missingChecker && routeOptions.length === 0 ? h9(
         "p",
         { className: "mvp_checkerHint mvp_checkerNotice" },
         t(canSetMode || canSetSourceMode ? "checker.noRoute" : "checker.noLegacyRoute")
       ) : null,
-      usesChecker || canSetMode || canSetSourceMode ? h7(
+      usesChecker || canSetMode || canSetSourceMode ? h9(
         "details",
         { className: "mvp_checkerDetails" },
-        h7("summary", null, t("checker.advanced")),
-        h7(
+        h9("summary", null, t("checker.advanced")),
+        h9(
           "div",
           { className: "mvp_checkerAdvanced" },
           usesCatalog && (canSetSourceMode || canSetMode) ? checkbox(
@@ -4830,31 +5858,31 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
             { title: t("checker.concurrencyTitle") }
           ) : null
         ),
-        usesChecker ? h7("div", { className: "mvp_checkerNote" }, t("checker.resultsScope")) : null,
-        usesChecker && policy.protectedMode ? h7("div", { className: "mvp_checkerNote" }, t("checker.bulkOnly")) : null,
-        usesChecker && (running ? progress?.writeBack === true : writeBack) && !autoFullScan && !(running ? progress?.fullScan : fullScan) ? h7("div", { className: "mvp_checkerNote" }, t("checker.writeBackScope")) : null
+        usesChecker ? h9("div", { className: "mvp_checkerNote" }, t("checker.resultsScope")) : null,
+        usesChecker && policy.protectedMode ? h9("div", { className: "mvp_checkerNote" }, t("checker.bulkOnly")) : null,
+        usesChecker && (running ? progress?.writeBack === true : writeBack) && !autoFullScan && !(running ? progress?.fullScan : fullScan) ? h9("div", { className: "mvp_checkerNote" }, t("checker.writeBackScope")) : null
       ) : null,
-      !running ? h7(
+      !running ? h9(
         "div",
         { className: "mvp_checkerLaunch" },
         canFullScan && !autoFullScan ? checkbox("checker.fullScan", fullScan, setFullScan) : null,
-        h7(
+        h9(
           "div",
           { className: "mvp_checkerNotice", id: scopeHint },
-          h7("div", { className: "mvp_checkerProgressText" }, t("checker.scopeNow", scope)),
-          showWriteWarning ? h7("div", { className: "mvp_checkerOptionNote" }, t("checker.writeWarning")) : null,
-          showFullWarning && !autoFullScan ? h7("div", { className: "mvp_checkerOptionNote" }, t("checker.fullWarning")) : null,
-          policy.overwrite ? h7(
+          h9("div", { className: "mvp_checkerProgressText" }, t("checker.scopeNow", scope)),
+          showWriteWarning ? h9("div", { className: "mvp_checkerOptionNote" }, t("checker.writeWarning")) : null,
+          showFullWarning && !autoFullScan ? h9("div", { className: "mvp_checkerOptionNote" }, t("checker.fullWarning")) : null,
+          policy.overwrite ? h9(
             "div",
             { className: "mvp_banner mvp_banner--warn", role: "status" },
-            h7("strong", null, t("bulk.overwrite")),
+            h9("strong", null, t("bulk.overwrite")),
             " · ",
             t("bulk.replaceWarning"),
-            needsFull ? h7("div", null, t("checker.requiresFull")) : null
+            needsFull ? h9("div", null, t("checker.requiresFull")) : null
           ) : null,
-          policy.blocked ? h7("div", { className: "mvp_checkerOptionNote" }, t(policy.review ? "checker.reviewFirst" : "checker.waitBulk")) : null
+          policy.blocked ? h9("div", { className: "mvp_checkerOptionNote" }, t(policy.review ? "checker.reviewFirst" : "checker.waitBulk")) : null
         ),
-        h7(
+        h9(
           "button",
           {
             type: "button",
@@ -4867,28 +5895,28 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
           t(usesChecker ? "checker.start" : "checker.startPublic")
         )
       ) : canFullScan && !autoFullScan ? checkbox("checker.fullScan", showFullWarning, setFullScan) : null,
-      (running || finished) && counts.total > 0 ? h7(
+      (running || finished) && counts.total > 0 ? h9(
         "div",
         { className: "mvp_checkerProgress" },
-        running ? h7("div", {
+        running ? h9("div", {
           className: "mvp_progressBar",
           role: "progressbar",
           "aria-label": t("checker.progressLabel"),
           "aria-valuemin": 0,
           "aria-valuemax": counts.total,
           "aria-valuenow": counts.processed
-        }, h7("span", {
+        }, h9("span", {
           className: "mvp_progressFill",
           style: { width: Math.min(100, Math.round(counts.processed / counts.total * 100)) + "%" }
         })) : null,
-        h7("span", { className: "mvp_checkerProgressText" }, t("checker.outcomes", counts))
+        h9("span", { className: "mvp_checkerProgressText" }, t("checker.outcomes", counts))
       ) : null,
-      routing.length || (running || finished) && showWebUsage || progress?.publicOnly > 0 || progress?.aliasMatches > 0 ? h7(
+      routing.length || (running || finished) && showWebUsage || progress?.publicOnly > 0 || progress?.aliasMatches > 0 ? h9(
         "details",
         { className: "mvp_checkerDetails" },
-        h7("summary", null, t("checker.runDetails")),
-        routing.length > 0 ? h7("div", { className: "mvp_checkerProgressText mvp_checkerNotice" }, routing.join(" · ")) : null,
-        (running || finished) && showWebUsage ? h7(
+        h9("summary", null, t("checker.runDetails")),
+        routing.length > 0 ? h9("div", { className: "mvp_checkerProgressText mvp_checkerNotice" }, routing.join(" · ")) : null,
+        (running || finished) && showWebUsage ? h9(
           "div",
           { className: "mvp_checkerProgressText mvp_checkerNotice" },
           t("checker.webCalls", counts),
@@ -4896,57 +5924,57 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
           t("checker.tokens", counts),
           searchBackends.length > 0 ? " · " + t("checker.searchBreakdown", { breakdown: searchBackends.join(" · ") }) : null
         ) : null,
-        !Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0 || (progress?.aliasMatches ?? 0) > 0 ? h7("div", { className: "mvp_checkerProgressText mvp_checkerNotice" }, [
+        !Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0 || (progress?.aliasMatches ?? 0) > 0 ? h9("div", { className: "mvp_checkerProgressText mvp_checkerNotice" }, [
           !Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0 ? t("checker.catalogResults", { count: progress.publicOnly }) : null,
           progress?.aliasMatches > 0 ? t("checker.aliasMatches", { count: progress.aliasMatches }) : null
         ].filter(Boolean).join(" · ")) : null
       ) : null,
-      sourceFailures > 0 ? h7(
+      sourceFailures > 0 ? h9(
         "div",
         { className: "mvp_checkerNote mvp_checkerNotice mvp_checkerOptionNote" },
         t("checker.sourceFailures", { count: sourceFailures })
       ) : null,
-      latestWrite?.finishedAt != null ? h7("div", {
+      latestWrite?.finishedAt != null ? h9("div", {
         className: "mvp_checkerNote mvp_checkerNotice",
         title: latestWrite.message || latestWrite.reason
-      }, t(latestWrite.written === true ? "checker.lateWriteApplied" : "checker.lateWriteNotApplied", { target: routeLabel(latestWrite) })) : null,
-      writeBackSkipped ? h7(
+      }, t(latestWrite.written === true ? "checker.lateWriteApplied" : "checker.lateWriteNotApplied", { target: routeLabel2(latestWrite) })) : null,
+      writeBackSkipped ? h9(
         "div",
         { className: "mvp_checkerNote mvp_checkerNotice" },
         t("checker.writeBackSkipped", { count: counts.skippedKnown })
       ) : null,
       errors.length > 0 ? errorsView(errors, t, notices.length > 0) : null,
-      activeBatches.length > 0 ? h7(
+      activeBatches.length > 0 ? h9(
         "div",
         { className: "mvp_sources", "aria-label": t("checker.activeBatches") },
-        h7("div", { className: "mvp_sourcesTitle" }, t("checker.activeBatches")),
-        h7("ul", { className: "mvp_sourceList" }, activeBatches.slice(0, MAX_ACTIVE_BATCH_LINES).map((batch, index) => h7(
+        h9("div", { className: "mvp_sourcesTitle" }, t("checker.activeBatches")),
+        h9("ul", { className: "mvp_sourceList" }, activeBatches.slice(0, MAX_ACTIVE_BATCH_LINES).map((batch, index) => h9(
           "li",
           { key: index },
-          h7("span", { className: "mvp_sourceState" }, BATCH_STAGES.includes(batch.stage) ? t("checker.stage." + batch.stage) : String(batch.stage ?? t("checker.stage.checker"))),
-          h7("span", { className: "mvp_sourceName" }, Array.isArray(batch.ids) ? batch.ids.map(String).join(", ") : "")
+          h9("span", { className: "mvp_sourceState" }, BATCH_STAGES.includes(batch.stage) ? t("checker.stage." + batch.stage) : String(batch.stage ?? t("checker.stage.checker"))),
+          h9("span", { className: "mvp_sourceName" }, Array.isArray(batch.ids) ? batch.ids.map(String).join(", ") : "")
         ))),
-        activeBatches.length > MAX_ACTIVE_BATCH_LINES ? h7(
+        activeBatches.length > MAX_ACTIVE_BATCH_LINES ? h9(
           "div",
           { className: "mvp_checkerNote" },
           t("checker.activeMore", { count: activeBatches.length - MAX_ACTIVE_BATCH_LINES })
         ) : null
       ) : null,
-      sources.length > 0 ? h7(
+      sources.length > 0 ? h9(
         "details",
         { className: "mvp_checkerDetails" },
-        h7("summary", null, t("checker.sourcesTitle"), " · ", t("checker.sourceSummary", {
+        h9("summary", null, t("checker.sourcesTitle"), " · ", t("checker.sourceSummary", {
           complete: sources.filter((source) => ["ok", "empty"].includes(source.status)).length,
           total: sources.length
         })),
-        h7("ul", { className: "mvp_sourceList" }, sources.map((source, index) => h7(
+        h9("ul", { className: "mvp_sourceList" }, sources.map((source, index) => h9(
           "li",
           { key: index, className: ["ok", "empty"].includes(source.status) ? "mvp_source--ok" : "mvp_source--bad" },
-          h7("span", { className: "mvp_sourceName" }, String(source.name)),
-          h7("span", { className: "mvp_sourceState" }, t("checker.source." + String(source.status))),
-          source.attempts > 1 ? h7("span", { className: "mvp_sourceCount" }, t("checker.sourceAttempts", { count: source.attempts })) : null,
-          source.models > 0 ? h7("span", { className: "mvp_sourceCount" }, t("checker.sourceModels", { count: source.models })) : null,
-          source.message ? h7("span", { className: "mvp_sourceMsg", title: String(source.message) }, shortError(source.message)) : null
+          h9("span", { className: "mvp_sourceName" }, String(source.name)),
+          h9("span", { className: "mvp_sourceState" }, t("checker.source." + String(source.status))),
+          source.attempts > 1 ? h9("span", { className: "mvp_sourceCount" }, t("checker.sourceAttempts", { count: source.attempts })) : null,
+          source.models > 0 ? h9("span", { className: "mvp_sourceCount" }, t("checker.sourceModels", { count: source.models })) : null,
+          source.message ? h9("span", { className: "mvp_sourceMsg", title: String(source.message) }, shortError(source.message)) : null
         )))
       ) : null
     ) : null
@@ -4954,23 +5982,23 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
 }
 
 // client-src/support-panels.mjs
-var React9 = require("react");
-var h8 = React9.createElement;
+var React11 = require("react");
+var h10 = React11.createElement;
 var PROJECT_URL = "https://github.com/TZYCeng/DSH-The-Model-List";
 var has = (features, flag) => Array.isArray(features) && features.includes(flag);
-var externalLink = (href, label2) => h8(
+var externalLink = (href, label2) => h10(
   "a",
   { href, target: "_blank", rel: "noopener noreferrer" },
   label2,
-  h8("span", { "aria-hidden": true }, " ↗")
+  h10("span", { "aria-hidden": true }, " ↗")
 );
-var button = (label2, click, disabled = false) => h8("button", { className: "mvp_button mvp_button--quiet", type: "button", onClick: click, disabled }, label2);
+var button = (label2, click, disabled = false) => h10("button", { className: "mvp_button mvp_button--quiet", type: "button", onClick: click, disabled }, label2);
 var supportCss = `.mvp_support{margin:6px 0;color:var(--dsw-alias-label-primary);font-size:12px}.mvp_supportLine{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.mvp_supportResult{margin-top:6px;overflow-wrap:anywhere}`;
 var debugCss = `${supportCss}.mvp_support .mvp_supportHint{font-size:11px;color:var(--dsw-alias-label-secondary)}.mvp_support input{cursor:pointer}.mvp_support .mvp_supportList{max-height:13rem;overflow:auto;display:grid;gap:2px;padding:4px;background:var(--dsw-alias-bg-layer-1);border-radius:5px}.mvp_supportList code{overflow-wrap:anywhere;font:11px/1.4 ui-monospace,monospace}`;
 var aboutCss = `${supportCss}.mvp_supportAbout{margin-top:12px;border-top:1px solid var(--dsw-alias-border-l2);padding-top:9px}.mvp_supportAbout summary{cursor:pointer;font-weight:500}.mvp_supportAbout a{color:var(--dsw-alias-label-primary);text-decoration:underline;text-underline-offset:2px}`;
-async function supportRequest(endpoint, signal, body) {
-  const fetcher = endpoint.startsWith("diagnostics") ? fetch : tracedFetch;
-  const response = await fetcher(API + "/" + endpoint, {
+async function supportRequest(endpoint2, signal, body) {
+  const fetcher = endpoint2.startsWith("diagnostics") ? fetch : tracedFetch;
+  const response = await fetcher(API + "/" + endpoint2, {
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
@@ -4985,9 +6013,9 @@ async function supportRequest(endpoint, signal, body) {
   return reply.value;
 }
 function useSupportRequest(enabled, receive) {
-  const [state, update] = React9.useState({ data: null, busy: false, error: false });
-  const ref = React9.useRef({ previous: null, active: true });
-  React9.useEffect(() => {
+  const [state, update] = React11.useState({ data: null, busy: false, error: false });
+  const ref = React11.useRef({ previous: null, active: true });
+  React11.useEffect(() => {
     ref.current.active = true;
     return () => {
       ref.current.active = false;
@@ -5024,14 +6052,14 @@ function useSupportRequest(enabled, receive) {
 }
 function DebugPanel({ t, features }) {
   const supported = has(features, "diagnostics");
-  const [open, setOpen] = React9.useState(false);
-  const [copied, setCopied] = React9.useState(null);
+  const [open, setOpen] = React11.useState(false);
+  const [copied, setCopied] = React11.useState(null);
   const s = useSupportRequest(supported, (data2) => setClientTraceSession(data2.enabled ? data2.epoch : null));
   const load = () => s.call("diagnostics" + (open ? "?detail=1" : ""));
-  React9.useEffect(() => {
+  React11.useEffect(() => {
     if (supported) void load();
   }, [open, supported]);
-  React9.useEffect(() => {
+  React11.useEffect(() => {
     if (!supported || !open || !s.data?.enabled) return;
     const timer2 = setInterval(() => {
       if (s.idle()) void s.call("diagnostics?detail=1", void 0, { silent: true });
@@ -5052,42 +6080,42 @@ function DebugPanel({ t, features }) {
       setCopied("support.error");
     }
   };
-  return h8(
+  return h10(
     "div",
     { className: "mvp_support" },
-    h8("style", null, debugCss),
-    h8(
+    h10("style", null, debugCss),
+    h10(
       "div",
       { className: "mvp_supportLine" },
-      h8(
+      h10(
         "label",
         { className: "mvp_supportLine" },
-        h8("input", { type: "checkbox", role: "switch", checked: enabled, "aria-checked": enabled, disabled: !data || s.busy, "aria-label": t("support.debugSwitch"), onChange: toggle }),
+        h10("input", { type: "checkbox", role: "switch", checked: enabled, "aria-checked": enabled, disabled: !data || s.busy, "aria-label": t("support.debugSwitch"), onChange: toggle }),
         t("support.debug")
       ),
-      enabled ? h8("small", { role: "status" }, t("support.traceOn")) : null,
-      h8("button", { className: "mvp_button mvp_button--quiet", type: "button", "aria-expanded": open, disabled: s.busy, onClick: () => {
+      enabled ? h10("small", { role: "status" }, t("support.traceOn")) : null,
+      h10("button", { className: "mvp_button mvp_button--quiet", type: "button", "aria-expanded": open, disabled: s.busy, onClick: () => {
         setCopied(null);
         setOpen(!open);
       } }, t(open ? "support.hide" : "support.view")),
-      s.error ? h8("span", { role: "alert" }, t("support.error"), button(t("support.refresh"), load, s.busy)) : null
+      s.error ? h10("span", { role: "alert" }, t("support.error"), button(t("support.refresh"), load, s.busy)) : null
     ),
-    open ? h8(
+    open ? h10(
       "div",
       { className: "mvp_supportResult" },
-      h8("p", { className: "mvp_supportHint" }, t("support.debugHint")),
-      data?.file ? h8("p", { className: "mvp_supportHint" }, t("support.file", { path: data.file })) : null,
-      data?.diskError ? h8("p", { role: "alert" }, t("support.diskError")) : null,
-      data?.dropped ? h8("span", { className: "mvp_supportHint" }, t("support.dropped", { count: data.dropped })) : null,
-      entries.length ? h8("div", { className: "mvp_supportList", tabIndex: 0, "aria-label": t("support.debug") }, entries.slice().reverse().map((e) => h8(
+      h10("p", { className: "mvp_supportHint" }, t("support.debugHint")),
+      data?.file ? h10("p", { className: "mvp_supportHint" }, t("support.file", { path: data.file })) : null,
+      data?.diskError ? h10("p", { role: "alert" }, t("support.diskError")) : null,
+      data?.dropped ? h10("span", { className: "mvp_supportHint" }, t("support.dropped", { count: data.dropped })) : null,
+      entries.length ? h10("div", { className: "mvp_supportList", tabIndex: 0, "aria-label": t("support.debug") }, entries.slice().reverse().map((e) => h10(
         "code",
         { key: e.seq },
         new Date(e.at).toLocaleTimeString() + "  " + e.origin + " · " + e.module + " / " + e.step + "  " + JSON.stringify(e.data)
-      ))) : h8("p", { className: "mvp_supportHint" }, t("support.empty")),
-      h8("div", { className: "mvp_supportLine" }, button(t("support.copy"), copy, !entries.length), button(t("support.clear"), () => {
+      ))) : h10("p", { className: "mvp_supportHint" }, t("support.empty")),
+      h10("div", { className: "mvp_supportLine" }, button(t("support.copy"), copy, !entries.length), button(t("support.clear"), () => {
         setCopied(null);
         void s.call("diagnostics", { action: "clear" });
-      }, !entries.length || s.busy), copied ? h8("span", { role: "status" }, t(copied)) : null)
+      }, !entries.length || s.busy), copied ? h10("span", { role: "status" }, t(copied)) : null)
     ) : null
   );
 }
@@ -5106,66 +6134,76 @@ function versionCheckLabel(state, t) {
 function AboutPanel({ t, features, active: active2 = true }) {
   const supported = has(features, "versionInfo");
   const canCheck = supported && has(features, "versionCheck");
-  const [open, setOpen] = React9.useState(false);
+  const [open, setOpen] = React11.useState(false);
   const s = useSupportRequest(supported);
   const check = useSupportRequest(canCheck);
-  React9.useEffect(() => {
+  React11.useEffect(() => {
     if (active2 && open && supported) void s.call("version");
   }, [active2, open, supported]);
   const current = s.data?.current ?? check.data?.current;
   const updateAvailable = !check.busy && !check.error && check.data?.comparison === "update-available";
-  return h8(
+  return h10(
     "details",
     { className: "mvp_support mvp_supportAbout", open, onToggle: (e) => setOpen(e.currentTarget.open) },
-    h8("summary", null, t("support.about")),
-    h8("style", null, aboutCss),
-    open ? h8(
+    h10("summary", null, t("support.about")),
+    h10("style", null, aboutCss),
+    open ? h10(
       "div",
       { className: "mvp_supportResult" },
-      supported ? h8(
+      supported ? h10(
         "div",
         { className: "mvp_supportLine" },
-        h8("span", null, t("support.current") + ": " + (typeof current === "string" ? current : "—")),
+        h10("span", null, t("support.current") + ": " + (typeof current === "string" ? current : "—")),
         canCheck ? button(t("support.check"), () => {
           if (check.idle()) void check.call("version?check=1");
         }, check.busy) : null,
-        s.error && typeof current !== "string" ? h8("small", { role: "alert" }, t("support.error")) : null
-      ) : h8("p", null, t("support.old")),
-      canCheck ? h8(
+        s.error && typeof current !== "string" ? h10("small", { role: "alert" }, t("support.error")) : null
+      ) : h10("p", null, t("support.old")),
+      canCheck ? h10(
         "div",
         { className: "mvp_supportLine" },
-        h8("span", { role: "status" }, versionCheckLabel(check, t)),
+        h10("span", { role: "status" }, versionCheckLabel(check, t)),
         updateAvailable ? externalLink(PROJECT_URL + "/releases", t("support.releases")) : null
       ) : null,
-      h8(
+      h10(
         "div",
         { className: "mvp_supportLine" },
         externalLink(PROJECT_URL, t("support.successor")),
         externalLink(PROJECT_URL, t("support.star")),
         externalLink(PROJECT_URL + "/issues", t("support.issues"))
       ),
-      active2 && has(features, "diagnostics") ? h8(
+      active2 && has(features, "diagnostics") ? h10(
         "section",
         { className: "mvp_diagnosticsCard", "aria-label": t("page.diagnosticsTitle") },
-        h8("strong", { className: "mvp_cardTitle" }, t("page.diagnosticsTitle")),
-        h8(DebugPanel, { t, features })
+        h10("strong", { className: "mvp_cardTitle" }, t("page.diagnosticsTitle")),
+        h10(DebugPanel, { t, features })
       ) : null
     ) : null
   );
 }
 
 // client-src/subagent-view.mjs
-var React10 = require("react");
-var h9 = React10.createElement;
+var React12 = require("react");
+var h11 = React12.createElement;
 var DESCRIPTION_LIMIT = 160;
+var keyOf3 = (row) => overrideIdentity(row.provider, row.model);
+var routeOf = ({ provider, model }) => ({ provider, model });
 var SUBAGENT_DICT = {
   zh: {
-    "subagent.title": "子智能体模型描述",
+    "subagent.title": "子智能体模型与描述",
     "subagent.nativeOn": "原生选择已开启",
     "subagent.nativeOff": "原生选择已关闭",
     "subagent.nativeUnavailable": "原生模型选择不可用",
     "subagent.deliveryPaused": "已暂停：原生模型选择不可用。",
     "subagent.models": "已选 {count} 个模型",
+    "subagent.add": "添加模型",
+    "subagent.addNamed": "添加 {provider} / {model}",
+    "subagent.removeModel": "移除 {provider} / {model}，保留描述",
+    "subagent.search": "搜索模型或服务商",
+    "subagent.noMatches": "没有可添加的匹配模型。",
+    "subagent.empty": "点 + 从模型目录添加。",
+    "subagent.clearLast": "保存后将关闭原生模型选择，已存描述会保留。",
+    "subagent.dirty": "未保存",
     "subagent.loading": "正在读取设置…",
     "subagent.loadFailed": "无法读取子智能体设置。",
     "subagent.retry": "重新读取",
@@ -5174,10 +6212,10 @@ var SUBAGENT_DICT = {
     "subagent.promptInjection": "调用前注入上下文",
     "subagent.promptHelp": "将描述放入主 Agent 的系统提示，无需先查询工具。",
     "subagent.sessionScope": "模型授权随新会话生效。",
-    "subagent.nativeSetup": "在「插件 → 子智能体设置 → 模型选择」开启并选择模型。",
+    "subagent.nativeSetup": "保存模型不会开启原生选择。可在「插件 → 子智能体设置 → 模型选择」开启。",
     "subagent.description": "{provider} / {model} 的擅长任务",
     "subagent.placeholder": "擅长任务，例如代码审查、版式设计",
-    "subagent.save": "保存描述",
+    "subagent.save": "保存",
     "subagent.saving": "正在保存…",
     "subagent.saved": "已保存",
     "subagent.discard": "放弃草稿",
@@ -5186,19 +6224,31 @@ var SUBAGENT_DICT = {
     "subagent.remove": "删除描述",
     "subagent.removeNamed": "删除 {provider} / {model} 的描述",
     "subagent.limit": "描述数量已达上限。请清理旧描述后再保存。",
+    "subagent.catalog": "无法核实新增模型，请刷新模型目录并重新选择。",
     "subagent.stale": "设置有变动，请核对最新内容。",
-    "subagent.draftStale": "{count} 条草稿对应的模型或描述已变动。",
+    "subagent.draftStale": "{count} 项草稿与最新设置冲突，不会保存。",
     "subagent.saveFailed": "未能确认保存结果，请重新读取后核对。",
+    "subagent.separate": "模型与描述设置分两步保存，可能仅部分成功。",
+    "subagent.partial": "模型列表已写入，描述和开关未确认。请核对后再保存剩余修改。",
+    "subagent.nativeUnconfirmed": "模型列表写入未确认，未继续保存描述或开关。请核对最新设置。",
     "subagent.previousHost": "连接已切换，之前的保存结果未确认。",
     "subagent.readOnly": "当前设置只读。"
   },
   en: {
-    "subagent.title": "Subagent model notes",
+    "subagent.title": "Subagent models and notes",
     "subagent.nativeOn": "Native selection on",
     "subagent.nativeOff": "Native selection off",
     "subagent.nativeUnavailable": "Native model selection unavailable",
     "subagent.deliveryPaused": "Paused: native model selection is unavailable.",
     "subagent.models": "{count} selected",
+    "subagent.add": "Add model",
+    "subagent.addNamed": "Add {provider} / {model}",
+    "subagent.removeModel": "Remove {provider} / {model} and keep its note",
+    "subagent.search": "Search models or providers",
+    "subagent.noMatches": "No matching models to add.",
+    "subagent.empty": "Use + to add a model from the catalog.",
+    "subagent.clearLast": "Saving will turn off native selection and keep existing notes.",
+    "subagent.dirty": "Unsaved",
     "subagent.loading": "Reading settings…",
     "subagent.loadFailed": "Could not read subagent settings.",
     "subagent.retry": "Reload",
@@ -5207,10 +6257,10 @@ var SUBAGENT_DICT = {
     "subagent.promptInjection": "Inject notes before tool calls",
     "subagent.promptHelp": "Include notes in the main Agent’s system prompt without a tool lookup.",
     "subagent.sessionScope": "Model authorizations apply to new sessions.",
-    "subagent.nativeSetup": "Open Plugins → Subagent settings → Model selection to enable and select models.",
+    "subagent.nativeSetup": "Saving models does not enable selection. Turn it on in Plugins → Subagent settings → Model selection.",
     "subagent.description": "Task strengths for {provider} / {model}",
     "subagent.placeholder": "Task strengths, e.g. code review or layout design",
-    "subagent.save": "Save notes",
+    "subagent.save": "Save",
     "subagent.saving": "Saving…",
     "subagent.saved": "Saved",
     "subagent.discard": "Discard draft",
@@ -5219,75 +6269,139 @@ var SUBAGENT_DICT = {
     "subagent.remove": "Delete note",
     "subagent.removeNamed": "Delete the note for {provider} / {model}",
     "subagent.limit": "The note limit is reached. Delete old notes before saving.",
+    "subagent.catalog": "Could not verify a new model. Refresh the catalog and select it again.",
     "subagent.stale": "Settings changed. Review the current values.",
-    "subagent.draftStale": "The model or note changed for {count} drafts.",
+    "subagent.draftStale": "{count} conflicting changes will not be saved.",
     "subagent.saveFailed": "Could not confirm the save. Reload and check the result.",
+    "subagent.separate": "Models and note settings are saved separately. One step may fail.",
+    "subagent.partial": "Model list saved. Notes and switches not confirmed. Review before saving remaining changes.",
+    "subagent.nativeUnconfirmed": "Model list not confirmed. Notes and switches were not submitted. Check the current settings.",
     "subagent.previousHost": "The connection changed before the save was confirmed.",
     "subagent.readOnly": "These settings are read-only."
   }
 };
-function draftRows(draft, state) {
-  if (!draft || draft.epoch !== state.epoch || draft.instance !== state.snapshot?.instance) return null;
-  return draft.rows;
+var belongs = (draft, state) => draft && draft.epoch === state.epoch && draft.instance === state.snapshot?.instance;
+function project(snapshot, draft) {
+  const selected = new Map((snapshot?.routes ?? []).map((row) => [keyOf3(row), row]));
+  const retained = new Map((snapshot?.retained ?? []).map((row) => [keyOf3(row), row]));
+  const conflicts = /* @__PURE__ */ new Set(), patch = {};
+  for (const [key, row] of draft?.rows ?? []) {
+    const route = routeOf(row);
+    const current = selected.get(key) ?? retained.get(key) ?? { ...route, description: "" };
+    const membership = selected.has(key) !== row.selected;
+    const description = row.description.trim();
+    if (!snapshot.nativeAvailable || membership && (row.wasSelected === row.selected || row.nativeRevision !== snapshot.nativeRevision || !snapshot.nativeWritable) || current.description !== row.before && current.description !== description) {
+      conflicts.add(key);
+      if (selected.has(key) && row.selected) selected.set(key, { ...route, description: row.description });
+      continue;
+    }
+    if (membership) (patch[row.selected ? "add" : "remove"] ??= []).push(route);
+    if (description !== current.description) (patch.edits ??= []).push({ ...route, description });
+    if (row.selected) {
+      retained.delete(key);
+      selected.set(key, { ...route, description: row.description });
+    } else {
+      selected.delete(key);
+      if (description) retained.set(key, { ...route, description });
+      else retained.delete(key);
+    }
+  }
+  for (const [field, value] of Object.entries(draft?.switches ?? {})) {
+    if (snapshot[field] === value) continue;
+    if (typeof snapshot[field] !== "boolean" || value && !snapshot.nativeAvailable) conflicts.add(field);
+    else patch[field] = value;
+  }
+  return { selected, retained, conflicts, patch };
 }
-function SubagentDescriptions({ api, t }) {
+function availableModels(groups, selected, query) {
+  const tokens = query.trim().toLowerCase().split(/\s+/);
+  const results = /* @__PURE__ */ new Map();
+  for (const group of groups ?? []) {
+    if (typeof group?.id !== "string" || !group.id || !Array.isArray(group.models)) continue;
+    for (const item of group.models) {
+      if (typeof item?.id !== "string" || !item.id) continue;
+      const route = { provider: group.id, model: item.id };
+      const key = keyOf3(route);
+      if (selected.has(key) || results.has(key)) continue;
+      const search = [group.id, group.name, item.id, item.name, `${group.id}/${item.id}`].join(" ").toLowerCase();
+      if (tokens.every((part) => search.includes(part))) results.set(key, route);
+    }
+  }
+  return results;
+}
+function SubagentDescriptions({ api, catalog, t }) {
   const state = useSource(api);
   const { snapshot } = state;
-  const [open, setOpen] = React10.useState(false);
-  const [draft, setDraft] = React10.useState(null);
-  const [feedback, setFeedback] = React10.useState(null);
-  const shareId = React10.useId();
-  const promptId = React10.useId();
-  const edits = draftRows(draft, state);
-  const routes = snapshot?.routes ?? [];
-  const retained = snapshot?.retained ?? [];
-  const rows = new Map(routes.map((row) => [overrideIdentity(row.provider, row.model), row]));
-  const conflicts = /* @__PURE__ */ new Set();
-  const updates = [];
-  for (const [key, edit] of edits ?? []) {
-    const current = rows.get(key)?.description;
-    const description = edit.description.trim();
-    if (current === description) continue;
-    if (current !== edit.before) conflicts.add(key);
-    else updates.push({ provider: edit.provider, model: edit.model, description });
-  }
+  const [open, setOpen] = React12.useState(false);
+  const [expanded, setExpanded] = React12.useState(false);
+  const [search, setSearch] = React12.useState(null);
+  const [local, setLocal] = React12.useState(null);
+  const [feedback, setFeedback] = React12.useState(null);
+  const shareId = React12.useId(), promptId = React12.useId(), listId = React12.useId(), pickerId = React12.useId();
+  const addButton = React12.useRef(null);
+  const identity = { epoch: state.epoch, instance: snapshot?.instance };
+  const draft = belongs(local, state) ? local : null;
+  const { selected, retained, conflicts, patch } = project(snapshot, draft);
   const locked = state.status !== "ready" || state.pending || state.refreshing || !snapshot?.writable;
-  const flags = snapshot?.nativeAvailable ? [t(snapshot.nativeEnabled ? "subagent.nativeOn" : "subagent.nativeOff"), t("subagent.models", { count: routes.length })] : snapshot ? [t("subagent.nativeUnavailable")] : [];
-  if (snapshot?.nativeEnabled) {
-    if (snapshot.enabled) flags.push(t("subagent.sharing"));
-    if (snapshot.injectIntoPrompt === true) flags.push(t("subagent.promptInjection"));
-  }
-  const notice = feedback && feedback.epoch === state.epoch && feedback.instance === snapshot?.instance ? feedback.key : null;
-  const editRow = (row, next) => {
-    const key = overrideIdentity(row.provider, row.model);
-    if (locked || conflicts.has(key)) return;
+  const canAdd = !locked && snapshot.nativeWritable && catalog?.groups && (catalog.epoch === void 0 || catalog.epoch === state.epoch);
+  const picking = belongs(search, state) && Boolean(canAdd);
+  const dirty = Object.keys(patch).length > 0;
+  const both = (patch.add || patch.remove) && (patch.edits || patch.enabled !== void 0 || patch.injectIntoPrompt !== void 0);
+  const flags = snapshot?.nativeAvailable ? [t(snapshot.nativeEnabled ? "subagent.nativeOn" : "subagent.nativeOff"), t("subagent.models", { count: selected.size })] : snapshot ? [t("subagent.nativeUnavailable")] : [];
+  if (dirty || conflicts.size) flags.push(t("subagent.dirty"));
+  const notice = belongs(feedback, state) ? feedback.key : null;
+  const change = (update) => {
+    if (locked || api.getSnapshot().pending) return;
     setFeedback(null);
-    setDraft((previous) => {
-      const updated = new Map(draftRows(previous, state) ?? []);
-      if (next === row.description) updated.delete(key);
-      else updated.set(key, { provider: row.provider, model: row.model, description: next, before: row.description });
-      return updated.size ? { epoch: state.epoch, instance: snapshot.instance, rows: updated } : null;
+    setLocal((previous) => {
+      const base = belongs(previous, state) ? previous : null;
+      const next = { ...identity, rows: new Map(base?.rows), switches: { ...base?.switches } };
+      update(next);
+      return next.rows.size || Object.keys(next.switches).length ? next : null;
     });
   };
-  const forget = (keys2) => setDraft((previous) => {
-    const current = draftRows(previous, state);
-    if (!current) return previous;
-    const remaining = new Map(current);
+  const edit = (route, select, text) => {
+    const key = keyOf3(route);
+    if (conflicts.has(key)) return;
+    const original = snapshot.routes.find((row) => keyOf3(row) === key);
+    const before = (original ?? snapshot.retained?.find((row) => keyOf3(row) === key))?.description ?? "";
+    const description = text ?? before;
+    change((next) => {
+      if (Boolean(original) === select && description === before) next.rows.delete(key);
+      else next.rows.set(key, {
+        ...routeOf(route),
+        before,
+        wasSelected: Boolean(original),
+        selected: select,
+        description,
+        nativeRevision: snapshot.nativeRevision
+      });
+    });
+  };
+  const forget = (keys2) => change((next) => {
     for (const key of keys2) {
-      if (remaining.get(key) === edits?.get(key)) remaining.delete(key);
+      next.rows.delete(key);
+      delete next.switches[key];
     }
-    return remaining.size ? { ...previous, rows: remaining } : null;
   });
-  const save = async (patch) => {
-    if (locked || api.getSnapshot().pending) return;
-    const identity = { epoch: state.epoch, instance: snapshot.instance };
+  const save = async () => {
+    if (locked || !dirty || api.getSnapshot().pending) return;
     setFeedback(null);
+    setSearch(null);
     try {
       await api.save(patch, state);
-      if (patch.edits) forget(patch.edits.map((row) => overrideIdentity(row.provider, row.model)));
+      setLocal((previous) => {
+        if (previous !== draft) return previous;
+        if (!conflicts.size) return null;
+        return {
+          ...draft,
+          rows: new Map([...draft.rows].filter(([key]) => conflicts.has(key))),
+          switches: Object.fromEntries(Object.entries(draft.switches).filter(([key]) => conflicts.has(key)))
+        };
+      });
       setFeedback({ ...identity, key: "subagent.saved" });
     } catch (error) {
-      const key = error?.code === "subagent-descriptions/limit" ? "subagent.limit" : error?.status === 409 ? "subagent.stale" : "subagent.saveFailed";
+      const key = error?.code === "subagent-descriptions/partial" ? "subagent.partial" : error?.code === "subagent-descriptions/native-unconfirmed" ? "subagent.nativeUnconfirmed" : error?.code === "subagent-descriptions/catalog" ? "subagent.catalog" : error?.code === "subagent-descriptions/limit" ? "subagent.limit" : error?.status === 409 ? "subagent.stale" : "subagent.saveFailed";
       setFeedback({ ...identity, key });
     }
   };
@@ -5296,14 +6410,14 @@ function SubagentDescriptions({ api, t }) {
     void api.load({ supersede: true });
   };
   const deliverySwitch = (id2, label2, help, field) => {
-    const checked = snapshot[field];
-    const disabled = locked || !checked && !snapshot.nativeAvailable;
-    return h9(
+    const checked = patch[field] ?? snapshot[field];
+    const disabled = locked || conflicts.has(field) || !checked && !snapshot.nativeAvailable;
+    return h11(
       "div",
       { className: "mvp_sad_share" },
-      h9("span", { id: id2, title: t(help) }, t(label2)),
-      h9("span", { id: id2 + "-help", hidden: true }, t(help)),
-      h9("button", {
+      h11("span", { id: id2, title: t(help) }, t(label2)),
+      h11("span", { id: id2 + "-help", hidden: true }, t(help)),
+      h11("button", {
         type: "button",
         role: "switch",
         className: "mvp_switch",
@@ -5312,116 +6426,186 @@ function SubagentDescriptions({ api, t }) {
         "aria-checked": checked,
         disabled,
         onClick: () => {
-          if (!disabled) void save({ [field]: !checked });
+          if (!disabled) change((next) => {
+            if (snapshot[field] === !checked) delete next.switches[field];
+            else next.switches[field] = !checked;
+          });
         }
-      }, h9("span", { className: "mvp_thumb" }))
+      }, h11("span", { className: "mvp_thumb" }))
     );
   };
-  return h9(
+  const closeSearch = () => {
+    setSearch(null);
+    addButton.current?.focus();
+  };
+  const picker = () => {
+    const options = availableModels(catalog.groups, selected, search.query);
+    return h11(
+      "div",
+      { id: pickerId, className: "mvp_sad_picker", onKeyDown: (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeSearch();
+        }
+      } },
+      h11("input", {
+        type: "search",
+        className: "mvp_sad_input mvp_sad_search",
+        autoFocus: true,
+        value: search.query,
+        placeholder: t("subagent.search"),
+        "aria-label": t("subagent.search"),
+        onChange: (event) => setSearch({ ...identity, query: event.currentTarget.value })
+      }),
+      options.size ? h11("div", { className: "mvp_sad_candidates" }, [...options].map(([key, route]) => h11("button", {
+        key,
+        type: "button",
+        className: "mvp_button mvp_button--quiet",
+        disabled: conflicts.has(key),
+        "aria-label": t("subagent.addNamed", route),
+        onClick: () => {
+          edit(route, true, draft?.rows.get(key)?.description);
+          setExpanded(true);
+          closeSearch();
+        }
+      }, h11("span", null, route.model), h11("small", null, route.provider)))) : h11("p", { className: "mvp_sad_status", role: "status" }, t("subagent.noMatches"))
+    );
+  };
+  const modelList = () => h11(
+    "div",
+    { id: listId, hidden: !expanded },
+    selected.size ? h11("div", { className: "mvp_sad_models" }, [...selected].map(([key, row]) => {
+      const { provider, model, description } = row;
+      const conflicted = conflicts.has(key);
+      const removeLabel = t("subagent.removeModel", { provider, model });
+      return h11(
+        "div",
+        { key, className: "mvp_sad_row mvp_sad_choice" },
+        h11("span", { className: "mvp_sad_model" }, h11("strong", null, model), h11("small", null, provider)),
+        h11("input", {
+          type: "text",
+          className: "mvp_sad_input",
+          "aria-label": t("subagent.description", { provider, model }),
+          maxLength: DESCRIPTION_LIMIT,
+          placeholder: t("subagent.placeholder"),
+          disabled: locked || conflicted,
+          "aria-invalid": conflicted || void 0,
+          value: description,
+          onChange: (event) => edit(row, true, event.currentTarget.value)
+        }),
+        snapshot.nativeWritable ? h11("button", {
+          type: "button",
+          className: "mvp_button mvp_button--quiet mvp_sad_remove",
+          title: removeLabel,
+          "aria-label": removeLabel,
+          disabled: locked || conflicted,
+          onClick: () => edit(row, false)
+        }, "×") : null
+      );
+    })) : canAdd ? h11("p", { className: "mvp_sad_status" }, t("subagent.empty")) : null
+  );
+  return h11(
     "details",
     { className: "mvp_card", open, onToggle: (event) => setOpen(event.currentTarget.open) },
-    h9(
+    h11(
       "summary",
       { className: "mvp_sad_head" },
-      h9("strong", null, t("subagent.title")),
-      flags.length ? h9("span", { className: "mvp_sad_status" }, flags.join(" · ")) : null
+      h11("strong", null, t("subagent.title")),
+      flags.length ? h11("span", { className: "mvp_sad_status" }, flags.join(" · ")) : null
     ),
-    open ? h9(
+    open ? h11(
       "div",
       { className: "mvp_sad_body" },
-      !snapshot && state.status !== "error" ? h9("p", { className: "mvp_sad_status", role: "status" }, t("subagent.loading")) : null,
+      !snapshot && state.status !== "error" ? h11("p", { className: "mvp_sad_status", role: "status" }, t("subagent.loading")) : null,
       snapshot ? deliverySwitch(shareId, "subagent.sharing", "subagent.shareHelp", "enabled") : null,
       typeof snapshot?.injectIntoPrompt === "boolean" ? deliverySwitch(promptId, "subagent.promptInjection", "subagent.promptHelp", "injectIntoPrompt") : null,
-      snapshot ? h9(
+      snapshot ? h11(
         "p",
         { className: "mvp_sad_status" },
-        t(!snapshot.nativeAvailable ? snapshot.enabled || snapshot.injectIntoPrompt ? "subagent.deliveryPaused" : "subagent.nativeUnavailable" : snapshot.nativeEnabled ? "subagent.sessionScope" : "subagent.nativeSetup")
+        t(!snapshot.nativeAvailable ? snapshot.enabled || snapshot.injectIntoPrompt ? "subagent.deliveryPaused" : "subagent.nativeUnavailable" : !snapshot.nativeEnabled ? "subagent.nativeSetup" : selected.size ? "subagent.sessionScope" : "subagent.clearLast")
       ) : null,
-      snapshot && !snapshot.writable ? h9("p", { className: "mvp_sad_status" }, t("subagent.readOnly")) : null,
-      routes.length ? h9("div", { className: "mvp_sad_models" }, routes.map((row) => {
-        const { provider, model, description } = row;
-        const key = overrideIdentity(provider, model);
-        const conflicted = conflicts.has(key);
-        return h9(
-          "label",
-          { key, className: "mvp_sad_row" },
-          h9("span", { className: "mvp_sad_model" }, h9("strong", null, model), h9("small", null, provider)),
-          h9("input", {
-            type: "text",
-            className: "mvp_sad_input",
-            "aria-label": t("subagent.description", { provider, model }),
-            maxLength: DESCRIPTION_LIMIT,
-            placeholder: t("subagent.placeholder"),
-            disabled: locked || conflicted,
-            "aria-invalid": conflicted || void 0,
-            value: edits?.get(key)?.description ?? description,
-            onChange: (event) => editRow(row, event.currentTarget.value)
-          })
-        );
-      })) : null,
-      retained.length ? h9(
+      snapshot && !snapshot.writable ? h11("p", { className: "mvp_sad_status" }, t("subagent.readOnly")) : null,
+      snapshot?.nativeAvailable ? h11(
+        "div",
+        { className: "mvp_sad_select" },
+        h11("button", {
+          type: "button",
+          className: "mvp_button mvp_button--quiet",
+          "aria-expanded": expanded,
+          "aria-controls": listId,
+          onClick: () => setExpanded(!expanded)
+        }, t("subagent.models", { count: selected.size })),
+        snapshot.nativeWritable ? h11("button", {
+          type: "button",
+          className: "mvp_button",
+          disabled: !canAdd,
+          ref: addButton,
+          "aria-label": t("subagent.add"),
+          title: t("subagent.add"),
+          "aria-expanded": picking,
+          "aria-controls": picking ? pickerId : void 0,
+          onClick: () => setSearch(picking ? null : { ...identity, query: "" })
+        }, "+") : null
+      ) : null,
+      picking ? picker() : null,
+      snapshot?.nativeAvailable ? modelList() : null,
+      retained.size ? h11(
         "details",
         { className: "mvp_details" },
-        h9("summary", null, t("subagent.retained", { count: retained.length })),
-        h9("div", { className: "mvp_sad_models" }, retained.map(({ provider, model, description }) => h9(
+        h11("summary", null, t("subagent.retained", { count: retained.size })),
+        h11("div", { className: "mvp_sad_models" }, [...retained].map(([key, row]) => h11(
           "div",
-          { className: "mvp_sad_row", key: overrideIdentity(provider, model) },
-          h9("span", { className: "mvp_sad_model" }, h9("strong", null, model), h9("small", null, provider), h9("span", null, description)),
-          h9("div", { className: "mvp_sad_actions" }, h9("button", {
+          { className: "mvp_sad_row", key },
+          h11("span", { className: "mvp_sad_model" }, h11("strong", null, row.model), h11("small", null, row.provider), h11("span", null, row.description)),
+          h11("div", { className: "mvp_sad_actions" }, h11("button", {
             type: "button",
             className: "mvp_button",
-            "aria-label": t("subagent.removeNamed", { provider, model }),
-            disabled: locked,
-            onClick: () => {
-              void save({ edits: [{ provider, model, description: "" }] });
-            }
+            "aria-label": t("subagent.removeNamed", routeOf(row)),
+            disabled: locked || conflicts.has(key),
+            onClick: () => edit(row, false, "")
           }, t("subagent.remove")))
         )))
       ) : null,
-      conflicts.size ? h9(
+      conflicts.size ? h11(
         "div",
         { className: "mvp_sad_actions" },
-        h9("span", { role: "alert" }, t("subagent.draftStale", { count: conflicts.size })),
-        h9("button", {
+        h11("span", { role: "alert" }, t("subagent.draftStale", { count: conflicts.size })),
+        h11("button", {
           type: "button",
           className: "mvp_button",
-          disabled: state.pending,
+          disabled: locked,
           onClick: () => forget(conflicts)
         }, t("subagent.discardStale"))
       ) : null,
-      state.status === "error" ? h9(
+      state.status === "error" ? h11(
         "div",
         { className: "mvp_sad_actions", role: "alert" },
         t("subagent.loadFailed"),
-        h9("button", { type: "button", className: "mvp_button", onClick: reload }, t("subagent.retry"))
+        h11("button", { type: "button", className: "mvp_button", onClick: reload }, t("subagent.retry"))
       ) : null,
-      state.lostReply ? h9(
+      state.lostReply ? h11(
         "div",
         { className: "mvp_sad_actions", role: "alert" },
         t("subagent.previousHost"),
-        h9("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: api.clearLostReply }, t("page.dismissReceipt"))
+        h11("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: api.clearLostReply }, t("page.dismissReceipt"))
       ) : null,
-      routes.length || edits?.size || state.pending || notice ? h9(
+      both ? h11("p", { className: "mvp_sad_status" }, t("subagent.separate")) : null,
+      snapshot ? h11(
         "div",
         { className: "mvp_sad_actions" },
-        routes.length ? h9("button", {
-          type: "button",
-          className: "mvp_button mvp_button--accent",
-          disabled: locked || !updates.length,
-          onClick: () => {
-            if (updates.length) void save({ edits: updates });
-          }
-        }, t("subagent.save")) : null,
-        edits?.size ? h9("button", {
+        h11("button", { type: "button", className: "mvp_button mvp_button--accent", disabled: locked || !dirty, onClick: save }, t("subagent.save")),
+        draft ? h11("button", {
           type: "button",
           className: "mvp_button mvp_button--quiet",
           disabled: state.pending,
           onClick: () => {
-            setDraft(null);
+            setLocal(null);
             setFeedback(null);
+            setSearch(null);
           }
         }, t("subagent.discard")) : null,
-        state.pending || notice ? h9(
+        state.pending || notice ? h11(
           "span",
           { className: "mvp_sad_status", role: notice && notice !== "subagent.saved" ? "alert" : "status" },
           t(state.pending ? "subagent.saving" : notice)
@@ -5432,14 +6616,14 @@ function SubagentDescriptions({ api, t }) {
 }
 
 // client-src/command-mode-view.mjs
-var React11 = require("react");
-var h10 = React11.createElement;
+var React13 = require("react");
+var h12 = React13.createElement;
 function CommandModeSettings({ api, t }) {
   const state = useSource(api);
   const { snapshot, pending, refreshing, lostReply } = state;
-  const [saveUnconfirmed, setSaveUnconfirmed] = React11.useState(false);
-  const titleId = React11.useId();
-  const helpId = React11.useId();
+  const [saveUnconfirmed, setSaveUnconfirmed] = React13.useState(false);
+  const titleId = React13.useId();
+  const helpId = React13.useId();
   const disabled = state.status !== "ready" || pending || refreshing || !snapshot?.writable;
   const loadFailed = state.status === "error";
   const failed = lostReply || saveUnconfirmed || loadFailed;
@@ -5456,14 +6640,14 @@ function CommandModeSettings({ api, t }) {
     if (!saved) setSaveUnconfirmed(true);
   };
   const status = pending ? "commandMode.saving" : refreshing || state.status === "idle" ? "commandMode.loading" : snapshot ? snapshot.enabled ? "commandMode.enabled" : "commandMode.disabled" : null;
-  return h10(
+  return h12(
     "section",
     { className: "mvp_card", "aria-labelledby": titleId },
-    h10(
+    h12(
       "div",
       { className: "mvp_commandModeRow" },
-      h10("strong", { className: "mvp_cardTitle", id: titleId, title: t("commandMode.help") }, t("commandMode.title")),
-      h10(
+      h12("strong", { className: "mvp_cardTitle", id: titleId, title: t("commandMode.help") }, t("commandMode.title")),
+      h12(
         "button",
         {
           type: "button",
@@ -5475,25 +6659,25 @@ function CommandModeSettings({ api, t }) {
           disabled,
           onClick: toggle
         },
-        h10("span", { className: "mvp_thumb" })
+        h12("span", { className: "mvp_thumb" })
       )
     ),
-    h10("span", { id: helpId, hidden: true }, t("commandMode.help")),
-    status ? h10("p", { className: "mvp_cardNote", role: "status" }, t(status)) : null,
-    snapshot && !snapshot.writable ? h10("p", { className: "mvp_cardNote" }, t("commandMode.readOnly")) : null,
-    failed ? h10(
+    h12("span", { id: helpId, hidden: true }, t("commandMode.help")),
+    status ? h12("p", { className: "mvp_cardNote", role: "status" }, t(status)) : null,
+    snapshot && !snapshot.writable ? h12("p", { className: "mvp_cardNote" }, t("commandMode.readOnly")) : null,
+    failed ? h12(
       "div",
       { className: "mvp_commandModeActions", role: "alert" },
-      h10("span", { className: "mvp_cardNote" }, t(lostReply ? "commandMode.unconfirmed" : saveUnconfirmed ? "commandMode.saveFailed" : "commandMode.loadFailed")),
-      h10("button", { type: "button", className: "mvp_button", disabled: pending || refreshing, onClick: readAgain }, t("commandMode.retry"))
+      h12("span", { className: "mvp_cardNote" }, t(lostReply ? "commandMode.unconfirmed" : saveUnconfirmed ? "commandMode.saveFailed" : "commandMode.loadFailed")),
+      h12("button", { type: "button", className: "mvp_button", disabled: pending || refreshing, onClick: readAgain }, t("commandMode.retry"))
     ) : null
   );
 }
 
 // client-src/settings-section.mjs
-var React12 = require("react");
-var h11 = React12.createElement;
-var EMPTY = [];
+var React14 = require("react");
+var h13 = React14.createElement;
+var EMPTY2 = [];
 function focusFirstAvailable(...targets) {
   const target = targets.find((node) => typeof node?.focus === "function" && node.isConnected !== false && !node.disabled && !node.closest?.("[hidden]"));
   target?.focus();
@@ -5502,61 +6686,71 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
   function ModelDirectory({ t, state, features, active: active2, directoryId }) {
     const { hidden, snapshot } = useHidden(visibilityStore);
     const overrideState = useSource(overrides);
-    const [operation, setOperation] = React12.useState(null);
-    const [writeError, setError] = React12.useState(null);
+    const [operation, setOperation] = React14.useState(null);
+    const [writeError, setError] = React14.useState(null);
     const writeEpoch = snapshot.epoch;
     const busy = operation?.epoch === writeEpoch;
     const error = writeError?.epoch === writeEpoch ? writeError.message : null;
-    const [refreshing, setRefreshing] = React12.useState(false);
-    const [reloading, setReloading] = React12.useState(false);
-    const [collapsed, setCollapsed] = React12.useState(readCollapsedGroups);
-    const [matchFold, setMatchFold] = React12.useState(null);
-    const [editing, setEditing] = React12.useState(null);
-    const [receipt, setReceipt] = React12.useState(null);
-    const [confirm, setConfirm] = React12.useState(null);
-    const [facts, setFacts] = React12.useState(null);
-    const [filter, setFilter] = React12.useState("all");
-    const [visibility, setVisibility] = React12.useState("all");
-    const [query, setQuery] = React12.useState("");
-    const [multimodalOnly, setMultimodalOnly] = React12.useState(false);
-    const [reasoningOnly, setReasoningOnly] = React12.useState(false);
-    const [contextRange, setContextRange] = React12.useState("any");
-    const [family, setFamily] = React12.useState("");
-    const editTrigger = React12.useRef(null);
-    const editGroupTrigger = React12.useRef(null);
-    const editorRoot = React12.useRef(null);
-    const pendingFocus = React12.useRef(null);
-    const searchInput = React12.useRef(null);
-    const writeLock = React12.useRef(false);
-    const editorId = React12.useId();
-    const groupId = React12.useId();
-    React12.useEffect(() => {
+    const [refreshing, setRefreshing] = React14.useState(false);
+    const [reloading, setReloading] = React14.useState(false);
+    const [collapsed, setCollapsed] = React14.useState(readCollapsedGroups);
+    const [matchFold, setMatchFold] = React14.useState(null);
+    const [editing, setEditing] = React14.useState(null);
+    const [receipt, setReceipt] = React14.useState(null);
+    const [confirm, setConfirm] = React14.useState(null);
+    const [facts, setFacts] = React14.useState(null);
+    const [filter, setFilter] = React14.useState("all");
+    const [visibility, setVisibility] = React14.useState("all");
+    const [query, setQuery] = React14.useState("");
+    const [multimodalOnly, setMultimodalOnly] = React14.useState(false);
+    const [reasoningOnly, setReasoningOnly] = React14.useState(false);
+    const [contextRange, setContextRange] = React14.useState("any");
+    const [family, setFamily] = React14.useState("");
+    const editTrigger = React14.useRef(null);
+    const editGroupTrigger = React14.useRef(null);
+    const editorRoot = React14.useRef(null);
+    const pendingFocus = React14.useRef(null);
+    const searchInput = React14.useRef(null);
+    const writeLock = React14.useRef(false);
+    const editorId = React14.useId();
+    const groupId = React14.useId();
+    React14.useEffect(() => {
       if (!confirm && pendingFocus.current) {
         const targets = pendingFocus.current;
         pendingFocus.current = null;
         focusFirstAvailable(...targets, searchInput.current);
       }
     }, [confirm, editing?.id]);
-    const groups = active2 ? state.groups : EMPTY;
+    const prefs = React14.useMemo(() => readPreferences(snapshot.value?.preferences), [snapshot.value]);
+    const [onlyFavorites, setOnlyFavorites] = React14.useState(false);
+    const drag = React14.useRef(null);
+    const [rankHint, announce] = React14.useState("");
+    const groups = React14.useMemo(() => !active2 ? EMPTY2 : state.groups.map((group) => ({
+      ...group,
+      models: rankModels(group.models ?? [], group.id, prefs)
+    })), [active2, state.groups, prefs]);
     const supportsOverrides = features.includes("overrides");
     const overridesReady = overrideState.status === "ready" && overrideState.available === true;
     const canOpenEditor = state.status === "ready" && supportsOverrides && overridesReady && !overrideState.pending && !overrideState.refreshing;
-    const entryById = React12.useMemo(() => new Map(overrideState.entries.map((entry) => [overrideIdentity(entry.provider, entry.model), entry])), [overrideState.entries]);
-    const catalogById = React12.useMemo(() => new Map(groups.map((group) => [group.id, group])), [groups]);
+    const entryById = React14.useMemo(() => new Map(overrideState.entries.map((entry) => [overrideIdentity(entry.provider, entry.model), entry])), [overrideState.entries]);
+    const catalogById = React14.useMemo(() => new Map(groups.map((group) => [group.id, group])), [groups]);
     const total = countModels(groups);
-    const { kinds, families: families2 } = React12.useMemo(() => {
+    const { kinds, families: families2 } = React14.useMemo(() => {
       const models = groups.flatMap((group) => group.models ?? []);
       return { kinds: countKinds(models), families: directoryFamilies(models) };
     }, [groups]);
     const normalized = query.trim().toLowerCase();
     const byModel = Boolean(family);
-    const activeFilters = Boolean(filter !== "all" || visibility !== "all" || normalized || multimodalOnly || reasoningOnly || contextRange !== "any" || family);
-    const blocks = React12.useMemo(() => {
-      const matches = activeFilters ? computeFilteredGroups(groups, { filter, visibility, query: normalized, multimodalOnly, reasoningOnly, contextRange, family, hidden }) : groups;
-      return directoryGroups(matches, hidden, byModel);
-    }, [groups, activeFilters, filter, visibility, normalized, multimodalOnly, reasoningOnly, contextRange, family, hidden, byModel]);
+    const activeFilters = Boolean(onlyFavorites || filter !== "all" || visibility !== "all" || normalized || multimodalOnly || reasoningOnly || contextRange !== "any" || family);
+    const blocks = React14.useMemo(() => {
+      const matches2 = activeFilters ? computeFilteredGroups(groups, { filter, visibility, query: normalized, multimodalOnly, reasoningOnly, contextRange, family, hidden }) : groups;
+      if (!onlyFavorites) return directoryGroups(matches2, hidden, byModel);
+      const stars = new Set(prefs.favorites);
+      const chosen = matches2.map((g) => ({ ...g, models: g.models.filter((m) => stars.has(overrideIdentity(g.id, m.id))) })).filter((g) => g.models.length);
+      return directoryGroups(chosen, hidden, byModel);
+    }, [groups, prefs, onlyFavorites, activeFilters, filter, visibility, normalized, multimodalOnly, reasoningOnly, contextRange, family, hidden, byModel]);
     const matchCount = blocks.reduce((sum, block) => sum + block.rows.length, 0);
-    const duplicateProviders = React12.useMemo(() => {
+    const duplicateProviders = React14.useMemo(() => {
       const seen = /* @__PURE__ */ new Set(), duplicates = /* @__PURE__ */ new Set();
       if (byModel) for (const group of groups) {
         const name = providerLabel(group, t) || group.id;
@@ -5565,8 +6759,8 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       }
       return duplicates;
     }, [groups, byModel, t]);
-    const hiddenMatches = React12.useMemo(() => blocks.flatMap((block) => block.hidden), [blocks]);
-    const hiddenCount = React12.useMemo(() => {
+    const hiddenMatches = React14.useMemo(() => blocks.flatMap((block) => block.hidden), [blocks]);
+    const hiddenCount = React14.useMemo(() => {
       if (!activeFilters) return hiddenMatches.length;
       let count = 0;
       for (const group of groups) for (const model of group.models ?? []) if (modelIsHidden(hidden, group, model)) count++;
@@ -5605,6 +6799,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       setReasoningOnly(false);
       setContextRange("any");
       setFamily("");
+      setOnlyFavorites(false);
       setMatchFold(null);
     };
     const hiddenWritable = snapshot.status === "ready" && snapshot.writable && !snapshot.refreshing && !snapshot.pending;
@@ -5689,7 +6884,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const proof = reference ? evidence?.referenceReasoning : evidence?.reasoningEfforts ?? evidence?.reasoning;
     const referenceSource = proof?.catalog || (reference ? editorModel.referenceReasoningSource : editorModel?.reasoningCatalog) || proof?.source || sourceOf(editorModel, "reasoning");
     const referenceLabel = ["unknown", "config", "provider", "adapter", "manual", "inferred", "official", "public", "snapshot", "catalog"].includes(referenceSource) ? sourceLabel(referenceSource, t) : referenceSource;
-    const editor = editing ? h11(ModelOverrideEditor, {
+    const editor = editing ? h13(ModelOverrideEditor, {
       // Never nest this element inside a group or a row: React tracks this key among the SAME siblings,
       // even when the row is filtered out, folded, removed or re-ordered by a background catalog read.
       key: "draft:" + editing.id,
@@ -5724,32 +6919,32 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         void catalog.afterChange({ fresh: false });
       }
     }) : null;
-    const note = receipt && receipt.epoch === state.epoch ? h11(
+    const note = receipt && receipt.epoch === state.epoch ? h13(
       "div",
       { key: "write-receipt", className: "mvp_receipt", role: "status" },
-      h11("strong", null, receipt.name),
+      h13("strong", null, receipt.name),
       " · ",
       receipt.message,
-      h11("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: () => setReceipt(null) }, t("page.dismissReceipt"))
+      h13("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: () => setReceipt(null) }, t("page.dismissReceipt"))
     ) : null;
     let placedReceipt = false;
     const rows = [];
     if (editor && !editorGroup) rows.push(editor);
     for (const [index, block] of blocks.entries()) {
-      const { key, rows: matches } = block;
-      const allCount = catalogById.get(key)?.models?.length ?? matches.length;
-      const name = byModel ? key : providerLabel(matches[0].group, t) || key;
-      const folded = byModel ? matchFold?.get("model:" + key) ?? matches.every((row) => collapsed.has(row.group.id)) : isFolded(matches[0]);
+      const { key, rows: matches2 } = block;
+      const allCount = catalogById.get(key)?.models?.length ?? matches2.length;
+      const name = byModel ? key : providerLabel(matches2[0].group, t) || key;
+      const folded = byModel ? matchFold?.get("model:" + key) ?? matches2.every((row) => collapsed.has(row.group.id)) : isFolded(matches2[0]);
       const countId = groupId + "-" + index;
       const ownsEditor = editorGroup === block;
       const draftHintId = ownsEditor && editorFolded && editing.dirty ? countId + "-draft" : void 0;
       const visible = block.hidden.length > 0;
       const routes = visible ? block.hidden : block.shown;
       const actionKey = visible ? activeFilters ? "group.showFiltered" : "group.showAll" : activeFilters ? "group.hideFiltered" : "group.hideAll";
-      rows.push(h11(
+      rows.push(h13(
         "div",
         { key: (byModel ? "model:" : "head:") + key, className: "mvp_groupHead" },
-        h11(
+        h13(
           "button",
           {
             type: "button",
@@ -5760,12 +6955,12 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
             "aria-label": t(folded ? "group.expandNamed" : "group.collapseNamed", { name }),
             onClick: () => fold([block], !folded)
           },
-          h11("span", { className: "mvp_chevron", "aria-hidden": true }, folded ? "▸" : "▾"),
-          h11("span", { className: "mvp_groupName", title: name }, name),
-          h11("span", { className: "mvp_groupCount", id: countId }, byModel ? t("directory.family.count", { count: block.providers.size, enabled: block.shown.length, total: matches.length }) : activeFilters ? t("group.matchCount", { matches: matches.length, total: allCount, enabled: block.shown.length }) : t("group.count", { enabled: block.shown.length, total: allCount })),
-          draftHintId ? h11("span", { className: "mvp_groupCount", id: draftHintId }, t("group.draftPending")) : null
+          h13("span", { className: "mvp_chevron", "aria-hidden": true }, folded ? "▸" : "▾"),
+          h13("span", { className: "mvp_groupName", title: name }, name),
+          h13("span", { className: "mvp_groupCount", id: countId }, byModel ? t("directory.family.count", { count: block.providers.size, enabled: block.shown.length, total: matches2.length }) : activeFilters ? t("group.matchCount", { matches: matches2.length, total: allCount, enabled: block.shown.length }) : t("group.count", { enabled: block.shown.length, total: allCount })),
+          draftHintId ? h13("span", { className: "mvp_groupCount", id: draftHintId }, t("group.draftPending")) : null
         ),
-        h11("button", {
+        h13("button", {
           type: "button",
           className: "mvp_button mvp_button--quiet",
           disabled: disabled || !routes.length,
@@ -5773,7 +6968,8 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         }, t(actionKey, { count: routes.length }))
       ));
       if (ownsEditor && !editedShown) rows.push(editor);
-      if (!folded) for (const row of matches) {
+      const keys2 = matches2.map((row) => row.id);
+      if (!folded) for (const [rowIndex, row] of matches2.entries()) {
         const { group, model, id: id2, shown, route } = row;
         const label2 = byModel ? providerLabel(group, t) || group.id : null;
         const provider = duplicateProviders.has(label2) ? `${label2} (${group.id})` : label2;
@@ -5781,7 +6977,23 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           rows.push(modelRow({ group, model, provider, rowId: id2, t, folded: true, onFold: () => fold([{ rows: [row] }], false) }));
           continue;
         }
+        const order = rowOrder({
+          prefs,
+          disabled,
+          group,
+          model,
+          keys: keys2,
+          t,
+          drag,
+          epoch: snapshot.epoch,
+          revision: snapshot.revision,
+          index: rowIndex,
+          byModel,
+          announce,
+          save: (next) => runWrite(() => visibilityStore.savePreferences(next, snapshot), "page.visibilityFailed")
+        });
         rows.push(modelRow({
+          order,
           group,
           model,
           provider,
@@ -5812,7 +7024,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const loading = state.status === "loading" || state.status === "idle";
     const options = [["all", total], ...Object.entries(kinds).filter(([key, count]) => key !== "other" && (count || filter === key))];
     const failed = (state.providers ?? []).filter((provider) => provider && (provider.status === "failed" || provider.status === "unauthorized"));
-    const filterButton = (key, label2, pressed, action, tooltip) => h11("button", {
+    const filterButton = (key, label2, pressed, action, tooltip) => h13("button", {
       key,
       type: "button",
       className: "mvp_filter",
@@ -5824,8 +7036,8 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         clientTrace("filters", "change", { status: key });
       }
     }, label2);
-    const actionButton = (label2, title, action, off) => h11("button", { type: "button", className: "mvp_button", disabled: off, title: t(title), onClick: action }, t(label2));
-    const banner = (text, warn = false) => h11("div", { className: "mvp_banner" + (warn ? " mvp_banner--warn" : ""), role: warn ? "alert" : "status" }, text);
+    const actionButton = (label2, title, action, off) => h13("button", { type: "button", className: "mvp_button", disabled: off, title: t(title), onClick: action }, t(label2));
+    const banner = (text, warn = false) => h13("div", { className: "mvp_banner" + (warn ? " mvp_banner--warn" : ""), role: warn ? "alert" : "status" }, text);
     let confirmation = null;
     if (confirm?.kind === "visibility") {
       const block = confirm.byModel === byModel && blocks.find((item) => item.key === confirm.group);
@@ -5833,7 +7045,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       const currentIds = new Set(current.map((r) => overrideIdentity(r.provider, r.model)));
       const changed = confirm.epoch !== state.epoch || confirm.visibilityInstance !== snapshot.instance || confirm.visibilityRevision !== snapshot.revision || currentIds.size !== confirm.routes.length || confirm.routes.some((r) => !currentIds.has(overrideIdentity(r.provider, r.model)));
       const count = confirm.routes.length;
-      confirmation = h11(SettingsConfirm, {
+      confirmation = h13(SettingsConfirm, {
         title: t(confirm.visible ? "page.confirmEnable" : "page.confirmDisable", { count }),
         description: t("page.confirmScope", { scope: confirm.scope, count }),
         targets: confirm.routes,
@@ -5850,7 +7062,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         }
       });
     } else if (confirm?.kind === "discard") {
-      confirmation = h11(SettingsConfirm, {
+      confirmation = h13(SettingsConfirm, {
         title: t("override.discardTitle"),
         description: t("override.discardDescription", { name: editing?.entry.model ?? "" }),
         confirmLabel: t("override.discard"),
@@ -5865,7 +7077,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         }
       });
     }
-    return h11(
+    return h13(
       "section",
       {
         className: "mvp_card mvp_directory",
@@ -5873,30 +7085,36 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         "aria-label": t("page.title"),
         hidden: !active2
       },
-      h11(
+      h13(
         "div",
         { className: "mvp_head" },
-        h11(
+        h13(
           "div",
           { className: "mvp_headMain" },
-          h11("h2", { className: "mvp_title" }, t("page.title")),
-          h11("span", { className: "mvp_summary", role: loading ? "status" : void 0 }, total ? t("page.summary", { visible: total - hiddenCount, total }) : t(loading ? "page.loading" : "page.empty"))
+          h13("h2", { className: "mvp_title" }, t("page.title")),
+          h13("span", { className: "mvp_summary", role: loading ? "status" : void 0 }, total ? t("page.summary", { visible: total - hiddenCount, total }) : t(loading ? "page.loading" : "page.empty"))
         ),
-        h11(
+        h13(
           "div",
           { className: "mvp_headActions" },
-          h11(ModelCsvExport, { catalog, epoch: state.epoch, t }),
+          h13(ModelCsvExport, { catalog, epoch: state.epoch, t }),
           actionButton(refreshing ? "page.refreshing" : "page.refresh", "page.refreshTitle", () => runCatalogAction(false), busy || refreshing || reloading),
           actionButton(reloading ? "page.reloading" : "page.reload", features.includes("reload") ? "page.reloadTitle" : "page.reloadUnavailable", () => runCatalogAction(true), busy || reloading || !features.includes("reload"))
         )
       ),
-      h11(
+      rankHint ? h13("div", { role: "status", className: "mvp_cardNote" }, rankHint) : null,
+      h13(BackupPanel, { key: "backups:" + state.epoch, t, active: active2, onRestored: () => Promise.all([
+        visibilityStore.load({ supersede: true }),
+        overrides.load({ supersede: true }),
+        catalog.afterChange({ fresh: false })
+      ]) }),
+      h13(
         "div",
         { className: "mvp_filters" },
-        h11(
+        h13(
           "div",
           { className: "mvp_filterFields" },
-          h11("input", {
+          h13("input", {
             className: "mvp_searchInput",
             type: "search",
             value: query,
@@ -5905,37 +7123,38 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
             "aria-label": t("page.searchPlaceholder"),
             onInput: (event) => changeFilter(setQuery, event.target.value)
           }),
-          h11(
+          h13(
             "select",
             { className: "mvp_contextSelect", value: family, "aria-label": t("directory.family"), onChange: (event) => changeFilter(setFamily, event.target.value) },
-            h11("option", { value: "" }, t("directory.family.all")),
-            (family && !families2.includes(family) ? [...families2, family] : families2).map((name) => h11("option", { key: name, value: name }, name === OTHER_FAMILY ? t("directory.family.other") : name))
+            h13("option", { value: "" }, t("directory.family.all")),
+            (family && !families2.includes(family) ? [...families2, family] : families2).map((name) => h13("option", { key: name, value: name }, name === OTHER_FAMILY ? t("directory.family.other") : name))
           ),
-          h11(
+          h13(
             "select",
             { className: "mvp_contextSelect", value: contextRange, "aria-label": t("directory.context"), title: t("directory.rangeHint"), onChange: (event) => changeFilter(setContextRange, event.target.value) },
-            CONTEXT_RANGES.map((key) => h11("option", { key, value: key }, t("directory.context." + key)))
+            CONTEXT_RANGES.map((key) => h13("option", { key, value: key }, t("directory.context." + key)))
           ),
-          h11(
+          h13(
             "select",
             { className: "mvp_contextSelect", value: visibility, "aria-label": t("page.visibility.label"), onChange: (event) => changeFilter(setVisibility, event.target.value) },
-            ["all", "enabled", "disabled"].map((key) => h11("option", { key, value: key }, t("page.visibility." + key)))
+            ["all", "enabled", "disabled"].map((key) => h13("option", { key, value: key }, t("page.visibility." + key)))
           )
         ),
-        h11("div", { className: "mvp_filterGroup", role: "group", "aria-label": t("override.kind") }, options.map(([key, count]) => filterButton(key, t("page.filter." + key) + " " + count, filter === key, () => setFilter(key)))),
-        h11(
+        h13("div", { className: "mvp_filterGroup", role: "group", "aria-label": t("override.kind") }, options.map(([key, count]) => filterButton(key, t("page.filter." + key) + " " + count, filter === key, () => setFilter(key)))),
+        h13(
           "div",
           { className: "mvp_filterGroup" },
+          filterButton("favorites", t("order.only"), onlyFavorites, () => setOnlyFavorites(!onlyFavorites), t("order.rankHint")),
           filterButton("multimodal", t("page.capability.multimodal"), multimodalOnly, () => setMultimodalOnly(!multimodalOnly), t("page.capability.multimodalTitle")),
           filterButton("reasoning", t("page.capability.reasoning"), reasoningOnly, () => setReasoningOnly(!reasoningOnly), t("page.capability.reasoningTitle"))
         )
       ),
-      h11(
+      h13(
         "div",
         { className: "mvp_listTools" },
-        activeFilters ? h11("span", { className: "mvp_summary", role: "status" }, t("page.matchCount", { count: matchCount })) : null,
-        activeFilters ? h11("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: resetFilters }, t("page.clearFilters")) : null,
-        h11(
+        activeFilters ? h13("span", { className: "mvp_summary", role: "status" }, t("page.matchCount", { count: matchCount })) : null,
+        activeFilters ? h13("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: resetFilters }, t("page.clearFilters")) : null,
+        h13(
           "button",
           {
             type: "button",
@@ -5945,56 +7164,73 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           },
           t(activeFilters ? "page.showMatches" : "page.showAll", { count: hiddenMatches.length })
         ),
-        h11(
+        h13(
           "button",
           { type: "button", className: "mvp_button mvp_button--quiet", disabled: !blocks.length, onClick: () => fold(blocks, !anyCollapsed) },
           t(activeFilters ? anyCollapsed ? "page.expandMatches" : "page.collapseMatches" : anyCollapsed ? "page.expandGroups" : "page.collapseGroups")
         ),
-        h11("details", { className: "mvp_details" }, h11("summary", null, t("page.listHelp")), h11("p", null, t("page.listHint")), h11("p", null, t("directory.filterHint")), h11("p", null, t("directory.rangeHint")))
+        h13("details", { className: "mvp_details" }, h13("summary", null, t("page.listHelp")), h13("p", null, t("page.listHint")), h13("p", null, t("directory.filterHint")), h13("p", null, t("directory.rangeHint")))
       ),
       !hiddenWritable && !snapshot.refreshing && !snapshot.pending && snapshot.status !== "loading" && snapshot.status !== "idle" ? banner(t("page.visibilityReadOnly")) : null,
       failed.length ? banner(t("page.probeFailures", { names: failed.map((entry) => entry.name || entry.id).join(" · ") }), true) : null,
       state.source === "catalog" && state.detailsError ? banner(t("page.metaFallback")) : null,
       state.failures.length ? banner(t("page.providerFailures", { names: state.failures.map((entry) => entry.name || entry.id).join(" · ") }), true) : null,
       supportsOverrides && overrideState.available === false ? banner(t("override.unavailable")) : null,
-      supportsOverrides && overrideState.status === "error" ? banner(h11(
-        React12.Fragment,
+      supportsOverrides && overrideState.status === "error" ? banner(h13(
+        React14.Fragment,
         null,
         t("override.listFailed", { message: overrideState.error }),
         " ",
-        h11("button", { type: "button", className: "mvp_button", onClick: () => {
+        h13("button", { type: "button", className: "mvp_button", onClick: () => {
           void overrides.load();
         } }, t("override.retryList"))
       ), true) : null,
       error ? banner(error, true) : null,
       state.error ? banner(t("page.error", { message: state.error }), true) : null,
-      h11("div", { className: "mvp_groups" }, rows),
-      !matchCount && !loading && !state.error ? h11("p", { className: "mvp_note" }, t(total && activeFilters ? "page.filterEmpty" : "page.empty")) : null,
+      h13("div", { className: "mvp_groups" }, rows),
+      !matchCount && !loading && !state.error ? h13("p", { className: "mvp_note" }, t(total && activeFilters ? "page.filterEmpty" : "page.empty")) : null,
       active2 ? confirmation : null
     );
   }
   function ModelVisibilitySection({ t, state }) {
-    const [view, setView] = React12.useState({ active: "providers", catalog: false, tools: false });
-    const directoryId = React12.useId();
-    const toolsId = React12.useId();
+    const [view, setView] = React14.useState({ active: "providers", catalog: false, tools: false });
+    const directoryId = React14.useId();
+    const toolsId = React14.useId();
     const featuresKnown = state.source === "host" && Array.isArray(state.learned?.features);
-    const features = featuresKnown ? state.learned.features : EMPTY;
+    const features = featuresKnown ? state.learned.features : EMPTY2;
     const canSetSourceMode = features.includes("verifySourceModes");
     const supportsVerify = canSetSourceMode || features.includes("verifyWeb");
     const observeVerify = !featuresKnown || features.includes("verify") || supportsVerify;
     const activeTools = view.active === "tools";
+    const vis = useSource(visibilityStore);
+    const [pickerError, setPickerError] = React14.useState(false);
     const canReadNotes = !featuresKnown || features.includes("subagentDescriptions");
     const keepNotes = canReadNotes || Boolean(subagentDescriptions?.getSnapshot().snapshot);
-    const tools = h11("section", {
+    const tools = h13("section", {
       className: "mvp_modelTools",
       id: toolsId,
       "aria-label": t("page.tools"),
       hidden: !activeTools
     }, view.tools ? [
-      activeTools && commandMode && (!featuresKnown || features.includes("commandMode")) ? h11(CommandModeSettings, { key: "command", api: commandMode, t }) : null,
-      subagentDescriptions && keepNotes ? h11("div", { key: "notes", hidden: !canReadNotes }, h11(SubagentDescriptions, { api: subagentDescriptions, t })) : null,
-      !canReadNotes && keepNotes ? h11("p", { key: "notes-paused", className: "mvp_cardNote", role: "status" }, t("directory.notesUnavailable")) : null,
-      h11(VerifyPanel, {
+      h13(SelectionOptions, {
+        key: "selection",
+        prefs: readPreferences(vis.value?.preferences),
+        t,
+        disabled: !vis.writable || vis.status !== "ready" || vis.refreshing || vis.pending,
+        save: async (prefs) => {
+          setPickerError(false);
+          try {
+            if (!await visibilityStore.savePreferences(prefs, vis)) setPickerError(true);
+          } catch {
+            setPickerError(true);
+          }
+        }
+      }),
+      pickerError ? h13("p", { key: "picker-error", role: "alert", className: "mvp_cardNote" }, t("page.visibilityFailed")) : null,
+      activeTools && commandMode && (!featuresKnown || features.includes("commandMode")) ? h13(CommandModeSettings, { key: "command", api: commandMode, t }) : null,
+      subagentDescriptions && keepNotes ? h13("div", { key: "notes", hidden: !canReadNotes }, h13(SubagentDescriptions, { api: subagentDescriptions, catalog: state, t })) : null,
+      !canReadNotes && keepNotes ? h13("p", { key: "notes-paused", className: "mvp_cardNote", role: "status" }, t("directory.notesUnavailable")) : null,
+      h13(VerifyPanel, {
         key: "verify",
         active: activeTools,
         verify,
@@ -6007,16 +7243,16 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         canSetMode: features.includes("verifyModes"),
         canSetSourceMode
       }),
-      h11(AboutPanel, { key: "about:" + state.epoch, t, features, active: activeTools })
+      h13(AboutPanel, { key: "about:" + state.epoch, t, features, active: activeTools })
     ] : null);
     const sections = [["providers", "page.providers"], ["catalog", "page.title", directoryId], ["tools", "page.tools", toolsId]];
-    return h11(
-      React12.Fragment,
+    return h13(
+      React14.Fragment,
       null,
-      h11(
+      h13(
         "nav",
         { className: "mvp_modelNav", "aria-label": t("page.sections"), "data-mvp-model-view": view.active },
-        sections.map(([id2, label2, panel]) => h11("button", {
+        sections.map(([id2, label2, panel]) => h13("button", {
           key: id2,
           type: "button",
           "aria-pressed": id2 === view.active,
@@ -6024,171 +7260,34 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           onClick: () => setView((previous) => ({ ...previous, active: id2, [id2]: true }))
         }, t(label2)))
       ),
-      h11(
+      h13(
         "div",
         { className: "mvp_page", hidden: view.active === "providers" },
-        view.catalog ? h11(ModelDirectory, { t, state, features, active: view.active === "catalog", directoryId }) : h11("section", { id: directoryId, hidden: true }),
+        view.catalog ? h13(ModelDirectory, { t, state, features, active: view.active === "catalog", directoryId }) : h13("section", { id: directoryId, hidden: true }),
         tools
       )
     );
   }
   return function HostModelVisibilitySection({ t }) {
     const state = useSource(catalog);
-    return h11(ModelVisibilitySection, { key: state.epoch, t, state });
+    return h13(ModelVisibilitySection, { key: state.epoch, t, state });
   };
-}
-
-// client-src/composer-filter.mjs
-var EMPTY2 = Object.freeze([]);
-function hiddenListOf(snapshot) {
-  const value = snapshot && snapshot.value;
-  return value && Array.isArray(value[FIELD]) ? value[FIELD] : EMPTY2;
-}
-function replaceMethod(target, name, wrapper) {
-  const original = Object.getOwnPropertyDescriptor(target, name);
-  Object.defineProperty(target, name, {
-    configurable: original?.configurable ?? true,
-    enumerable: original?.enumerable ?? false,
-    writable: original && "writable" in original ? original.writable : true,
-    value: wrapper
-  });
-  return () => {
-    if (Object.getOwnPropertyDescriptor(target, name)?.value !== wrapper) return;
-    if (original) Object.defineProperty(target, name, original);
-    else delete target[name];
-  };
-}
-function patchDirectoryStore(store, form) {
-  const readBase = store.getSnapshot.bind(store);
-  const publishBase = typeof store.set === "function" ? store.set.bind(store) : null;
-  let active2 = true;
-  let snapshot = null;
-  let lastBase;
-  let lastList;
-  let hidden;
-  const build = (baseSnapshot) => {
-    const selection2 = baseSnapshot.current;
-    const groups = [];
-    let changed = false;
-    for (const group of baseSnapshot.groups ?? []) {
-      const all = group.models ?? [];
-      const models = all.filter((model) => !hidden.hasRoute(group.id, model.id, model.kind, model.name) || selection2?.provider === group.id && selection2.model === model.id);
-      if (models.length === all.length) groups.push(group);
-      else {
-        changed = true;
-        if (models.length > 0) groups.push({ ...group, models });
-      }
-    }
-    return changed ? { ...baseSnapshot, groups } : baseSnapshot;
-  };
-  const current = () => {
-    const baseSnapshot = readBase();
-    if (!active2) return baseSnapshot;
-    const list = hiddenListOf(form.getSnapshot());
-    if (baseSnapshot === lastBase && list === lastList) return snapshot;
-    if (list !== lastList) hidden = hiddenIndex(list);
-    const next = build(baseSnapshot);
-    const sameGroups = baseSnapshot === lastBase && next !== baseSnapshot && snapshot !== baseSnapshot && next.groups.length === snapshot.groups.length && next.groups.every((group, index) => {
-      const prior = snapshot.groups[index];
-      return group === prior || group.id === prior.id && group.models.length === prior.models.length && group.models.every((model, modelIndex) => model === prior.models[modelIndex]);
-    });
-    lastBase = baseSnapshot;
-    lastList = list;
-    if (!sameGroups) snapshot = next;
-    return snapshot;
-  };
-  snapshot = readBase();
-  let published = snapshot;
-  const restoreSnapshot = replaceMethod(store, "getSnapshot", current);
-  const notify = () => {
-    if (publishBase) publishBase({ ...readBase() });
-  };
-  return {
-    emit() {
-      if (published === current()) return;
-      notify();
-      published = current();
-    },
-    restore({ notifyReaders = true } = {}) {
-      if (!active2) return;
-      const changed = current() !== readBase();
-      active2 = false;
-      restoreSnapshot();
-      if (changed && notifyReaders) notify();
-      snapshot = lastBase = lastList = hidden = null;
-    }
-  };
-}
-function installComposerFilter(scope, form) {
-  const models = scope.modelDirectories;
-  const original = models.directoryFor;
-  if (typeof original !== "function") return;
-  scope.effect(() => {
-    const records = /* @__PURE__ */ new Map();
-    const ensure = (directory) => {
-      const store = directory?.store;
-      if (!store || records.has(store)) return directory;
-      let record2;
-      try {
-        record2 = patchDirectoryStore(store, form);
-        let restoreDispose;
-        const stop = (notifyReaders) => {
-          records.delete(store);
-          clientTrace("composer", "detach", { count: records.size });
-          restoreDispose?.();
-          record2.restore({ notifyReaders });
-        };
-        const dispose = directory.dispose;
-        if (typeof dispose !== "function") throw new Error("Directory has no scope disposer");
-        restoreDispose = replaceMethod(directory, "dispose", function(...args) {
-          stop(false);
-          return dispose.apply(this, args);
-        });
-        records.set(store, { emit: record2.emit, stop });
-        clientTrace("composer", "attach", { count: records.size });
-        record2.emit();
-      } catch (_error) {
-        const installed = records.get(store);
-        if (installed) installed.stop(false);
-        else record2?.restore({ notifyReaders: false });
-      }
-      return directory;
-    };
-    let restoreResolver;
-    try {
-      restoreResolver = replaceMethod(models, "directoryFor", function(sessionId) {
-        return ensure(original.call(this, sessionId));
-      });
-    } catch (_error) {
-      return;
-    }
-    const live = models.live?.directories?.values;
-    if (live instanceof Set) for (const directory of live) ensure(directory);
-    const stopForm = form.subscribe(() => {
-      for (const record2 of records.values()) record2.emit();
-    });
-    return () => {
-      restoreResolver();
-      stopForm();
-      for (const record2 of records.values()) record2.stop(true);
-    };
-  }, "the-model-list: filtered model directory");
 }
 
 // client-src/index.mjs
-var React13 = require("react");
-var h12 = React13.createElement;
+var React15 = require("react");
+var h14 = React15.createElement;
 var inject = ["slots", "locale", "remote", "remote.session"];
 function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, {
     ...DICT,
-    en: { ...DICT.en, ...DIRECTORY_EN, ...CHECKER_EN, ...SUPPORT_DICT.en, ...SUBAGENT_DICT.en },
-    zh: { ...DICT.zh, ...DIRECTORY_ZH, ...CHECKER_ZH, ...SUPPORT_DICT.zh, ...SUBAGENT_DICT.zh }
+    en: { ...DICT.en, ...ORDER_EN, ...DIRECTORY_EN, ...CHECKER_EN, ...SUPPORT_DICT.en, ...SUBAGENT_DICT.en },
+    zh: { ...DICT.zh, ...ORDER_ZH, ...DIRECTORY_ZH, ...CHECKER_ZH, ...SUPPORT_DICT.zh, ...SUBAGENT_DICT.zh }
   }), "the-model-list: dictionaries");
   ctx.effect(() => {
     const tag2 = document.createElement("style");
     tag2.dataset.plugin = "dsh-model-visibility";
-    tag2.textContent = MODELS_CSS + "\n@scope (.mvp_page) {\n" + CSS + CHECKER_CSS + "\n}\n" + WALLPAPER_MODELS_CSS;
+    tag2.textContent = MODELS_CSS + "\n@scope (.mvp_page) {\n" + CSS + CHECKER_CSS + BACKUP_CSS + SUBAGENT_CSS + ORDER_CSS + "\n}\n" + WALLPAPER_MODELS_CSS;
     document.head.appendChild(tag2);
     return () => {
       tag2.remove();

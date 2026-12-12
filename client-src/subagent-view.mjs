@@ -4,15 +4,25 @@ import { useSource } from './hooks.mjs'
 const React = require('react')
 const h = React.createElement
 const DESCRIPTION_LIMIT = 160
+const keyOf = row => overrideIdentity(row.provider, row.model)
+const routeOf = ({ provider, model }) => ({ provider, model })
 
 export const SUBAGENT_DICT = {
   zh: {
-    'subagent.title': '子智能体模型描述',
+    'subagent.title': '子智能体模型与描述',
     'subagent.nativeOn': '原生选择已开启',
     'subagent.nativeOff': '原生选择已关闭',
     'subagent.nativeUnavailable': '原生模型选择不可用',
     'subagent.deliveryPaused': '已暂停：原生模型选择不可用。',
     'subagent.models': '已选 {count} 个模型',
+    'subagent.add': '添加模型',
+    'subagent.addNamed': '添加 {provider} / {model}',
+    'subagent.removeModel': '移除 {provider} / {model}，保留描述',
+    'subagent.search': '搜索模型或服务商',
+    'subagent.noMatches': '没有可添加的匹配模型。',
+    'subagent.empty': '点 + 从模型目录添加。',
+    'subagent.clearLast': '保存后将关闭原生模型选择，已存描述会保留。',
+    'subagent.dirty': '未保存',
     'subagent.loading': '正在读取设置…',
     'subagent.loadFailed': '无法读取子智能体设置。',
     'subagent.retry': '重新读取',
@@ -21,10 +31,10 @@ export const SUBAGENT_DICT = {
     'subagent.promptInjection': '调用前注入上下文',
     'subagent.promptHelp': '将描述放入主 Agent 的系统提示，无需先查询工具。',
     'subagent.sessionScope': '模型授权随新会话生效。',
-    'subagent.nativeSetup': '在「插件 → 子智能体设置 → 模型选择」开启并选择模型。',
+    'subagent.nativeSetup': '保存模型不会开启原生选择。可在「插件 → 子智能体设置 → 模型选择」开启。',
     'subagent.description': '{provider} / {model} 的擅长任务',
     'subagent.placeholder': '擅长任务，例如代码审查、版式设计',
-    'subagent.save': '保存描述',
+    'subagent.save': '保存',
     'subagent.saving': '正在保存…',
     'subagent.saved': '已保存',
     'subagent.discard': '放弃草稿',
@@ -33,19 +43,31 @@ export const SUBAGENT_DICT = {
     'subagent.remove': '删除描述',
     'subagent.removeNamed': '删除 {provider} / {model} 的描述',
     'subagent.limit': '描述数量已达上限。请清理旧描述后再保存。',
+    'subagent.catalog': '无法核实新增模型，请刷新模型目录并重新选择。',
     'subagent.stale': '设置有变动，请核对最新内容。',
-    'subagent.draftStale': '{count} 条草稿对应的模型或描述已变动。',
+    'subagent.draftStale': '{count} 项草稿与最新设置冲突，不会保存。',
     'subagent.saveFailed': '未能确认保存结果，请重新读取后核对。',
+    'subagent.separate': '模型与描述设置分两步保存，可能仅部分成功。',
+    'subagent.partial': '模型列表已写入，描述和开关未确认。请核对后再保存剩余修改。',
+    'subagent.nativeUnconfirmed': '模型列表写入未确认，未继续保存描述或开关。请核对最新设置。',
     'subagent.previousHost': '连接已切换，之前的保存结果未确认。',
     'subagent.readOnly': '当前设置只读。',
   },
   en: {
-    'subagent.title': 'Subagent model notes',
+    'subagent.title': 'Subagent models and notes',
     'subagent.nativeOn': 'Native selection on',
     'subagent.nativeOff': 'Native selection off',
     'subagent.nativeUnavailable': 'Native model selection unavailable',
     'subagent.deliveryPaused': 'Paused: native model selection is unavailable.',
     'subagent.models': '{count} selected',
+    'subagent.add': 'Add model',
+    'subagent.addNamed': 'Add {provider} / {model}',
+    'subagent.removeModel': 'Remove {provider} / {model} and keep its note',
+    'subagent.search': 'Search models or providers',
+    'subagent.noMatches': 'No matching models to add.',
+    'subagent.empty': 'Use + to add a model from the catalog.',
+    'subagent.clearLast': 'Saving will turn off native selection and keep existing notes.',
+    'subagent.dirty': 'Unsaved',
     'subagent.loading': 'Reading settings…',
     'subagent.loadFailed': 'Could not read subagent settings.',
     'subagent.retry': 'Reload',
@@ -54,10 +76,10 @@ export const SUBAGENT_DICT = {
     'subagent.promptInjection': 'Inject notes before tool calls',
     'subagent.promptHelp': 'Include notes in the main Agent’s system prompt without a tool lookup.',
     'subagent.sessionScope': 'Model authorizations apply to new sessions.',
-    'subagent.nativeSetup': 'Open Plugins → Subagent settings → Model selection to enable and select models.',
+    'subagent.nativeSetup': 'Saving models does not enable selection. Turn it on in Plugins → Subagent settings → Model selection.',
     'subagent.description': 'Task strengths for {provider} / {model}',
     'subagent.placeholder': 'Task strengths, e.g. code review or layout design',
-    'subagent.save': 'Save notes',
+    'subagent.save': 'Save',
     'subagent.saving': 'Saving…',
     'subagent.saved': 'Saved',
     'subagent.discard': 'Discard draft',
@@ -66,98 +88,188 @@ export const SUBAGENT_DICT = {
     'subagent.remove': 'Delete note',
     'subagent.removeNamed': 'Delete the note for {provider} / {model}',
     'subagent.limit': 'The note limit is reached. Delete old notes before saving.',
+    'subagent.catalog': 'Could not verify a new model. Refresh the catalog and select it again.',
     'subagent.stale': 'Settings changed. Review the current values.',
-    'subagent.draftStale': 'The model or note changed for {count} drafts.',
+    'subagent.draftStale': '{count} conflicting changes will not be saved.',
     'subagent.saveFailed': 'Could not confirm the save. Reload and check the result.',
+    'subagent.separate': 'Models and note settings are saved separately. One step may fail.',
+    'subagent.partial': 'Model list saved. Notes and switches not confirmed. Review before saving remaining changes.',
+    'subagent.nativeUnconfirmed': 'Model list not confirmed. Notes and switches were not submitted. Check the current settings.',
     'subagent.previousHost': 'The connection changed before the save was confirmed.',
     'subagent.readOnly': 'These settings are read-only.',
   },
 }
 
-function draftRows(draft, state) {
-  if (!draft || draft.epoch !== state.epoch || draft.instance !== state.snapshot?.instance) return null
-  return draft.rows
+const belongs = (draft, state) => draft && draft.epoch === state.epoch && draft.instance === state.snapshot?.instance
+
+// Replay local intent only over unchanged fields. After a partial save, changes
+// already reflected by the Host must not be sent a second time.
+function project(snapshot, draft) {
+  const selected = new Map((snapshot?.routes ?? []).map(row => [keyOf(row), row]))
+  const retained = new Map((snapshot?.retained ?? []).map(row => [keyOf(row), row]))
+  const conflicts = new Set(), patch = {}
+  for (const [key, row] of draft?.rows ?? []) {
+    const route = routeOf(row)
+    const current = selected.get(key) ?? retained.get(key) ?? { ...route, description: '' }
+    const membership = selected.has(key) !== row.selected
+    const description = row.description.trim()
+    if (!snapshot.nativeAvailable || (membership && (row.wasSelected === row.selected || row.nativeRevision !== snapshot.nativeRevision || !snapshot.nativeWritable)) ||
+        (current.description !== row.before && current.description !== description)) {
+      conflicts.add(key)
+      if (selected.has(key) && row.selected) selected.set(key, { ...route, description: row.description })
+      continue
+    }
+    if (membership) (patch[row.selected ? 'add' : 'remove'] ??= []).push(route)
+    if (description !== current.description) (patch.edits ??= []).push({ ...route, description })
+    if (row.selected) {
+      retained.delete(key)
+      selected.set(key, { ...route, description: row.description })
+    } else {
+      selected.delete(key)
+      if (description) retained.set(key, { ...route, description })
+      else retained.delete(key)
+    }
+  }
+  for (const [field, value] of Object.entries(draft?.switches ?? {})) {
+    if (snapshot[field] === value) continue
+    if (typeof snapshot[field] !== 'boolean' || (value && !snapshot.nativeAvailable)) conflicts.add(field)
+    else patch[field] = value
+  }
+  return { selected, retained, conflicts, patch }
 }
 
-export function SubagentDescriptions({ api, t }) {
+function availableModels(groups, selected, query) {
+  const tokens = query.trim().toLowerCase().split(/\s+/)
+  const results = new Map()
+  for (const group of groups ?? []) {
+    if (typeof group?.id !== 'string' || !group.id || !Array.isArray(group.models)) continue
+    for (const item of group.models) {
+      if (typeof item?.id !== 'string' || !item.id) continue
+      const route = { provider: group.id, model: item.id }
+      const key = keyOf(route)
+      if (selected.has(key) || results.has(key)) continue
+      const search = [group.id, group.name, item.id, item.name, `${group.id}/${item.id}`].join(' ').toLowerCase()
+      if (tokens.every(part => search.includes(part))) results.set(key, route)
+    }
+  }
+  return results
+}
+
+export function SubagentDescriptions({ api, catalog, t }) {
   const state = useSource(api)
   const { snapshot } = state
   const [open, setOpen] = React.useState(false)
-  const [draft, setDraft] = React.useState(null)
+  const [expanded, setExpanded] = React.useState(false)
+  const [search, setSearch] = React.useState(null)
+  const [local, setLocal] = React.useState(null)
   const [feedback, setFeedback] = React.useState(null)
-  const shareId = React.useId()
-  const promptId = React.useId()
-  const edits = draftRows(draft, state)
-  const routes = snapshot?.routes ?? []
-  const retained = snapshot?.retained ?? []
-  const rows = new Map(routes.map(row => [overrideIdentity(row.provider, row.model), row]))
-  const conflicts = new Set()
-  const updates = []
-  for (const [key, edit] of edits ?? []) {
-    const current = rows.get(key)?.description
-    const description = edit.description.trim()
-    if (current === description) continue
-    if (current !== edit.before) conflicts.add(key)
-    else updates.push({ provider: edit.provider, model: edit.model, description })
-  }
+  const shareId = React.useId(), promptId = React.useId(), listId = React.useId(), pickerId = React.useId()
+  const addButton = React.useRef(null)
+  const identity = { epoch: state.epoch, instance: snapshot?.instance }
+  const draft = belongs(local, state) ? local : null
+  const { selected, retained, conflicts, patch } = project(snapshot, draft)
   const locked = state.status !== 'ready' || state.pending || state.refreshing || !snapshot?.writable
+  const canAdd = !locked && snapshot.nativeWritable && catalog?.groups && (catalog.epoch === undefined || catalog.epoch === state.epoch)
+  const picking = belongs(search, state) && Boolean(canAdd)
+  const dirty = Object.keys(patch).length > 0
+  const both = (patch.add || patch.remove) && (patch.edits || patch.enabled !== undefined || patch.injectIntoPrompt !== undefined)
   const flags = snapshot?.nativeAvailable
-    ? [t(snapshot.nativeEnabled ? 'subagent.nativeOn' : 'subagent.nativeOff'), t('subagent.models', { count: routes.length })]
+    ? [t(snapshot.nativeEnabled ? 'subagent.nativeOn' : 'subagent.nativeOff'), t('subagent.models', { count: selected.size })]
     : snapshot ? [t('subagent.nativeUnavailable')] : []
-  if (snapshot?.nativeEnabled) {
-    if (snapshot.enabled) flags.push(t('subagent.sharing'))
-    if (snapshot.injectIntoPrompt === true) flags.push(t('subagent.promptInjection'))
-  }
-  const notice = feedback && feedback.epoch === state.epoch && feedback.instance === snapshot?.instance ? feedback.key : null
+  if (dirty || conflicts.size) flags.push(t('subagent.dirty'))
+  const notice = belongs(feedback, state) ? feedback.key : null
 
-  const editRow = (row, next) => {
-    const key = overrideIdentity(row.provider, row.model)
-    if (locked || conflicts.has(key)) return
+  const change = update => {
+    if (locked || api.getSnapshot().pending) return
     setFeedback(null)
-    setDraft(previous => {
-      const updated = new Map(draftRows(previous, state) ?? [])
-      if (next === row.description) updated.delete(key)
-      else updated.set(key, { provider: row.provider, model: row.model, description: next, before: row.description })
-      return updated.size ? { epoch: state.epoch, instance: snapshot.instance, rows: updated } : null
+    setLocal(previous => {
+      const base = belongs(previous, state) ? previous : null
+      const next = { ...identity, rows: new Map(base?.rows), switches: { ...base?.switches } }
+      update(next)
+      return next.rows.size || Object.keys(next.switches).length ? next : null
     })
   }
-
-  const forget = keys => setDraft(previous => {
-    const current = draftRows(previous, state)
-    if (!current) return previous
-    const remaining = new Map(current)
-    for (const key of keys) {
-      if (remaining.get(key) === edits?.get(key)) remaining.delete(key)
-    }
-    return remaining.size ? { ...previous, rows: remaining } : null
+  const edit = (route, select, text) => {
+    const key = keyOf(route)
+    if (conflicts.has(key)) return
+    const original = snapshot.routes.find(row => keyOf(row) === key)
+    const before = (original ?? snapshot.retained?.find(row => keyOf(row) === key))?.description ?? ''
+    const description = text ?? before
+    change(next => {
+      if (Boolean(original) === select && description === before) next.rows.delete(key)
+      else next.rows.set(key, { ...routeOf(route), before, wasSelected: Boolean(original),
+        selected: select, description, nativeRevision: snapshot.nativeRevision })
+    })
+  }
+  const forget = keys => change(next => {
+    for (const key of keys) { next.rows.delete(key); delete next.switches[key] }
   })
-
-  const save = async patch => {
-    if (locked || api.getSnapshot().pending) return
-    const identity = { epoch: state.epoch, instance: snapshot.instance }
+  const save = async () => {
+    if (locked || !dirty || api.getSnapshot().pending) return
     setFeedback(null)
+    setSearch(null)
     try {
       await api.save(patch, state)
-      if (patch.edits) forget(patch.edits.map(row => overrideIdentity(row.provider, row.model)))
+      setLocal(previous => {
+        if (previous !== draft) return previous
+        if (!conflicts.size) return null
+        return { ...draft, rows: new Map([...draft.rows].filter(([key]) => conflicts.has(key))),
+          switches: Object.fromEntries(Object.entries(draft.switches).filter(([key]) => conflicts.has(key))) }
+      })
       setFeedback({ ...identity, key: 'subagent.saved' })
     } catch (error) {
-      const key = error?.code === 'subagent-descriptions/limit' ? 'subagent.limit'
+      const key = error?.code === 'subagent-descriptions/partial' ? 'subagent.partial'
+        : error?.code === 'subagent-descriptions/native-unconfirmed' ? 'subagent.nativeUnconfirmed'
+        : error?.code === 'subagent-descriptions/catalog' ? 'subagent.catalog'
+        : error?.code === 'subagent-descriptions/limit' ? 'subagent.limit'
         : error?.status === 409 ? 'subagent.stale' : 'subagent.saveFailed'
       setFeedback({ ...identity, key })
     }
   }
-
   const reload = () => { setFeedback(null); void api.load({ supersede: true }) }
   const deliverySwitch = (id, label, help, field) => {
-    const checked = snapshot[field]
-    const disabled = locked || (!checked && !snapshot.nativeAvailable)
+    const checked = patch[field] ?? snapshot[field]
+    const disabled = locked || conflicts.has(field) || (!checked && !snapshot.nativeAvailable)
     return h('div', { className: 'mvp_sad_share' },
       h('span', { id, title: t(help) }, t(label)),
       h('span', { id: id + '-help', hidden: true }, t(help)),
       h('button', { type: 'button', role: 'switch', className: 'mvp_switch', 'aria-labelledby': id,
         'aria-describedby': id + '-help', 'aria-checked': checked, disabled,
-        onClick: () => { if (!disabled) void save({ [field]: !checked }) } }, h('span', { className: 'mvp_thumb' })))
+        onClick: () => { if (!disabled) change(next => {
+          if (snapshot[field] === !checked) delete next.switches[field]
+          else next.switches[field] = !checked
+        }) } }, h('span', { className: 'mvp_thumb' })))
   }
+  const closeSearch = () => { setSearch(null); addButton.current?.focus() }
+  const picker = () => {
+    const options = availableModels(catalog.groups, selected, search.query)
+    return h('div', { id: pickerId, className: 'mvp_sad_picker', onKeyDown: event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSearch() }
+    } },
+    h('input', { type: 'search', className: 'mvp_sad_input mvp_sad_search', autoFocus: true, value: search.query,
+      placeholder: t('subagent.search'), 'aria-label': t('subagent.search'),
+      onChange: event => setSearch({ ...identity, query: event.currentTarget.value }) }),
+    options.size ? h('div', { className: 'mvp_sad_candidates' }, [...options].map(([key, route]) =>
+      h('button', { key, type: 'button', className: 'mvp_button mvp_button--quiet', disabled: conflicts.has(key),
+        'aria-label': t('subagent.addNamed', route), onClick: () => {
+          edit(route, true, draft?.rows.get(key)?.description); setExpanded(true); closeSearch()
+        } }, h('span', null, route.model), h('small', null, route.provider))))
+      : h('p', { className: 'mvp_sad_status', role: 'status' }, t('subagent.noMatches')))
+  }
+  const modelList = () => h('div', { id: listId, hidden: !expanded },
+    selected.size ? h('div', { className: 'mvp_sad_models' }, [...selected].map(([key, row]) => {
+      const { provider, model, description } = row
+      const conflicted = conflicts.has(key)
+      const removeLabel = t('subagent.removeModel', { provider, model })
+      return h('div', { key, className: 'mvp_sad_row mvp_sad_choice' },
+        h('span', { className: 'mvp_sad_model' }, h('strong', null, model), h('small', null, provider)),
+        h('input', { type: 'text', className: 'mvp_sad_input', 'aria-label': t('subagent.description', { provider, model }),
+          maxLength: DESCRIPTION_LIMIT, placeholder: t('subagent.placeholder'), disabled: locked || conflicted,
+          'aria-invalid': conflicted || undefined, value: description, onChange: event => edit(row, true, event.currentTarget.value) }),
+        snapshot.nativeWritable ? h('button', { type: 'button', className: 'mvp_button mvp_button--quiet mvp_sad_remove',
+          title: removeLabel, 'aria-label': removeLabel, disabled: locked || conflicted, onClick: () => edit(row, false) }, '×') : null)
+    })) : canAdd ? h('p', { className: 'mvp_sad_status' }, t('subagent.empty')) : null)
+
   return h('details', { className: 'mvp_card', open, onToggle: event => setOpen(event.currentTarget.open) },
     h('summary', { className: 'mvp_sad_head' },
       h('strong', null, t('subagent.title')),
@@ -170,41 +282,38 @@ export function SubagentDescriptions({ api, t }) {
       snapshot ? h('p', { className: 'mvp_sad_status' },
         t(!snapshot.nativeAvailable
           ? snapshot.enabled || snapshot.injectIntoPrompt ? 'subagent.deliveryPaused' : 'subagent.nativeUnavailable'
-          : snapshot.nativeEnabled ? 'subagent.sessionScope' : 'subagent.nativeSetup')) : null,
+          : !snapshot.nativeEnabled ? 'subagent.nativeSetup' : selected.size ? 'subagent.sessionScope' : 'subagent.clearLast')) : null,
       snapshot && !snapshot.writable ? h('p', { className: 'mvp_sad_status' }, t('subagent.readOnly')) : null,
-      routes.length ? h('div', { className: 'mvp_sad_models' }, routes.map(row => {
-        const { provider, model, description } = row
-        const key = overrideIdentity(provider, model)
-        const conflicted = conflicts.has(key)
-        return h('label', { key, className: 'mvp_sad_row' },
-          h('span', { className: 'mvp_sad_model' }, h('strong', null, model), h('small', null, provider)),
-          h('input', { type: 'text', className: 'mvp_sad_input', 'aria-label': t('subagent.description', { provider, model }),
-            maxLength: DESCRIPTION_LIMIT, placeholder: t('subagent.placeholder'), disabled: locked || conflicted,
-            'aria-invalid': conflicted || undefined,
-            value: edits?.get(key)?.description ?? description, onChange: event => editRow(row, event.currentTarget.value) }))
-      })) : null,
-      retained.length ? h('details', { className: 'mvp_details' },
-        h('summary', null, t('subagent.retained', { count: retained.length })),
-        h('div', { className: 'mvp_sad_models' }, retained.map(({ provider, model, description }) =>
-          h('div', { className: 'mvp_sad_row', key: overrideIdentity(provider, model) },
-            h('span', { className: 'mvp_sad_model' }, h('strong', null, model), h('small', null, provider), h('span', null, description)),
+      snapshot?.nativeAvailable ? h('div', { className: 'mvp_sad_select' },
+        h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', 'aria-expanded': expanded,
+          'aria-controls': listId, onClick: () => setExpanded(!expanded) }, t('subagent.models', { count: selected.size })),
+        snapshot.nativeWritable ? h('button', { type: 'button', className: 'mvp_button', disabled: !canAdd, ref: addButton,
+          'aria-label': t('subagent.add'), title: t('subagent.add'), 'aria-expanded': picking, 'aria-controls': picking ? pickerId : undefined,
+          onClick: () => setSearch(picking ? null : { ...identity, query: '' }) }, '+') : null) : null,
+      picking ? picker() : null,
+      snapshot?.nativeAvailable ? modelList() : null,
+      retained.size ? h('details', { className: 'mvp_details' },
+        h('summary', null, t('subagent.retained', { count: retained.size })),
+        h('div', { className: 'mvp_sad_models' }, [...retained].map(([key, row]) =>
+          h('div', { className: 'mvp_sad_row', key },
+            h('span', { className: 'mvp_sad_model' }, h('strong', null, row.model), h('small', null, row.provider), h('span', null, row.description)),
             h('div', { className: 'mvp_sad_actions' }, h('button', { type: 'button', className: 'mvp_button',
-              'aria-label': t('subagent.removeNamed', { provider, model }), disabled: locked,
-              onClick: () => { void save({ edits: [{ provider, model, description: '' }] }) } }, t('subagent.remove'))),
+              'aria-label': t('subagent.removeNamed', routeOf(row)), disabled: locked || conflicts.has(key),
+              onClick: () => edit(row, false, '') }, t('subagent.remove'))),
           )))) : null,
       conflicts.size ? h('div', { className: 'mvp_sad_actions' },
         h('span', { role: 'alert' }, t('subagent.draftStale', { count: conflicts.size })),
-        h('button', { type: 'button', className: 'mvp_button', disabled: state.pending,
+        h('button', { type: 'button', className: 'mvp_button', disabled: locked,
           onClick: () => forget(conflicts) }, t('subagent.discardStale'))) : null,
       state.status === 'error' ? h('div', { className: 'mvp_sad_actions', role: 'alert' }, t('subagent.loadFailed'),
         h('button', { type: 'button', className: 'mvp_button', onClick: reload }, t('subagent.retry'))) : null,
       state.lostReply ? h('div', { className: 'mvp_sad_actions', role: 'alert' }, t('subagent.previousHost'),
         h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', onClick: api.clearLostReply }, t('page.dismissReceipt'))) : null,
-      routes.length || edits?.size || state.pending || notice ? h('div', { className: 'mvp_sad_actions' },
-        routes.length ? h('button', { type: 'button', className: 'mvp_button mvp_button--accent',
-          disabled: locked || !updates.length, onClick: () => { if (updates.length) void save({ edits: updates }) } }, t('subagent.save')) : null,
-        edits?.size ? h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', disabled: state.pending,
-          onClick: () => { setDraft(null); setFeedback(null) } }, t('subagent.discard')) : null,
+      both ? h('p', { className: 'mvp_sad_status' }, t('subagent.separate')) : null,
+      snapshot ? h('div', { className: 'mvp_sad_actions' },
+        h('button', { type: 'button', className: 'mvp_button mvp_button--accent', disabled: locked || !dirty, onClick: save }, t('subagent.save')),
+        draft ? h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', disabled: state.pending,
+          onClick: () => { setLocal(null); setFeedback(null); setSearch(null) } }, t('subagent.discard')) : null,
         state.pending || notice ? h('span', { className: 'mvp_sad_status', role: notice && notice !== 'subagent.saved' ? 'alert' : 'status' },
           t(state.pending ? 'subagent.saving' : notice)) : null) : null) : null)
 }

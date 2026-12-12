@@ -31,6 +31,7 @@ import { createOverrideStore } from './lib/model-overrides.js'
 import { createCapabilityVerifier } from './lib/check-catalog.js'
 import { createCheckerSearchBridge } from './lib/checker-search-bridge.js'
 import { createProviderProbe, readProviderProfiles } from './lib/provider-probe.js'
+import { registerBackupRoutes } from './lib/backup.js'
 import { registerCoreRoutes } from './lib/host-routes.js'
 import { registerSupportRoutes, wrapConnection } from './lib/host-http.js'
 import { createDebugTrace } from './lib/debug-trace.js'
@@ -99,6 +100,10 @@ const RESTORED = readStored()
 /** Model keys the composer must stop offering, in the order they were hidden. */
 export const Config = z.object({
   hidden: z.array(z.string()).default(RESTORED).volatile(),
+  pickerPreferences: z.object({
+    takeover: z.boolean().default(true), byFamily: z.boolean().default(false),
+    favorites: z.array(z.string()).default([]), pins: z.array(z.string()).default([]), order: z.array(z.string()).default([]),
+  }).default({}).volatile(),
   [COMMAND_MODE_FIELD]: z.boolean().default(false).volatile(),
   [SUBAGENT_DESCRIPTION_FIELDS.enabled]: z.boolean().default(false).volatile(),
   [SUBAGENT_DESCRIPTION_FIELDS.injectIntoPrompt]: z.boolean().default(false).volatile(),
@@ -311,6 +316,8 @@ export function apply(ctx, config) {
       connection: traced, namespace: ENTRY, getEntry: () => ctx.fiber?.entry,
       getSettings: () => scope.get?.('settings'), getConfigEditor: () => scope.get?.('configEditor'),
     })
+    registerBackupRoutes(scope, { connection: traced, settings, configEditor, service, overrides, learnedService, liveList,
+      namespace: ENTRY, refreshAfterWrite })
     registerSupportRoutes(scope, { connection: traced, diagnostics, versions, bulk })
     // The online capability verifier: the user's chosen checker model plus
     // public directories fill the learned snapshot and (optionally) write

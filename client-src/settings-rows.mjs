@@ -31,7 +31,7 @@ function ModelRowsFacts({ model, t, onClose }) {
 }
 
 /** Return host elements (not an intermediate component) so the page can interleave its single keyed editor with these rows. */
-function modelRow({ model, group, provider, folded = false, onFold, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t }) {
+function modelRow({ order, model, group, provider, folded = false, onFold, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t }) {
   const label = model.name || model.id
   const accessibleName = provider ? `${provider} / ${model.id}` : label
   const meta = provider ? model.id : model.name && model.id !== model.name ? model.id : null
@@ -39,7 +39,7 @@ function modelRow({ model, group, provider, folded = false, onFold, rowId, shown
   const kind = kindOf(model)
   const tinted = ['image', 'video', 'embedding', 'rerank', 'audio', 'classifier', 'translation', 'decision'].includes(kind)
   return h('div', { key: 'row:' + rowId, className: 'mvp_modelBlock' },
-    h('div', { className: 'mvp_row' + (isGenerationKind(kind) ? ' mvp_row--gen' : '') + (shown ? '' : ' mvp_row--off') + (tinted ? ' mvp_row--kind-' + kind : '') },
+    h('div', { ...order?.props, className: 'mvp_row' + (isGenerationKind(kind) ? ' mvp_row--gen' : '') + (shown ? '' : ' mvp_row--off') + (tinted ? ' mvp_row--kind-' + kind : '') },
       h('div', { className: 'mvp_rowText' },
         h('div', { className: 'mvp_rowHead' },
           provider ? h('button', { type: 'button', className: 'mvp_foldedRoute', title: `${group.id} / ${label}`, onClick: onFold,
@@ -55,7 +55,7 @@ function modelRow({ model, group, provider, folded = false, onFold, rowId, shown
             onClick: () => showFacts(!facts) }, t('row.facts')),
         ),
       ),
-      !folded && h('div', { className: 'mvp_rowActions' },
+      !folded && h('div', { className: 'mvp_rowActions' }, order?.controls,
         exposeEditor ? h('button', { type: 'button', className: 'mvp_button mvp_editButton', ref: isEditing ? editRef : undefined, 'aria-expanded': isEditing,
           'aria-controls': isEditing ? editorId : undefined, 'aria-label': t('row.edit') + ': ' + accessibleName,
           title: t(canOpenEditor || isEditing ? 'row.editTitle' : 'override.listNotReady'), disabled: editDisabled || (!canOpenEditor && !isEditing), onClick: edit,

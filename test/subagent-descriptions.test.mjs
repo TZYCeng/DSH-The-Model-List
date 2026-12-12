@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { isDeepStrictEqual } from 'node:util'
 import { Config } from '../index.js'
+import { createSubagentDescriptionsApi } from '../client-src/catalog-store.mjs'
 import {
   MAX_SUBAGENT_DESCRIPTION_LENGTH, SUBAGENT_DESCRIPTION_FIELDS, registerSubagentDescriptionHook,
   registerSubagentDescriptionPrompt, registerSubagentDescriptionsRoute,
@@ -29,25 +30,47 @@ function host({ routes = [A, B, C], nativeEnabled = true, nativeAvailable = true
   let revision = 5, nativeRevision = 11, disposed = false
   let native = nativeAvailable ? { enabled: nativeEnabled, allowedModels: routes } : undefined
   let hook, route
-  const calls = []
+  const calls = [], nativeCalls = [], lookups = []
   const entry = { id: 'real-loader-entry' }
   const settings = { writable, describe(options) {
     assert.deepEqual(options, { redactSecrets: true })
     return [{ ns: namespace, value: structuredClone(raw), revision }, ...(native ? [{ ns: nativeNamespace, value: structuredClone(native), revision: nativeRevision }] : [])]
+  }, async mutate(ns, ops, expected) {
+    assert.equal(ns, nativeNamespace)
+    controls.inNativeEdit()
+    if (nativeRevision !== expected) throw Object.assign(new Error('stale'), { code: 'SETTINGS_CONFLICT' })
+    nativeCalls.push({ ops, expected })
+    const next = structuredClone(native)
+    for (const op of ops) {
+      assert.equal(op.op, 'set')
+      assert.equal(op.path.length, 1)
+      next[op.path[0]] = op.value
+    }
+    if (controls.publishNative) controls.native(next)
   } }
   const controls = {
-    inEdit: () => {}, publish: true,
+    inEdit: () => {}, inNativeEdit: () => {}, publish: true, publishNative: true,
+    owner: '@deepseek-ai/dsh-tool-subagent/model-selection-settings',
+    models: [A, B, C, D],
     native(value) { native = value; nativeRevision += 1 },
     own(value) { raw = { ...raw, ...value }; revision += 1 },
   }
-  const configEditor = { async edit(target, change) {
+  const llm = {
+    listProviders: () => [...new Set(controls.models.map(route => route.provider))].map(id => ({ id })),
+    async listModels(provider) {
+      lookups.push(provider)
+      controls.onLookup?.()
+      return controls.models.filter(row => row.provider === provider).map(row => ({ provider, id: row.model }))
+    },
+  }
+  const configEditor = { entries: () => [{ options: { id: nativeNamespace, name: controls.owner } }], async edit(target, change) {
     assert.equal(target, entry)
     controls.inEdit()
     const next = change(structuredClone(raw), {})
     calls.push(next)
     if (controls.publish && !isDeepStrictEqual(raw, next)) { raw = next; revision += 1 }
   } }
-  registerSubagentDescriptionsRoute({ effect: register => { hook = register() } }, {
+  registerSubagentDescriptionsRoute({ llm, effect: register => { hook = register() } }, {
     namespace, getSettings: () => settings, getConfigEditor: () => configEditor, getEntry: () => entry,
     connection: { fetch: { register(registered) { route = registered; return () => { disposed = true } } } },
   })
@@ -65,8 +88,200 @@ function host({ routes = [A, B, C], nativeEnabled = true, nativeAvailable = true
     const response = await request(postBody(before, patch))
     return { status: response.status, ...(await response.json()) }
   }
-  return { calls, controls, settings, request, read, save, dispose: hook, disposed: () => disposed, raw: () => raw }
+  return { calls, nativeCalls, lookups, controls, settings, request, read, save, dispose: hook, disposed: () => disposed, raw: () => raw }
 }
+
+test('one action updates exact native routes and notes; removal retains history and adding never opts in', async () => {
+  const h = host({ routes: [B, A], nativeEnabled: false, descriptions: [note(A, 'historical'), note(C, 'saved')] })
+  const before = await h.read()
+  const saved = await h.save(before, { add: [C, D], remove: [A], enabled: true, injectIntoPrompt: true, edits: [note(D, 'review')] })
+  assert.equal(saved.status, 200)
+  assert.deepEqual(h.lookups, [A.provider])
+  assert.deepEqual(h.nativeCalls, [{ expected: 11, ops: [{ op: 'set', path: ['allowedModels'], value: [B, C, D] }] }])
+  assert.equal(h.calls.length, 1)
+  assert.equal(saved.value.nativeEnabled, false)
+  assert.equal(saved.value.nativeRevision, 12)
+  assert.equal(saved.value.enabled, true)
+  assert.equal(saved.value.injectIntoPrompt, true)
+  assert.deepEqual(saved.value.routes, [note(B, ''), note(C, 'saved'), note(D, 'review')])
+  assert.deepEqual(saved.value.retained, [note(A, 'historical')])
+  const restored = await h.save(saved.value, { add: [A] })
+  assert.deepEqual(restored.value.routes.at(-1), note(A, 'historical'))
+  assert.equal(restored.value.revision, saved.value.revision)
+  assert.equal(h.calls.length, 1)
+  assert.equal((await h.save(saved.value, { remove: [B] })).error.code, 'subagent-descriptions/native-conflict')
+})
+
+test('removing the last offline model disables selection in the same native mutation', async () => {
+  const h = host({ routes: [A], descriptions: [note(A, 'keep')] })
+  h.controls.models = []
+  const saved = await h.save(await h.read(), { remove: [A] })
+  assert.equal(saved.status, 200)
+  assert.deepEqual(h.nativeCalls, [{ expected: 11, ops: [
+    { op: 'set', path: ['allowedModels'], value: [] }, { op: 'set', path: ['enabled'], value: false },
+  ] }])
+  assert.equal(saved.value.nativeEnabled, false)
+  assert.deepEqual(saved.value.retained, [note(A, 'keep')])
+  assert.deepEqual(h.lookups, [])
+  assert.deepEqual(h.calls, [])
+})
+
+test('unknown, stale and malformed routes or an unexpected native owner cannot change either namespace', async () => {
+  const h = host()
+  const before = await h.read()
+  for (const patch of [{ add: [D, D] }, { remove: [A, A] }, { add: [D], remove: [D] }, { add: [note(D, 'note')] },
+    { add: [{ ...D, model: 'bad\ncontrol' }] }, { nativeEnabled: true }, { allowedModels: [D] }, { add: null }]) {
+    assert.equal((await h.save(before, { ...patch, enabled: true })).status, 400)
+  }
+  for (const patch of [{ add: [A] }, { remove: [D] }, { add: [{ ...D, model: 'Different' }] },
+    { remove: [A], edits: [note(A, 'new')] }, { add: [{ provider: 'unknown', model: D.model }] }]) {
+    assert.equal((await h.save(before, { ...patch, enabled: true })).status, 409)
+  }
+  h.controls.owner = 'different-plugin'
+  assert.equal((await h.read()).nativeWritable, false)
+  assert.equal((await h.save(before, { remove: [A], enabled: true })).status, 403)
+  assert.deepEqual(h.nativeCalls, [])
+  assert.deepEqual(h.calls, [])
+})
+
+test('conflicts during catalog lookup, native CAS or plugin reconciliation never overwrite a competing edit', async () => {
+  const h = host()
+  const patch = { add: [D], edits: [note(D, 'draft')] }
+  h.controls.onLookup = () => h.controls.own({ hidden: ['other'] })
+  assert.equal((await h.save(await h.read(), patch)).error.code, 'subagent-descriptions/conflict')
+  h.controls.onLookup = null
+  h.controls.inNativeEdit = () => h.controls.native({ enabled: true, allowedModels: [B] })
+  assert.equal((await h.save(await h.read(), patch)).error.code, 'subagent-descriptions/native-conflict')
+  assert.deepEqual(h.nativeCalls, [])
+  h.controls.inNativeEdit = () => {}
+  h.controls.inEdit = () => h.controls.own({ [entries]: [note(B, 'other user')] })
+  assert.equal((await h.save(await h.read(), patch)).error.code, 'subagent-descriptions/partial')
+  assert.deepEqual((await h.read()).routes, [note(B, 'other user'), note(D, '')])
+  assert.equal(h.nativeCalls.length, 1)
+  assert.deepEqual(h.calls, [])
+})
+
+test('neither an unconfirmed native mutation nor a failed second step can report success', async () => {
+  const h = host()
+  const patch = { add: [D], edits: [note(D, 'draft')] }
+  h.controls.publishNative = false
+  assert.equal((await h.save(await h.read(), patch)).error.code, 'subagent-descriptions/native-unconfirmed')
+  assert.equal(h.calls.length, 0)
+  h.controls.publishNative = true
+  h.controls.publish = false
+  assert.equal((await h.save(await h.read(), patch)).error.code, 'subagent-descriptions/partial')
+  assert.deepEqual((await h.read()).routes.at(-1), note(D, ''))
+  assert.equal(h.calls.length, 1)
+})
+
+// Render the actual source module, using only the hooks the notes card needs.
+// Keep the real mirror, HTTP validation and two Host namespaces in this test.
+async function panel(t, initial) {
+  let target = initial
+  const writes = [], hooks = [], elements = []
+  let cursor, unsubscribe
+  const react = {
+    createElement(type, props, ...children) {
+      const element = { type, ...props, children: children.flat() }
+      elements.push(element)
+      return element
+    },
+    useState(value) {
+      const index = cursor++
+      if (!(index in hooks)) hooks[index] = value
+      return [hooks[index], update => { hooks[index] = typeof update === 'function' ? update(hooks[index]) : update }]
+    },
+    useCallback: fn => fn, useId: () => `field-${cursor++}`, useRef: () => ({ current: null }),
+    useSyncExternalStore(subscribe, get) { unsubscribe ??= subscribe(() => {}); return get() },
+  }
+  const old = globalThis.require
+  globalThis.require = name => { assert.equal(name, 'react'); return react }
+  let SubagentDescriptions
+  try { ({ SubagentDescriptions } = await import('../client-src/subagent-view.mjs')) }
+  finally { if (old === undefined) delete globalThis.require; else globalThis.require = old }
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    if (init.method !== 'POST') return target.request()
+    const payload = JSON.parse(init.body)
+    writes.push(payload)
+    return target.request(payload)
+  })
+  const api = createSubagentDescriptionsApi()
+  t.after(() => { unsubscribe?.(); api.dispose() })
+  const catalog = { groups: [
+    { id: A.provider, models: [{ id: A.model }, { id: C.model }, { id: D.model, name: 'Designer' }, { id: D.model }] },
+    { id: B.provider, models: [{ id: B.model }] },
+  ] }
+  const render = () => {
+    cursor = elements.length = 0
+    return SubagentDescriptions({ api, catalog, t: (key, params) => params?.model ? `${key}:${JSON.stringify(params)}` : key })
+  }
+  const byText = label => elements.find(el => el.children.includes(label))
+  const byLabel = (label, route) => elements.find(el => el['aria-label'] === (route ? `${label}:${JSON.stringify(route)}` : label))
+  const toggle = () => elements.filter(el => el.role === 'switch')
+  const type = (el, value) => { el.onChange({ currentTarget: { value } }); render() }
+  const click = el => { assert.ok(!el.disabled); const pending = el.onClick(); render(); return pending }
+  render().onToggle({ currentTarget: { open: true } })
+  await api.load(); render()
+  return { api, render, click, byLabel, byText, type, toggle, writes, elements,
+    async reconnect(next) { target = next; await api.invalidate({ reset: true }); render() } }
+}
+
+test('the card stages the whole draft, retries only unconfirmed notes and scopes every edit to the Host', async t => {
+  const h = host({ routes: [A, B], descriptions: [note(A, 'keep'), note(D, 'restore'), note(C, 'retired')] })
+  const { api, render, click, byLabel, byText, type, toggle, writes, elements, reconnect } = await panel(t, h)
+  assert.equal(byText('subagent.models')['aria-expanded'], false)
+  click(byText('subagent.models'))
+  click(byLabel('subagent.removeModel', A))
+  click(byLabel('subagent.add'))
+  type(byLabel('subagent.search'), 'ONE/relay designer')
+  assert.equal(elements.filter(el => el['aria-label']?.startsWith('subagent.addNamed:')).length, 1)
+  click(byLabel('subagent.addNamed', D))
+  assert.equal(byLabel('subagent.description', D).value, 'restore')
+  assert.ok(byLabel('subagent.description', B), 'similar looking provider/model keys are distinct')
+  type(byLabel('subagent.description', D), ' ui layout ')
+  click(byLabel('subagent.removeNamed', C))
+  click(toggle()[0]); click(toggle()[1])
+  assert.deepEqual(writes, [])
+  assert.deepEqual(h.nativeCalls, [])
+  assert.ok(byText('subagent.separate'))
+  h.controls.publish = false
+  await click(byText('subagent.save')); await api.load(); render()
+  assert.ok(byText('subagent.partial'))
+  assert.equal(writes.length, 1)
+  assert.deepEqual(writes[0], { instance: writes[0].instance, expectedNativeRevision: 11, expectedRevision: 5,
+    add: [D], remove: [A], enabled: true, injectIntoPrompt: true, edits: [note(D, 'ui layout'), note(C, '')] })
+  h.controls.publish = true
+  await click(byText('subagent.save')); render()
+  assert.ok(byText('subagent.saved'))
+  assert.equal(writes.length, 2)
+  assert.equal(writes[1].add, undefined)
+  assert.equal(writes[1].remove, undefined)
+  assert.equal(writes[1].expectedNativeRevision, 12)
+  assert.equal(h.nativeCalls.length, 1)
+  assert.deepEqual((await h.read()).retained, [note(A, 'keep')])
+  click(byLabel('subagent.removeModel', D)); click(toggle()[1]); click(byLabel('subagent.add'))
+  type(byLabel('subagent.search'), 'hidden')
+  await reconnect(host({ routes: [D] }))
+  assert.equal(byLabel('subagent.search'), undefined)
+  assert.equal(byLabel('subagent.description', D).value, '')
+  assert.equal(byText('subagent.save').disabled, true)
+  assert.deepEqual(toggle().map(el => el['aria-checked']), [false, false])
+  assert.equal(writes.length, 2)
+})
+
+test('the mirror rejects an incomplete route receipt or missing historical notes instead of claiming a save', async t => {
+  const h = host({ descriptions: [note(A, 'keep')] })
+  const response = await h.read()
+  let receipt
+  t.mock.method(globalThis, 'fetch', async (_url, init) => Response.json({ ok: true, value: init.method ? receipt : response }))
+  const api = createSubagentDescriptionsApi()
+  t.after(() => api.dispose())
+  for (const changes of [{ routes: response.routes.slice(2) }, { retained: [] }, { nativeRevision: response.nativeRevision }]) {
+    await api.load()
+    receipt = { ...response, nativeRevision: response.nativeRevision + 1, routes: response.routes.slice(1), retained: [note(A, 'keep')], ...changes }
+    await assert.rejects(api.save({ remove: [A] }, api.getSnapshot()), /Unconfirmed/)
+  }
+})
 
 test('both delivery switches default off and are independently volatile', () => {
   const config = Config({})
@@ -84,7 +299,7 @@ test('GET separates native state, exact selected routes and plugin-only notes', 
   const h = host({ nativeEnabled: false, descriptions: [note(B, 'same display route'), note(D, 'saved out of selection')] })
   const before = await h.read()
   assert.deepEqual(before, { instance: before.instance, revision: 5, nativeRevision: 11, writable: true,
-    enabled: false, injectIntoPrompt: false, nativeAvailable: true, nativeEnabled: false,
+    enabled: false, injectIntoPrompt: false, nativeAvailable: true, nativeEnabled: false, nativeWritable: true,
     routes: [note(A, ''), note(B, 'same display route'), note(C, '')],
     retained: [note(D, 'saved out of selection')] })
   const saved = await h.save(before, { enabled: true, edits: [note(A, '  exact route  '), note(B, '')] })

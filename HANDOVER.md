@@ -1,6 +1,6 @@
 # 模型目录 · 开发与发布
 
-当前主版本 **v3.1.0** · Node.js 24 · ESM。用法见 [README](README.md)，升级事项见 [3.1.0 发布说明](docs/RELEASE-3.1.0.md)。原「模型显示」包为独立归档，参见 [v1.16.1 发布说明](docs/RELEASE-1.16.1.md)。
+当前主版本 **v3.2.0** · Node.js 24 · ESM。用法见 [README](README.md)，升级事项见 [3.2.0 发布说明](docs/RELEASE-3.2.0.md)。原「模型显示」包为独立归档，参见 [v1.16.1 发布说明](docs/RELEASE-1.16.1.md)。
 
 ## 1. 本地启动与验证
 
@@ -51,6 +51,12 @@ npm pack --dry-run
 | `/export?type=models` | GET；导出模型清单 CSV，包含菜单可见性和能力。 |
 | `/command-mode` | GET 读取指挥指令注入状态；POST 只写注入开关。校验 Host 实例和设置 revision，写后确认。Host 的[提示段](lib/command-mode.js)在组装主 Agent 提示时读取 `commandModeInPrompt`（默认关闭）。完整系统提示优先，工具和权限由当前预设决定。 |
 | `/diagnostics`、`/version` | GET 不改变采集状态。调试 POST 支持 `toggle`、`clear` 和经 epoch 校验的 `append`。版本只读取当前包。 |
+
+### 3.2 接口
+
+- 显隐与选模偏好共用 /visibility 的 instance 与 revision。拖动不改变真实提供商配置，其他插件可通过 modelListSelectors.project(value, current) 与 subscribe(listener) 接入。
+- /backups 提供可恢复 CSV，和 /export 报表相互独立。导入先生成计划；确认前复核来源、版本与路由。不要传递凭据或任意磁盘路径。
+- /subagent-descriptions 同时校验插件与原生版本，add/remove 写入原生白名单后才提交描述，跨配置部分成功要保留提示。
 
 ## 4. 验收清单
 

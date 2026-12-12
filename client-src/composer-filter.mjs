@@ -1,12 +1,9 @@
-import { hiddenIndex } from './visibility-codec.mjs'
 import { clientTrace } from './diagnostic-events.mjs'
 import { FIELD } from './constants.mjs'
+import { createSelectorView, familyEnabled, familyOptions, rankModels } from './selector-models.mjs'
+import { installFamilyPicker } from './selector-picker.mjs'
 
-const EMPTY = Object.freeze([])
-function hiddenListOf(snapshot) {
-  const value = snapshot && snapshot.value
-  return value && Array.isArray(value[FIELD]) ? value[FIELD] : EMPTY
-}
+export { rankModels }
 
 /** Patch one method while preserving its previous own/inherited shape. */
 function replaceMethod(target, name, wrapper) {
@@ -25,45 +22,27 @@ function replaceMethod(target, name, wrapper) {
 }
 
 /**
- * Filter the existing directory store without swapping any subscriptions.
- * Notify through the underlying SnapshotStore so seats already subscribed at
- * attach time (and those still mounted during removal) see the transition.
+ * Only project the per-session reader. In particular do NOT patch the shared
+ * catalog, RPC or LLM registry: the Models account check, subagent allowlist,
+ * full management view and the native reasoning/routability checks need them.
  */
-export function patchDirectoryStore(store, form) {
+export function patchDirectoryStore(store, form, view = createSelectorView(form)) {
   const readBase = store.getSnapshot.bind(store)
   const publishBase = typeof store.set === 'function' ? store.set.bind(store) : null
   let active = true
-  let snapshot = null
-  let lastBase
-  let lastList
-  let hidden
-
-  const build = (baseSnapshot) => {
-    const selection = baseSnapshot.current
-    const groups = []
-    let changed = false
-    for (const group of baseSnapshot.groups ?? []) {
-      const all = group.models ?? []
-      const models = all.filter((model) => !hidden.hasRoute(group.id, model.id, model.kind, model.name) ||
-        (selection?.provider === group.id && selection.model === model.id))
-      if (models.length === all.length) groups.push(group)
-      else {
-        changed = true
-        if (models.length > 0) groups.push({ ...group, models })
-      }
-    }
-    return changed ? { ...baseSnapshot, groups } : baseSnapshot
-  }
+  let snapshot = readBase()
+  let published = snapshot
+  let lastBase, lastList, lastPreferences
 
   const current = () => {
     const baseSnapshot = readBase()
     if (!active) return baseSnapshot
-    const list = hiddenListOf(form.getSnapshot())
-    if (baseSnapshot === lastBase && list === lastList) return snapshot
-    if (list !== lastList) hidden = hiddenIndex(list)
-    const next = build(baseSnapshot)
-    // Keep the external-store snapshot stable when a hidden-list edit didn't
-    // affect this particular directory (e.g. its current model is retained).
+    const value = form.getSnapshot()?.value
+    const list = value?.[FIELD]
+    const preferences = value?.preferences
+    if (baseSnapshot === lastBase && list === lastList && preferences === lastPreferences) return snapshot
+    const next = view.project(baseSnapshot)
+    // Keep useSyncExternalStore stable for edits that did not affect this session.
     const sameGroups = baseSnapshot === lastBase && next !== baseSnapshot && snapshot !== baseSnapshot &&
       next.groups.length === snapshot.groups.length && next.groups.every((group, index) => {
         const prior = snapshot.groups[index]
@@ -72,16 +51,15 @@ export function patchDirectoryStore(store, form) {
       })
     lastBase = baseSnapshot
     lastList = list
+    lastPreferences = preferences
     if (!sameGroups) snapshot = next
     return snapshot
   }
 
-  // Capture the pre-attach snapshot so the initial emit notifies even existing subscribers.
-  snapshot = readBase()
-  let published = snapshot
   const restoreSnapshot = replaceMethod(store, 'getSnapshot', current)
+  // Existing subscribers must see attach, preference changes and detach. Only
+  // republish a shallow copy of the FULL state; never write a filtered catalog.
   const notify = () => { if (publishBase) publishBase({ ...readBase() }) }
-
   return {
     emit() {
       if (published === current()) return
@@ -94,8 +72,60 @@ export function patchDirectoryStore(store, form) {
       active = false
       restoreSnapshot()
       if (changed && notifyReaders) notify()
-      snapshot = lastBase = lastList = hidden = null
+      snapshot = published = lastBase = lastList = lastPreferences = null
     },
+  }
+}
+
+/**
+ * Only /model separates popup headings from the provider in the chosen ID.
+ * This optional, version-guarded adapter changes its options, never onSelect,
+ * dispatch, availability, popup state or any other command. Unsupported/frozen
+ * registries still get the ordinary filtered provider list via the directory.
+ */
+export function patchModelCommand(scope, form) {
+  const contributions = scope.commandUi?.live?.contributions
+  if (!(contributions instanceof Map)) return
+  let active = true
+  let attached, restore
+  const attach = () => {
+    if (!active) return
+    const command = contributions.get('model')
+    const ui = command?.ui
+    if (ui === attached) return
+    restore?.()
+    restore = attached = undefined
+    if (command?.name !== 'model' || ui?.kind !== 'popupSelect' || ui.searchMode !== 'fuzzy-label' ||
+        typeof ui.options !== 'function' || typeof ui.onSelect !== 'function') return
+    const original = ui.options
+    try {
+      restore = replaceMethod(ui, 'options', function (...args) {
+        const result = original.apply(this, args)
+        if (!active || attached !== ui || !familyEnabled(form.getSnapshot()?.value?.preferences)) return result
+        return Promise.resolve(result).then(options => {
+          if (!active || attached !== ui || args[1]?.aborted) return options
+          try {
+            const preferences = form.getSnapshot()?.value?.preferences
+            if (!familyEnabled(preferences)) return options
+            const snapshot = scope.modelDirectories.directoryFor(args[0].sessionId).store.getSnapshot()
+            return familyOptions(options, snapshot, preferences)
+          } catch {
+            return options // The Session may have gone away while the catalog was loading.
+          }
+        })
+      })
+      attached = ui
+    } catch { /* An immutable contribution stays native. */ }
+  }
+  attach()
+  // The native contribution also waits for modelDirectories during startup.
+  void Promise.resolve().then(attach)
+  const unsubscribe = form.subscribe(attach)
+  return () => {
+    active = false
+    unsubscribe()
+    restore?.()
+    attached = undefined
   }
 }
 
@@ -104,18 +134,20 @@ export function installComposerFilter(scope, form) {
   const models = scope.modelDirectories
   const original = models.directoryFor
   if (typeof original !== 'function') return
+  const view = createSelectorView(form)
 
   scope.effect(() => {
+    let active = true
     const records = new Map()
     const ensure = (directory) => {
       const store = directory?.store
-      if (!store || records.has(store)) return directory
+      if (!active || !store || records.has(store)) return directory
       let record
       try {
-        record = patchDirectoryStore(store, form)
+        record = patchDirectoryStore(store, form, view)
         let restoreDispose
         const stop = (notifyReaders) => {
-          records.delete(store)
+          if (!records.delete(store)) return
           clientTrace('composer', 'detach', { count: records.size })
           restoreDispose?.()
           record.restore({ notifyReaders })
@@ -129,7 +161,7 @@ export function installComposerFilter(scope, form) {
         records.set(store, { emit: record.emit, stop })
         clientTrace('composer', 'attach', { count: records.size })
         record.emit()
-      } catch (_error) {
+      } catch {
         // An unwritable store or directory must not break model selection.
         const installed = records.get(store)
         if (installed) installed.stop(false)
@@ -140,10 +172,10 @@ export function installComposerFilter(scope, form) {
 
     let restoreResolver
     try {
-      restoreResolver = replaceMethod(models, 'directoryFor', function (sessionId) {
-        return ensure(original.call(this, sessionId))
+      restoreResolver = replaceMethod(models, 'directoryFor', function (...args) {
+        return ensure(original.apply(this, args))
       })
-    } catch (_error) {
+    } catch {
       return
     }
     const live = models.live?.directories?.values
@@ -153,9 +185,21 @@ export function installComposerFilter(scope, form) {
     })
 
     return () => {
+      active = false
       restoreResolver()
       stopForm()
       for (const record of records.values()) record.stop(true)
     }
   }, 'the-model-list: filtered model directory')
+
+  // Direct RPC callers have no trustworthy purpose or current Session field.
+  // Picker plugins can opt in with ctx.modelListSelectors.project(value, current)
+  // and subscribe(listener). Cordis owns this provision and all nested effects.
+  try { scope.provide?.('modelListSelectors', view) } catch { /* already provided */ }
+  scope.inject?.(['commandUi', 'sessions', 'remote', 'remote.session'], child => {
+    child.effect(() => patchModelCommand(child, form), 'the-model-list: /model family headings')
+  })
+  scope.inject?.(['slots', 'locale', 'sessions', 'remote', 'remote.session'], child => {
+    installFamilyPicker(child, form)
+  })
 }
