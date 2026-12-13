@@ -4,11 +4,11 @@
 
 [![CI](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml/badge.svg)](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/dsh-the-model-list)](https://www.npmjs.com/package/dsh-the-model-list) [![MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-在 DeepSeek Harness 里整理模型、比较同款模型的不同线路，并在写入提供商之前核对能力。**3.2.0** 增加家族选模、收藏与置顶、整行拖拽、CSV 备份迁移，以及子智能体模型与描述的统一保存。
+在 DeepSeek Harness 里整理模型、比较同款模型的不同线路，并在写入提供商之前核对能力。
 
 ## 安装
 
-在 DSH 的「插件 → 添加插件」中输入 **`dsh-the-model-list@3.2.0`**，或下载 [3.2.0 离线包](https://github.com/TZYCeng/DSH-The-Model-List/releases/download/v3.2.0/dsh-the-model-list-3.2.0.tgz)。升级后重启 DSH、刷新页面，进入 **设置 → 模型**。不必先安装 3.1。
+在 DSH 的「插件 → 添加插件」中输入 `dsh-the-model-list`，或从 [GitHub Releases](https://github.com/TZYCeng/DSH-The-Model-List/releases) 下载离线包、查看更新与升级注意事项。更新后重启 DSH，刷新页面，进入 **设置 → 模型**。
 
 ![模型目录：家族、上下文和可见性筛选，按提供商展开模型](docs/overview.png)
 
@@ -83,7 +83,7 @@
 
 ## 开发与版本
 
-要求 Node.js 24 或更高，DSH `>=0.2.2-rc.5 <0.3.0`。前端源码位于 `client-src/`，由 esbuild 生成 `client.js`，React 由宿主提供。
+要求 Node.js 24 或更高，DSH `0.3.0-rc.1` 或更高版本。前端源码位于 `client-src/`，由 esbuild 生成 `client.js`，React 由宿主提供。
 
 ```sh
 npm ci
@@ -92,7 +92,11 @@ npm test
 npm run check:client
 ```
 
-[3.2 更新说明](docs/RELEASE-3.2.0.md) · [3.1 更新说明](docs/RELEASE-3.1.0.md) · [开发与发布](HANDOVER.md) · [旧版 1.16.1](https://github.com/TZYCeng/dsh-model-visibility/releases/tag/v1.16.1) · [第三方许可](THIRD-PARTY-NOTICES.md) · [反馈问题](https://github.com/TZYCeng/DSH-The-Model-List/issues)
+[开发与发布](https://github.com/TZYCeng/DSH-The-Model-List/blob/main/HANDOVER.md) · [原「模型显示」版本记录](https://github.com/TZYCeng/dsh-model-visibility/releases) · [反馈问题](https://github.com/TZYCeng/DSH-The-Model-List/issues)
+
+## 第三方许可
+
+响应兼容模块引用 [Mys12word/dsh-cc-relay v0.4.0（Mysword）](https://github.com/Mys12word/dsh-cc-relay/tree/8704f2f705a3d88a0c0d86f8067342e02e465e26)，© 2026 dsh-cc-relay contributors，保留 [MIT 许可证](lib/response-compat/LICENSE)。`tagged-text.js` 沿用原实现，`structured.js` 改编用于解析 Claude Code、Anthropic 和 OpenAI 响应。外部工具请求只显示为文本，不会执行。流式缓冲、宿主接入和 Messages 适配器由本项目独立实现。
 
 ## Core Engineer
 

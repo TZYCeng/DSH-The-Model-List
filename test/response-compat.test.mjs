@@ -26,6 +26,50 @@ const send = (parts, options, config) => collect(normalizeStream(from([...textBl
 const jsonLines = records => records.map(record => JSON.stringify(record)).join('\n')
 const sse = records => records.map(record => `data: ${JSON.stringify(record)}\n\n`).join('')
 const capturedToolName = 'lookup'
+
+test('separates commentary while a native reasoning block remains open', async () => {
+  const start = { type: 'block-start', index: 0, blockType: 'reasoning' }
+  const end = { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'native' } }
+  const output = await collect(normalizeStream(from([start, { type: 'reasoning-delta', index: 0, text: 'native' },
+    ...textBlock(['<thin', 'king>**sample**</thinking>answer'], 1), end, ...toolBlock(2), finish({ kind: 'tool-calls' })])))
+  assert.deepEqual(blocks(output), [{ type: 'reasoning', text: '**sample**' }, { type: 'text', text: 'answer' }, end.block, toolBlock(3).at(-1).block])
+  assert.deepEqual(output.filter(c => c.type === 'text-delta').map(c => c.text), ['answer'])
+  assert.deepEqual(output.filter(c => c.type === 'block-start').map(c => c.index), [0, 1, 2, 3])
+})
+
+test('does not flush a partial thinking prefix when a native tool or reasoning event arrives', async () => {
+  const native = [{ type: 'block-start', index: 0, blockType: 'reasoning' },
+    { type: 'reasoning-delta', index: 0, text: 'native' },
+    { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'native' } }]
+  const raw = '<thinking>sample</thinking>answer'
+  for (let split = 1; split <= raw.length; split++) {
+    const [start, first, last, end] = textBlock([raw.slice(0, split), raw.slice(split)], 1)
+    const tool = toolBlock(2)
+    const input = [native[0], start, first, native[1], usage, native[2], ...tool, last, end, finish({ kind: 'tool-calls' })]
+    const out = await collect(normalizeStream(from(input)))
+    assert.deepEqual(out.filter(c => c.type === 'text-delta').map(c => c.text), ['answer'])
+    assert.deepEqual(out.filter(c => c.type === 'block-start').map(c => c.index), [0, 1, 2, 3])
+    assert.deepEqual(blocks(out), [{ type: 'reasoning', text: 'sample' }, { type: 'text', text: 'answer' }, native[2].block, tool[2].block])
+    assert.equal(out.filter(c => c === usage).length, 1)
+    assert.equal(out.find(c => c.type === 'tool-call-delta').index, 3)
+  }
+  const [start, first, last, end] = textBlock(['<thi', 'ng>literal'], 1)
+  const plain = [start, first, ...toolBlock(2), last, end, finish()]
+  assert.deepEqual(await collect(normalizeStream(from(plain))), plain)
+})
+
+test('handles trimmed final wrappers and malformed standalone commentary markers', async () => {
+  const raw = '<thinking>**sample**</thinking>'
+  for (const output of [await send([' '+raw+' '], {}, {}), await collect(normalizeStream(from([...textBlock([' '+raw+' '], 0, raw), finish()])))]) {
+    assert.deepEqual(blocks(output).filter(b => b.text.trim()), [{ type: 'reasoning', text: '**sample**' }])
+    assert.ok(!output.some(c => c.type === 'text-delta' && c.text.trim()))
+  }
+  assert.deepEqual(blocks(await send(['<thin', 'king)'])), [{ type: 'reasoning', text: '[…]' }])
+  assert.deepEqual(blocks(await send(['<thinking>**sample**'])), [{ type: 'reasoning', text: '**sample**' }])
+  assert.deepEqual(blocks(await send(['<thinking) example'])), [{ type: 'text', text: '<thinking) example' }])
+  assert.deepEqual(blocks(await send(['`<thinking>example</thinking>`'])), [{ type: 'text', text: '`<thinking>example</thinking>`' }])
+})
+
 const observation = { type: 'text', text: '工具记录（外部响应，仅供查看）："lookup"\n' }
 const verifiedOptions = freeze({ provider: 'relay', model: 'model', tools: [{ name: capturedToolName, parameters: {} }] })
 

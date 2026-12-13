@@ -104,7 +104,11 @@ test('model directory contributes only to the native Models footer', () => {
 })
 
 test('Wallpaper Engine styles stay in Models and leave the settings backdrop to DSH', () => {
-  assert.match(WALLPAPER_MODELS_CSS.trimStart(), /^@scope \(body\[data-we-adapter\] \[data-slot="settings\.section"\] > :has\(> \[data-slot="settings\.models\.footer"\] > \.mvp_modelNav\)\) \{/)
+  const anchor = '[data-slot="settings.section"] :has(> [data-slot="settings.models.footer"] .mvp_modelNav)'
+  assert.ok(WALLPAPER_MODELS_CSS.trimStart().startsWith('@scope (body[data-we-adapter] ' + anchor + ')'))
+  assert.ok(MODELS_CSS.includes('@scope (' + anchor + ')'))
+  assert.ok(MODELS_CSS.includes('[data-slot="settings.models.footer"] .mvp_modelNav[data-mvp-model-view]'))
+  assert.ok(MODELS_CSS.includes('> div:first-child:has(> h2) > p'))
   assert.doesNotMatch(WALLPAPER_MODELS_CSS, /data-we-glass|data-we-wallpaper|data-shortcut-modal|var\(--dsw-alias-bg-base\)/)
   assert.doesNotMatch(MODELS_CSS, /data-shortcut-modal|data-we-adapter|--dsw-alias-[\w-]+\s*:/)
   assert.match(WALLPAPER_MODELS_CSS, /--dsw-alias-settings-card-fill:\s*var\(--mvp-we-card\)/)

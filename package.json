@@ -1,10 +1,10 @@
 {
   "name": "dsh-the-model-list",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "type": "module",
   "engines": {
     "node": ">=24",
-    "dsh": ">=0.2.2-rc.5 <0.3.0"
+    "dsh": ">=0.3.0-rc.1"
   },
   "description": "Organize models by family, verify capabilities, back up provider settings and manage subagent choices in DeepSeek Harness.",
   "exports": {
@@ -28,14 +28,12 @@
     "locale/*.json",
     "icon.png",
     "screenshots.json",
-    "HANDOVER.md",
     "docs",
     "!code_engineer",
     "relay-host.js",
     "response-host.js",
     "locale/relay/*.json",
-    "locale/response/*.json",
-    "THIRD-PARTY-NOTICES.md"
+    "locale/response/*.json"
   ],
   "scripts": {
     "test": "node --import ./test/setup.mjs --test test/*.test.mjs",

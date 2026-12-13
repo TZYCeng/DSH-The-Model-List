@@ -1,11 +1,3 @@
-/**
- * Plugin entry: store wiring, facts inputs and effect registration.
- *
- * Assembled with the other modules by `scripts/build-client.mjs`; the bundle
- * factory returns `{ inject, apply }` exactly like the original single-file
- * bundle, but every subsystem now lives in its own module.
- */
-
 const React = require('react')
 const h = React.createElement
 
@@ -39,9 +31,6 @@ function apply(ctx) {
   ctx.effect(() => {
     const tag = document.createElement('style')
     tag.dataset.plugin = 'dsh-model-visibility'
-    // DSH uses the package-root metadata for both the bundle card and the main
-    // directory row. Keep the root as the client entry; customize only our own
-    // component image inside the manager's row list. The other rows export it.
     const directoryIcon = `[data-plugin-rows] :is([data-plugin-row="include:the-model-list"],[data-plugin-row="the-model-list"]) img[width="30"][height="30"]{content:url(${JSON.stringify(componentIcon)})}`
     tag.textContent = directoryIcon + '\n' + MODELS_CSS + '\n@scope (.mvp_page) {\n' + CSS + CHECKER_CSS + BACKUP_CSS + SUBAGENT_CSS + ORDER_CSS + '\n}\n' + WALLPAPER_MODELS_CSS
     document.head.appendChild(tag)
@@ -103,8 +92,6 @@ function apply(ctx) {
   }, 'the-model-list: catalog refresh')
 
   const Section = makeSection(visibility, catalog, overrides, verify, subagentDescriptions, commandMode)
-  // The slot declaration follows the official Models plugin. No parallel
-  // section or shadow registration is needed for provider management.
   ctx.slots.inject(MODELS_FOOTER_SLOT, () => ctx.slots.register({
     name: MODELS_FOOTER_SLOT,
     id: ENTRY,

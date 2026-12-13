@@ -1,13 +1,18 @@
 /** Native Models layout. The host owns the settings dialog and its background. */
 export const MODELS_CSS = `
 /* The official Models component renders its provider controls before its footer outlet. */
-@scope ([data-slot="settings.section"] > :has(> [data-slot="settings.models.footer"] > .mvp_modelNav)) {
+@scope ([data-slot="settings.section"] :has(> [data-slot="settings.models.footer"] .mvp_modelNav)) {
   :scope { reading-flow: flex-visual; }
-  :scope > h2 { order: -2; }
-  :scope:has(> [data-slot="settings.models.footer"] > .mvp_modelNav[data-mvp-model-view]:not([data-mvp-model-view="providers"])) > :not(h2, [data-slot="settings.models.footer"]) {
+  /* DSH 0.3 wraps the heading and each list contribution. Keep the intro on Providers only. */
+  :scope > div:first-child:has(> h2),
+  :scope > [data-slot="settings.models.footer"],
+  :scope > [data-slot="settings.models.footer"] > [data-slot-item]:has(.mvp_modelNav) { display: contents; }
+  :scope > h2, :scope > div:first-child:has(> h2) > h2 { order: -2; }
+  :scope:has(> [data-slot="settings.models.footer"] .mvp_modelNav[data-mvp-model-view]:not([data-mvp-model-view="providers"])) > :is(p, ul, ul + div),
+  :scope:has(.mvp_modelNav[data-mvp-model-view]:not([data-mvp-model-view="providers"])) > div:first-child:has(> h2) > p {
     display: none;
   }
-  :scope > [data-slot="settings.models.footer"] > .mvp_modelNav {
+  :scope > [data-slot="settings.models.footer"] .mvp_modelNav {
     order: -1;
     display: flex;
     flex-wrap: wrap;

@@ -4,7 +4,7 @@
  * The settings dialog owns its background in either mode.
  */
 export const WALLPAPER_MODELS_CSS = `
-@scope (body[data-we-adapter] [data-slot="settings.section"] > :has(> [data-slot="settings.models.footer"] > .mvp_modelNav)) {
+@scope (body[data-we-adapter] [data-slot="settings.section"] :has(> [data-slot="settings.models.footer"] .mvp_modelNav)) {
   :scope {
     --mvp-we-accent: var(--we-accent-src, var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)));
     /* The ordinary card token stays solid when wallpaper makes bg-base transparent. */
@@ -25,7 +25,7 @@ export const WALLPAPER_MODELS_CSS = `
     --mvp-we-card: oklch(from var(--mvp-we-tone) calc(l * .82) c h / 1);
   }
 
-  :scope > h2 {
+  :scope > h2, :scope > div:first-child:has(> h2) > h2 {
     padding-block-end: 10px;
     border-block-end: 1px solid var(--mvp-we-edge);
     font-weight: 650;
@@ -60,7 +60,7 @@ export const WALLPAPER_MODELS_CSS = `
     background-color: var(--mvp-we-hover);
   }
 
-  :scope > [data-slot="settings.models.footer"] > .mvp_modelNav {
+  :scope > [data-slot="settings.models.footer"] .mvp_modelNav {
     background-color: var(--mvp-we-track);
     border-color: var(--mvp-we-edge);
     border-radius: 10px;
