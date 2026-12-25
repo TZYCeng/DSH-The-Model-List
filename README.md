@@ -1,20 +1,32 @@
 <img align="right" src="docs/icon-180.png" width="100" height="100" alt="模型目录 · 粉笔插画" />
 
-# DSH-The-Model-List
+# DSH-The-Model-List · 模型目录
 
-[![CI](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml/badge.svg)](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/dsh-the-model-list)](https://www.npmjs.com/package/dsh-the-model-list) [![MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-red.svg)](LICENSE)
+[![CI](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml/badge.svg)](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/dsh-the-model-list)](https://www.npmjs.com/package/dsh-the-model-list)
+[![MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-red.svg)](LICENSE)
+[![Listed on dsh-plugin.org](https://dsh-plugin.org/badges/listed.svg)](https://dsh-plugin.org/plugins/tzyceng/dsh-the-model-list)
 
-在 DeepSeek Harness 里整理模型、比较同款模型的不同线路，并在写入提供商之前核对能力。
+**在 DeepSeek Harness 里，先选模型，再选线路。** 搜一次模型名，就能看到不同提供商的同款模型。把常用的置顶，暂时不用的隐藏，原来的配置都还在。
+
+[English guide](https://github.com/TZYCeng/DSH-The-Model-List/blob/main/docs/README.en.md) · [更新与离线包](https://github.com/TZYCeng/DSH-The-Model-List/releases) · [反馈问题](https://github.com/TZYCeng/DSH-The-Model-List/issues)
+
+如果它帮你省下了翻列表的时间，欢迎到 [GitHub 仓库点个 ⭐ Star](https://github.com/TZYCeng/DSH-The-Model-List)，下次也方便找到它。
 
 ## 安装
 
-在 DSH 的「插件 → 添加插件」中输入 `dsh-the-model-list`，或从 [GitHub Releases](https://github.com/TZYCeng/DSH-The-Model-List/releases) 下载离线包、查看更新与升级注意事项。更新后重启 DSH，刷新页面，进入 **设置 → 模型**。
+在 DSH 的 **插件 → 添加插件** 中输入 `dsh-the-model-list`。安装或更新后重启 DSH，刷新页面，进入 **设置 → 模型**。
+
+**第一次用，可以先试这两步，不用调用模型：**
+
+1. **整理菜单**：打开「模型目录」，置顶常用模型，隐藏不常用的。下图是一个例子：目录里保留了 214 个模型，聊天菜单只显示 42 个。
+2. **比较线路**：点聊天输入框下方的模型名，选「按家族选模型」，输入 `GPT`。同一个模型在不同提供商下分别列出，选之前就能看清线路。
 
 ![模型目录：家族、上下文和可见性筛选，按提供商展开模型](docs/overview.png)
 
 ## 在聊天里选模型
 
-点击输入框的模型名，选择 **按家族选模型**，输入模型 ID、家族或提供商名称。同一模型的不同线路放在一起，前缀显示真实提供商。用 ↑ / ↓ 移动，Enter 确认，Esc 返回。下方的原生「模型」入口仍按提供商选择。
+支持搜索模型 ID、家族或提供商名称。用 ↑ / ↓ 移动，Enter 确认，Esc 返回。下方的原生「模型」入口仍按提供商选择。
 
 | 选模入口 | 按家族搜索 |
 | :---: | :---: |

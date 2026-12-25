@@ -6,7 +6,7 @@
     "node": ">=24",
     "dsh": ">=0.3.0-rc.1"
   },
-  "description": "Organize models by family, verify capabilities, back up provider settings and manage subagent choices in DeepSeek Harness.",
+  "description": "A model picker for DeepSeek Harness (DSH): compare providers by model family, pin or hide models, verify capabilities and back up settings as CSV.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -66,6 +66,11 @@
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
+    "model-picker",
+    "model-management",
+    "multi-provider",
+    "模型目录",
+    "模型切换",
     "model-catalog",
     "model-selector",
     "model-visibility",
