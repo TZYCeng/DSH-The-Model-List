@@ -202,6 +202,19 @@ test('supports Anthropic JSON and SSE thinking/text/tool observations', async ()
   assertObservational(await send([embeddedStream], verifiedOptions), expected)
 })
 
+test('decodes CR-only and mixed SSE line endings without splitting CRLF inside an event', async () => {
+  const first = ': keepalive\revent: message\rdata: {"object":"chat.completion.chunk",'
+  const rest = 'data: "choices":[{"delta":{"content":"answer"}}]}'
+  const stop = 'data: {"object":"chat.completion.chunk","choices":[{"delta":{},"finish_reason":"stop"}]}'
+  const done = 'data: [DONE]'
+  for (const parts of [
+    [first, '\r' + rest + '\r\r' + stop + '\r\r' + done],
+    [first + '\r', '\n' + rest + '\r', '\r\n' + stop + '\n\r' + done],
+  ]) {
+    assertObservational(await send(parts, verifiedOptions), [{ type: 'text', text: 'answer' }])
+  }
+})
+
 test('supports OpenAI Chat SSE and a completed Responses envelope', async () => {
   const choice = (delta, finish_reason = null) => ({ object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] })
   const chat = sse([

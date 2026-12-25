@@ -407,7 +407,7 @@ test('submissions are bounded, validate exact route edits, and do not claim a sa
 })
 
 function discovery({ routes = [A, B, C, D], policy = [A, B, C], share = true, prompt, nativeEnabled = true, ver = 1,
-  nativeVisible = true, delegationAvailable = true,
+  nativeVisible = true, delegationAvailable = true, live = false, ptc = false,
   descriptions = [note(A, 'read exact uppercase'), note(B, 'other provider'), note(C, 'lower case'), note(D, 'new route')],
 } = {}) {
   const h = host({ routes, nativeEnabled, descriptions, share, prompt })
@@ -420,10 +420,21 @@ function discovery({ routes = [A, B, C, D], policy = [A, B, C], share = true, pr
     }
     if (name === 'subagent' && delegationAvailable) return { parameters: { properties: { provider: { type: 'string' }, model: { type: 'string' } } } }
   }
+  const definitions = new Map([
+    ['subagent', register('subagent')], ['list_subagent_models', register('list_subagent_models')], ['run_code', {}],
+  ])
+  const captured = new Set(ptc ? [definitions.get('run_code')] : [definitions.get('subagent'), definitions.get('list_subagent_models')])
+  const step = live ? { toolStep: { agent, declares: definition => captured.has(definition) } } : { toolSet }
+  h.controls.withdraw = name => definitions.delete(name)
+  h.controls.selection = { allowedRoutes: () => [A] }
   const services = {
     namespace, getSettings: () => h.settings,
-    tools: { get(name, scope, step) { assert.equal(scope, agent); assert.equal(step, toolSet); return register(name) } },
-    sessionProjections: { checkpoint(session) {
+    getSubagentModelSelection: () => h.controls.selection,
+    tools: { get(name, scope, current) {
+      assert.equal(scope, agent); assert.equal(current, live ? undefined : toolSet)
+      return ptc === (name === 'run_code') ? definitions.get(name) : undefined
+    }, getRegistration(name, scope) { assert.equal(scope, agent); return definitions.get(name) } },
+    sessionProjections: live ? {} : { checkpoint(session) {
       assert.equal(session, agent.session)
       checkpointCount += 1
       return { subagentModelSelectionPolicy: { ver, val: policy } }
@@ -435,9 +446,9 @@ function discovery({ routes = [A, B, C, D], policy = [A, B, C], share = true, pr
     section(value) { section = value; return () => { section = null } },
   } }, services)
   const call = (args, value, { decision = { kind: 'accept' }, execution = {}, isError = false } = {}) =>
-    listener({ name: 'list_subagent_models', agent, toolSet, arguments: args, signal: new AbortController().signal, ...execution },
+    listener({ name: 'list_subagent_models', agent, ...step, arguments: args, signal: new AbortController().signal, ...execution },
       Object.freeze({ isError, value }), async () => decision)
-  const assemble = overrides => section?.text({ agent, scope: agent, toolSet, ...overrides }) ?? ''
+  const assemble = overrides => section?.text({ agent, scope: agent, ...step, ...overrides }) ?? ''
   return { call, assemble, dispose, section, agent, checkpointCount: () => checkpointCount, controls: h.controls }
 }
 
@@ -477,51 +488,127 @@ test('prompt notes use exact current routes and captured authorization, without 
   assert.equal(d.assemble(), '')
 })
 
+test('live policy rechecks each channel on the same step and never reuses stale or malformed grants', async () => {
+  for (const ptc of [false, true]) {
+    const d = discovery({ live: true, ptc, prompt: true })
+    const list = [modelLine(A, 'A'), modelLine(C, 'C')].join('\n')
+    const query = () => d.call({ provider: A.provider }, list)
+    const a = note(A, 'read exact uppercase'), c = note(C, 'lower case')
+    for (const [allowed, expected] of [[[A], a], [[C], c], [undefined], [null], [[]], [[A, A]], [[{ ...A, extra: true }]], [[A], a]]) {
+      d.controls.selection = { allowedRoutes: () => allowed }
+      const prompt = d.assemble(), result = (await query()).value ?? ''
+      for (const text of [prompt, result]) {
+        assert.equal(text.includes(a.description), expected === a)
+        assert.equal(text.includes(c.description), expected === c)
+      }
+    }
+    for (const selection of [undefined, { allowedRoutes() { throw new Error('invalid') } }]) {
+      d.controls.selection = selection
+      assert.equal(d.assemble(), '')
+      assert.equal((await query()).value, undefined)
+    }
+    d.controls.selection = { allowedRoutes: () => [A] }
+    d.controls.native({ enabled: true, allowedModels: [C] })
+    assert.equal(d.assemble(), '')
+    assert.equal((await query()).value, undefined)
+    assert.equal(d.checkpointCount(), 0)
+  }
+})
+
+test('current delivery requires the actual step and scoped definitions, including PTC bindings', async () => {
+  for (const ptc of [false, true]) {
+    const d = discovery({ live: true, ptc, prompt: true })
+    const query = execution => d.call({ provider: A.provider }, modelLine(A, 'A'), { execution })
+    for (const toolStep of [undefined, { agent: {}, declares: () => true }, { agent: d.agent, declares: () => false }]) {
+      assert.equal(d.assemble({ toolStep }), '')
+      assert.equal((await query({ toolStep })).value, undefined)
+    }
+    assert.equal((await query({ definition: {} })).value, undefined)
+    d.controls.withdraw('subagent')
+    assert.equal(d.assemble(), '')
+    assert.equal((await query()).value, undefined)
+  }
+})
+
+test('a missing legacy grant never falls back to the live setting or caches a denial', () => {
+  const policy = []
+  const d = discovery({ prompt: true, policy })
+  assert.equal(d.assemble(), '')
+  policy.push(A)
+  assert.match(d.assemble(), /read exact uppercase/)
+  assert.equal(d.checkpointCount(), 2)
+})
+
 const install = process.env.TML_TEST_DSH_INSTALL
 
-test('installed DSH assembles routing notes before a call without rewriting the tool schema', { skip: !install, timeout: 5000 }, async () => {
+test('installed DSH assembles routing notes and enriches discovery without rewriting schemas', { skip: !install, timeout: 5000 }, async t => {
   const requireDsh = createRequire(resolve(install, 'package.json'))
   const load = name => import(pathToFileURL(requireDsh.resolve('@deepseek-ai/' + name)).href)
-  const [{ Context }, { SystemPrompt, renderPrompt }, { ToolsService, defineTool }, executor, { assembleContextFor }] = await Promise.all([
-    load('cordis'), load('dsh-system-prompt'), load('dsh-tools'), load('dsh-tool-executor-native'), load('dsh-agent'),
+  const [{ Context }, { SystemPrompt, renderPrompt }, { ToolsService, defineTool }, { ToolStep }, nativeRoot,
+    { assembleContextFor }, { SessionDataService, ReadonlyArraySessionData }, { SessionProjectionRegistry },
+    { SubagentModelSelectionConfig }] = await Promise.all([
+    load('cordis'), load('dsh-system-prompt'), load('dsh-tools'), load('dsh-tools/pipeline'), load('dsh-tool-registry-native'),
+    load('dsh-agent'), load('dsh-session-data'), load('dsh-session-projection'), load('dsh-tool-subagent/model-selection-settings'),
   ])
   const ctx = new Context()
-  ctx.plugin(SystemPrompt)
-  ctx.plugin(ToolsService)
-  ctx.plugin(executor)
-  await new Promise((done, reject) => {
-    ctx.plugin({ inject: ['tools', 'systemPrompt'], async apply(scope) {
-      let dispose, unregister, toolSet
-      try {
-        unregister = scope.tools.register(defineTool({
-          name: 'subagent', description: 'Delegate work',
-          parameters: { provider: { type: 'string' }, model: { type: 'string', description: 'Exact model ID' } },
-          output: { schema: { type: 'string' }, render: () => [] },
-          execute() { assert.fail('No tool call is needed to assemble the prompt') },
-        }))
-        const h = host({ routes: [A, B], prompt: true, share: false, descriptions: [note(A, '{{literal_notes}}'), note(B, 'not authorized')] })
-        dispose = registerSubagentDescriptionPrompt(scope, {
-          namespace, getSettings: () => h.settings, tools: scope.tools,
-          sessionProjections: { checkpoint: () => ({ subagentModelSelectionPolicy: { ver: 1, val: [A] } }) },
-        })
-        const agent = { session: { header: {} } }
-        const signal = new AbortController().signal
-        const modelSelection = { provider: 'root', model: 'main' }
-        toolSet = await scope.tools.resolve({ agent, modelSelection, signal })
-        const context = { ...assembleContextFor(agent, signal), modelSelection, toolSet }
-        const assembly = await scope.systemPrompt.assemble(context)
-        const prompt = renderPrompt(assembly)
-        assert.ok(prompt.includes(JSON.stringify(note(A, '{{literal_notes}}'))))
-        assert.doesNotMatch(prompt, /not authorized/)
-        assert.deepEqual(assembly.tools.map(tool => tool.name), ['subagent'])
-        assert.equal(assembly.tools[0].parameters.properties.model.description, 'Exact model ID')
-        h.controls.own({ [injectIntoPrompt]: false })
-        assert.doesNotMatch(renderPrompt(await scope.systemPrompt.assemble(context)), /literal_notes/)
-        done()
-      } catch (error) { reject(error) }
-      finally { toolSet?.dispose(); dispose?.(); unregister?.() }
-    } })
+  t.after(() => ctx.fiber.dispose())
+  // In-memory log; exercise the actual projection and prompt admission services without persistence.
+  await ctx.plugin(SessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolsService)
+  await ctx.plugin(nativeRoot)
+  await ctx.plugin(SubagentModelSelectionConfig, { enabled: true, allowedModels: [A] })
+  let scope
+  await ctx.plugin({ inject: ['tools', 'systemPrompt', 'sessionProjections', 'sessionData'], apply(child) { scope = child } })
+  assert.ok(scope)
+  const native = modelLine(A, 'Native')
+  const register = config => scope.tools.register(defineTool({
+    output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
+    ...config,
+  }))
+  const unregister = register({
+    name: 'subagent', description: 'Delegate work',
+    parameters: { provider: { type: 'string' }, model: { type: 'string', description: 'Exact model ID' } },
+    execute() { assert.fail('No delegation is needed to assemble the prompt') },
   })
+  const h = host({ routes: [A, B], prompt: true, share: false,
+    descriptions: [note(A, '{{literal_notes}}'), note(B, 'not authorized')] })
+  const services = { namespace, getSettings: () => h.settings, tools: scope.tools, sessionProjections: scope.sessionProjections,
+    getSubagentModelSelection: () => scope.get('subagentModelSelection') }
+  const dispose = registerSubagentDescriptionPrompt(scope, services)
+  registerSubagentDescriptionHook(scope, services)
+  const agent = { session: new ReadonlyArraySessionData({ header: { id: 'test' }, inheritedEventCount: 0, events: [] }, scope.sessionData) }
+  const signal = new AbortController().signal
+  const context = { ...assembleContextFor(agent, signal), modelSelection: { provider: 'root', model: 'main' },
+    toolStep: ToolStep.capture(scope.tools, agent) }
+  const assembly = await scope.systemPrompt.assemble(context)
+  const prompt = renderPrompt(assembly)
+  assert.ok(prompt.includes(JSON.stringify(note(A, '{{literal_notes}}'))))
+  assert.doesNotMatch(prompt, /not authorized/)
+  assert.deepEqual(assembly.tools.map(tool => tool.name), ['subagent'])
+  assert.equal(assembly.tools[0].parameters.properties.model.description, 'Exact model ID')
+  const removeDiscovery = register({
+    name: 'list_subagent_models', description: 'Inspect the routes available for explicit subagent model selection.',
+    parameters: { provider: { type: 'string' } }, execute: () => native,
+  })
+  const toolStep = ToolStep.capture(scope.tools, agent)
+  const query = async () => {
+    const { results: [{ result }] } = await scope.tools.execute({ agent, signal, toolStep,
+      calls: [{ id: 'call', name: 'list_subagent_models', arguments: JSON.stringify({ provider: A.provider }) }],
+    })
+    assert.equal(result.isError, false, result.message)
+    assert.equal(result.content[0].text, result.value)
+    return result.value
+  }
+  assert.equal(await query(), native)
+  h.controls.own({ [injectIntoPrompt]: false, [enabled]: true })
+  assert.doesNotMatch(renderPrompt(await scope.systemPrompt.assemble(context)), /literal_notes/)
+  assert.match(await query(), /literal_notes/)
+  unregister()
+  assert.equal(await query(), native)
+  removeDiscovery()
+  dispose()
 })
 
 test('provider and detail queries retain native output and add only authorized exact route notes', async () => {

@@ -335,7 +335,16 @@ export function createOverrides(options) {
         ? { ...state, status: 'error', error: 'overrides/read-after-save' } : readyState(value),
       (error) => error.status === 404 ? unavailable : { ...state, status: 'error', error: failureText(error) })
   }
-  return { ...store, save: write, remove: (provider, model, revision) => write({ remove: true, provider, model }, revision) }
+  return { ...store,
+    // A selector can stay mounted between editor visits. Still refresh the
+    // editor’s revisions on entry (load coalesces any in-flight first read).
+    subscribe(fn, { selector = false } = {}) {
+      const stop = store.subscribe(fn)
+      if (!selector) void store.load()
+      return stop
+    },
+    save: write, remove: (provider, model, revision) => write({ remove: true, provider, model }, revision),
+  }
 }
 
 const emptySnapshot = () => ({ status: 'idle', snapshot: null, error: null, pending: false })

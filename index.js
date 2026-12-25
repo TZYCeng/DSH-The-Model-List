@@ -134,6 +134,7 @@ export function apply(ctx, config) {
   })
   const descriptionServices = scope => ({
     getSettings: () => scope.settings, namespace: ENTRY, tools: scope.tools, sessionProjections: scope.sessionProjections,
+    getSubagentModelSelection: () => scope.get('subagentModelSelection'),
   })
   ctx.inject(['settings', 'tools', 'sessionProjections'], (scope) => {
     registerSubagentDescriptionHook(scope, { ...descriptionServices(scope), isSharingEnabled: () => optedIn(SUBAGENT_DESCRIPTION_FIELDS.enabled) })

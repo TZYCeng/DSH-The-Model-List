@@ -103,19 +103,20 @@ function toggleRoute(prefs, field, key) {
   const list = prefs[field];
   return { ...prefs, [field]: list.includes(key) ? list.filter((item) => item !== key) : [key, ...list] };
 }
-function moveRoute(prefs, orderedKeys, source, destination) {
+function moveRoute(prefs, orderedKeys, source, destination, fullKeys = orderedKeys) {
   const keys2 = [...new Set(orderedKeys)];
-  const from = keys2.indexOf(source), to = keys2.indexOf(destination);
-  if (from < 0 || to < 0 || from === to) return prefs;
   const pins = new Set(prefs.pins), favorites = new Set(prefs.favorites);
   const tier = (key) => pins.has(key) ? 0 : favorites.has(key) ? 1 : 2;
-  if (tier(source) !== tier(destination)) return prefs;
-  keys2.splice(from, 1);
-  keys2.splice(to, 0, source);
-  const changed = new Set(keys2);
+  const sourceTier = tier(source), tierKeys = keys2.filter((key) => tier(key) === sourceTier);
+  const from = tierKeys.indexOf(source), to = tierKeys.indexOf(destination);
+  if (from < 0 || to < 0 || from === to) return prefs;
+  tierKeys.splice(from, 1);
+  tierKeys.splice(to, 0, source);
+  const order = [.../* @__PURE__ */ new Set([...prefs.order, ...fullKeys, ...keys2])];
+  const changed = new Set(tierKeys);
   let index = 0;
-  const order = prefs.order.map((key) => changed.has(key) ? keys2[index++] : key).concat(keys2.slice(index));
-  return { ...prefs, order };
+  const nextOrder = order.map((key) => changed.has(key) ? tierKeys[index++] : key);
+  return { ...prefs, order: nextOrder };
 }
 
 // client-src/order-view.mjs
@@ -227,7 +228,7 @@ function finishRowDrag(drag) {
   clearTarget(source);
   source?.element?.removeAttribute("data-moving");
 }
-function rowOrder({ prefs, save, disabled, group, model, keys: keys2, t, drag, epoch, revision, index, byModel, announce }) {
+function rowOrder({ prefs, save, disabled, group, model, keys: keys2, fullKeys = keys2, t, drag, epoch, revision, index, byModel, announce }) {
   const key = preferenceKey(group.id, model.id);
   const tier = (id2) => prefs.pins.includes(id2) ? 0 : prefs.favorites.includes(id2) ? 1 : 2;
   const canDrag = !byModel && keys2.length > 1;
@@ -238,7 +239,7 @@ function rowOrder({ prefs, save, disabled, group, model, keys: keys2, t, drag, e
       announce(t("order.rankHint"));
       return;
     }
-    const next = moveRoute(prefs, keys2, from, to);
+    const next = moveRoute(prefs, keys2, from, to, fullKeys);
     if (next !== prefs) {
       announce("");
       save(next);
@@ -1803,10 +1804,12 @@ var SUPPORT_DICT = {
 };
 
 // client-src/css.mjs
+var AUXILIARY_CARD = 'section[aria-label][aria-busy]:not([data-plugin-models]):has(+ [data-slot="settings.models.footer"])';
+var auxiliaryError = 'p[role="alert"]:has(+ [data-slot="settings.models.footer"])';
 var MODELS_CSS = `
 /* The official Models component renders its provider controls before its footer outlet. */
 @scope ([data-slot="settings.section"] :has(> [data-slot="settings.models.footer"] .mvp_modelNav)) {
-  :scope { reading-flow: flex-visual; }
+  :scope { reading-flow: flex-visual; --mvp-tools-gap: 10px; }
   /* DSH 0.3 wraps the heading and each list contribution. Keep the intro on Providers only. */
   :scope > div:first-child:has(> h2),
   :scope > [data-slot="settings.models.footer"],
@@ -1815,6 +1818,40 @@ var MODELS_CSS = `
   :scope:has(> [data-slot="settings.models.footer"] .mvp_modelNav[data-mvp-model-view]:not([data-mvp-model-view="providers"])) > :is(p, ul, ul + div),
   :scope:has(.mvp_modelNav[data-mvp-model-view]:not([data-mvp-model-view="providers"])) > div:first-child:has(> h2) > p {
     display: none;
+  }
+  /* Keep the original React controls, including the save, retry and menu state. */
+  :scope:not(:has(.mvp_modelNav[data-mvp-model-view="tools"])) > :is(${AUXILIARY_CARD}, ${auxiliaryError}) {
+    display: none;
+  }
+  :scope:has(> [data-slot="settings.models.footer"] .mvp_modelNav[data-mvp-model-view="tools"]) {
+    row-gap: var(--mvp-tools-gap);
+    & > [data-slot="settings.models.footer"] .mvp_modelNav { margin-block: calc(24px - var(--mvp-tools-gap)); }
+    & > [data-slot="settings.models.footer"] .mvp_page { margin-block-start: 0; }
+    /* The shared picker relies on the section’s own read-only notice. */
+    & > div:first-child:has(> h2) + p:not([role]),
+    & > ${auxiliaryError} { display: block; }
+  }
+  :scope > :is(${AUXILIARY_CARD}, ${auxiliaryError}) {
+    box-sizing: border-box;
+    min-inline-size: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--dsw-alias-settings-card-stroke);
+    border-radius: var(--dsw-radius-sm, 8px);
+    background-color: var(--dsw-alias-settings-card-fill);
+  }
+  :scope > ${AUXILIARY_CARD} {
+    gap: 8px;
+    & > div:first-child > h3 { font-size: 13px; font-weight: 600; line-height: 20px; }
+    & > div:first-child > p { font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
+    & > div:has(button[aria-haspopup="menu"]) { font-size: 13px; line-height: 20px; }
+    & button[aria-haspopup="menu"] {
+      min-inline-size: 0;
+      padding-inline: 8px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: var(--dsw-radius-sm, 6px);
+      font-size: 12px;
+    }
+    & button[aria-haspopup="menu"]:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
   }
   :scope > [data-slot="settings.models.footer"] .mvp_modelNav {
     order: -1;
@@ -1862,7 +1899,7 @@ var CSS = `
 .mvp_diagnosticsCard .mvp_cardTitle{display:block;font-size:12px;margin-block-end:2px}
 .mvp_sad_input[aria-invalid=true]{border-color:var(--dsw-alias-state-warn-primary)}
 .mvp_cardNote{margin:4px 0 0;font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
-.mvp_modelTools{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.mvp_modelTools{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--mvp-tools-gap,10px)}
 .mvp_commandModeRow{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
 .mvp_commandModeActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
 :scope[hidden],.mvp_directory[hidden],.mvp_modelTools[hidden],.mvp_editor[hidden]{display:none}
@@ -2238,6 +2275,7 @@ var CHECKER_CSS = `
 var WALLPAPER_MODELS_CSS = `
 @scope (body[data-we-adapter] [data-slot="settings.section"] :has(> [data-slot="settings.models.footer"] .mvp_modelNav)) {
   :scope {
+    --mvp-tools-gap: 12px;
     --mvp-we-accent: var(--we-accent-src, var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)));
     /* The ordinary card token stays solid when wallpaper makes bg-base transparent. */
     --mvp-we-tone: var(--dsw-alias-card-fill, var(--dsw-alias-bg-layer-1));
@@ -2266,6 +2304,7 @@ var WALLPAPER_MODELS_CSS = `
   /* Native provider rows and the add form use the overridden DSH tokens. */
   :scope > ul > li,
   :scope > ul + div > div:has(> div),
+  :scope > ${AUXILIARY_CARD},
   .mvp_page .mvp_card,
   .mvp_page .mvp_support.mvp_supportAbout {
     border: 1px solid var(--mvp-we-edge);
@@ -2318,8 +2357,6 @@ var WALLPAPER_MODELS_CSS = `
     background-color: var(--mvp-we-hover);
   }
 
-  .mvp_page .mvp_modelTools { gap: 12px; }
-
   .mvp_page .mvp_directory .mvp_head {
     padding-block-end: 10px;
     border-block-end: 1px solid var(--mvp-we-edge);
@@ -2333,6 +2370,7 @@ var WALLPAPER_MODELS_CSS = `
     border-radius: 8px;
   }
 
+  :scope > ${AUXILIARY_CARD} > div:first-child > h3::before,
   .mvp_page :is(.mvp_title, .mvp_cardTitle, .mvp_checkerTitle, .mvp_sad_head > strong)::before {
     content: "";
     display: inline-block;
@@ -2349,6 +2387,7 @@ var WALLPAPER_MODELS_CSS = `
     border-color: var(--mvp-we-edge);
   }
 
+  :scope > ${AUXILIARY_CARD} button[aria-haspopup="menu"]:not(:hover),
   .mvp_page :is(.mvp_searchInput, .mvp_select, .mvp_number, .mvp_contextSelect, .mvp_sad_input, .mvp_button:not(.mvp_button--quiet)) {
     background-color: var(--mvp-we-control);
   }
@@ -3097,7 +3136,18 @@ function createOverrides(options) {
       (error) => error.status === 404 ? unavailable : { ...state, status: "error", error: failureText(error) }
     );
   };
-  return { ...store, save: write, remove: (provider, model, revision) => write({ remove: true, provider, model }, revision) };
+  return {
+    ...store,
+    // A selector can stay mounted between editor visits. Still refresh the
+    // editor’s revisions on entry (load coalesces any in-flight first read).
+    subscribe(fn, { selector = false } = {}) {
+      const stop = store.subscribe(fn);
+      if (!selector) void store.load();
+      return stop;
+    },
+    save: write,
+    remove: (provider, model, revision) => write({ remove: true, provider, model }, revision)
+  };
 }
 var emptySnapshot = () => ({ status: "idle", snapshot: null, error: null, pending: false });
 var snapshotOf = (value) => ({ status: "ready", snapshot: value });
@@ -4138,11 +4188,15 @@ function marked(model, suffix) {
   originals.set(display, original);
   return display;
 }
-function makeProjection(value) {
+function makeProjection(value, entries = EMPTY) {
   const preferences2 = value?.preferences;
   if (preferences2?.takeover === false) return (catalog) => catalog;
   const hidden = hiddenIndex(value?.[FIELD]);
   const rank = ranking(preferences2);
+  const kinds = /* @__PURE__ */ new Map();
+  for (const entry of entries) {
+    if (MODEL_KINDS.includes(entry?.kind)) kinds.set(keyOf2(entry.provider, entry.model), entry.kind);
+  }
   return (catalog, current = catalog?.current ?? catalog?.default) => {
     if (!Array.isArray(catalog?.groups)) return catalog;
     let changed = false;
@@ -4152,8 +4206,9 @@ function makeProjection(value) {
       const visible = [];
       for (const row of group.models) {
         const model = originals.get(row) ?? row;
-        if (!matches(current, group.id, model.id) && !matches(catalog.pending, group.id, model.id) && !matches(catalog.default, group.id, model.id) && hidden.hasRoute(group.id, model.id, model.kind, model.name)) continue;
-        visible.push(marked(row, rank.empty ? "" : rank.suffix(keyOf2(group.id, model.id))));
+        const key = kinds.size || !rank.empty ? keyOf2(group.id, model.id) : void 0;
+        if (!matches(current, group.id, model.id) && !matches(catalog.pending, group.id, model.id) && !matches(catalog.default, group.id, model.id) && hidden.hasRoute(group.id, model.id, kinds.get(key) ?? model.kind, model.name)) continue;
+        visible.push(marked(row, rank.empty ? "" : rank.suffix(key)));
       }
       const models = sorted(visible, group.id, rank);
       if (models.length === group.models.length && models.every((m, i) => m === group.models[i])) groups.push(group);
@@ -4165,20 +4220,31 @@ function makeProjection(value) {
     return changed ? { ...catalog, groups } : catalog;
   };
 }
-function createSelectorView(form) {
-  let lastList, lastPreferences, project2;
-  return {
-    subscribe: (listener) => form.subscribe(listener),
-    project(catalog, current) {
-      const value = form.getSnapshot()?.value;
-      const list = array(value?.[FIELD]);
-      if (lastList !== list || lastPreferences !== value?.preferences) {
-        project2 = makeProjection(value);
-        lastList = list;
-        lastPreferences = value?.preferences;
-      }
-      return project2(catalog, current);
+function createSelectorView(form, overrides) {
+  let lastList, lastPreferences, lastEntries, project2;
+  const getProjection = () => {
+    const value = form.getSnapshot()?.value;
+    const list = array(value?.[FIELD]);
+    const entries = array(overrides?.getSnapshot()?.entries);
+    if (lastList !== list || lastPreferences !== value?.preferences || lastEntries !== entries) {
+      project2 = makeProjection(value, entries);
+      lastList = list;
+      lastPreferences = value?.preferences;
+      lastEntries = entries;
     }
+    return project2;
+  };
+  return {
+    subscribe(listener) {
+      const stop = form.subscribe(listener);
+      const stopKinds = overrides?.subscribe(listener, { selector: true });
+      return () => {
+        stop();
+        stopKinds?.();
+      };
+    },
+    getProjection,
+    project: (catalog, current) => getProjection()(catalog, current)
   };
 }
 function groupFamilies(entries, preferences2) {
@@ -4285,6 +4351,7 @@ var DICT2 = {
     account: "DeepSeek Account"
   }
 };
+var otherSearchTerms = [OTHER_FAMILY, ...Object.values(DICT2).map((labels2) => labels2.other)].join(" ");
 var CSS2 = `
 .mvp_family{order:-1;display:flex;flex-direction:column;min-height:0;min-width:0;flex:0 1 auto;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
 .mvp_family button{box-sizing:border-box;display:flex;align-items:center;gap:6px;border:none;border-radius:var(--dsw-radius-md,8px);font:inherit;color:inherit;text-align:start;background:transparent;cursor:pointer;outline:none}
@@ -4335,8 +4402,9 @@ function familySearch(families2, query) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const groups = [], rows = [];
   for (const { family, rows: choices2 } of families2) {
+    const familyTerms = family === OTHER_FAMILY ? otherSearchTerms : family;
     const matches2 = terms.length ? choices2.filter((row) => {
-      const text = `${family} ${row.provider} ${row.label} ${row.id}`.toLowerCase();
+      const text = `${familyTerms} ${row.provider} ${row.label} ${row.id}`.toLowerCase();
       return terms.every((term) => text.includes(term));
     }) : choices2;
     if (!matches2.length) continue;
@@ -4377,7 +4445,7 @@ function component(React16, form) {
     const disabled = locked || Boolean(snapshot.pending) || snapshot.status === "selecting";
     const current = snapshot.current;
     const currentName = snapshot.groups.find((g) => g.id === current?.provider)?.models.find((m) => m.id === current?.model)?.name;
-    const label2 = (family) => family === "Other" ? t("other") : family;
+    const label2 = (family) => family === OTHER_FAMILY ? t("other") : family;
     const account = t("account");
     const families2 = React16.useMemo(() => open ? familyChoices(snapshot, preferences2, account) : [], [open, snapshot, preferences2, account]);
     const { groups, rows } = React16.useMemo(() => familySearch(families2, query), [families2, query]);
@@ -4595,22 +4663,19 @@ function patchDirectoryStore(store, form, view = createSelectorView(form)) {
   let active2 = true;
   let snapshot = readBase();
   let published = snapshot;
-  let lastBase, lastList, lastPreferences;
+  let lastBase, lastProjection;
   const current = () => {
     const baseSnapshot = readBase();
     if (!active2) return baseSnapshot;
-    const value = form.getSnapshot()?.value;
-    const list = value?.[FIELD];
-    const preferences2 = value?.preferences;
-    if (baseSnapshot === lastBase && list === lastList && preferences2 === lastPreferences) return snapshot;
-    const next = view.project(baseSnapshot);
+    const project2 = view.getProjection();
+    if (baseSnapshot === lastBase && project2 === lastProjection) return snapshot;
+    const next = project2(baseSnapshot);
     const sameGroups = baseSnapshot === lastBase && next !== baseSnapshot && snapshot !== baseSnapshot && next.groups.length === snapshot.groups.length && next.groups.every((group, index) => {
       const prior = snapshot.groups[index];
       return group === prior || group.id === prior.id && group.models.length === prior.models.length && group.models.every((model, modelIndex) => model === prior.models[modelIndex]);
     });
     lastBase = baseSnapshot;
-    lastList = list;
-    lastPreferences = preferences2;
+    lastProjection = project2;
     if (!sameGroups) snapshot = next;
     return snapshot;
   };
@@ -4630,7 +4695,7 @@ function patchDirectoryStore(store, form, view = createSelectorView(form)) {
       active2 = false;
       restoreSnapshot();
       if (changed && notifyReaders) notify();
-      snapshot = published = lastBase = lastList = lastPreferences = null;
+      snapshot = published = lastBase = lastProjection = null;
     }
   };
 }
@@ -4678,14 +4743,18 @@ function patchModelCommand(scope, form) {
     attached = void 0;
   };
 }
-function installComposerFilter(scope, form) {
+function installComposerFilter(scope, form, overrides) {
   const models = scope.modelDirectories;
   const original = models.directoryFor;
   if (typeof original !== "function") return;
-  const view = createSelectorView(form);
+  const view = createSelectorView(form, overrides);
   scope.effect(() => {
     let active2 = true;
     const records = /* @__PURE__ */ new Map();
+    const notify = () => {
+      for (const record2 of records.values()) record2.emit();
+    };
+    let stopKinds;
     const ensure = (directory) => {
       const store = directory?.store;
       if (!active2 || !store || records.has(store)) return directory;
@@ -4695,6 +4764,10 @@ function installComposerFilter(scope, form) {
         let restoreDispose;
         const stop = (notifyReaders) => {
           if (!records.delete(store)) return;
+          if (!records.size) {
+            stopKinds?.();
+            stopKinds = void 0;
+          }
           clientTrace("composer", "detach", { count: records.size });
           restoreDispose?.();
           record2.restore({ notifyReaders });
@@ -4706,6 +4779,7 @@ function installComposerFilter(scope, form) {
           return dispose.apply(this, args);
         });
         records.set(store, { emit: record2.emit, stop });
+        if (records.size === 1) stopKinds = overrides?.subscribe(notify, { selector: true });
         clientTrace("composer", "attach", { count: records.size });
         record2.emit();
       } catch {
@@ -4725,9 +4799,7 @@ function installComposerFilter(scope, form) {
     }
     const live = models.live?.directories?.values;
     if (live instanceof Set) for (const directory of live) ensure(directory);
-    const stopForm = form.subscribe(() => {
-      for (const record2 of records.values()) record2.emit();
-    });
+    const stopForm = form.subscribe(notify);
     return () => {
       active2 = false;
       restoreResolver();
@@ -6438,7 +6510,7 @@ var SUBAGENT_DICT = {
     "subagent.shareHelp": "将描述附在 list_subagent_models 的查询结果中。",
     "subagent.promptInjection": "调用前注入上下文",
     "subagent.promptHelp": "将描述放入主 Agent 的系统提示，无需先查询工具。",
-    "subagent.sessionScope": "模型授权随新会话生效。",
+    "subagent.sessionScope": "仅向主 Agent 提供已授权模型的描述。旧版 DSH 可能需新建会话才能使用新增模型。",
     "subagent.nativeSetup": "保存模型不会开启原生选择。可在「插件 → 子智能体设置 → 模型选择」开启。",
     "subagent.description": "{provider} / {model} 的擅长任务",
     "subagent.placeholder": "擅长任务，例如代码审查、版式设计",
@@ -6483,7 +6555,7 @@ var SUBAGENT_DICT = {
     "subagent.shareHelp": "Include notes in list_subagent_models results.",
     "subagent.promptInjection": "Inject notes before tool calls",
     "subagent.promptHelp": "Include notes in the main Agent’s system prompt without a tool lookup.",
-    "subagent.sessionScope": "Model authorizations apply to new sessions.",
+    "subagent.sessionScope": "Notes appear only for currently authorized models. Older DSH versions may require a new session for added models.",
     "subagent.nativeSetup": "Saving models does not enable selection. Turn it on in Plugins → Subagent settings → Model selection.",
     "subagent.description": "Task strengths for {provider} / {model}",
     "subagent.placeholder": "Task strengths, e.g. code review or layout design",
@@ -7197,6 +7269,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       ));
       if (ownsEditor && !editedShown) rows.push(editor);
       const keys2 = matches2.map((row) => row.id);
+      const fullKeys = !folded && !byModel && matches2.length !== allCount ? catalogById.get(key).models.map((model) => overrideIdentity(key, model.id)) : keys2;
       if (!folded) for (const [rowIndex, row] of matches2.entries()) {
         const { group, model, id: id2, shown, route } = row;
         const label2 = byModel ? providerLabel(group, t) || group.id : null;
@@ -7211,6 +7284,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           group,
           model,
           keys: keys2,
+          fullKeys,
           t,
           drag,
           epoch: snapshot.epoch,
@@ -7578,7 +7652,7 @@ function apply(ctx) {
     locale: NS
   }, Section));
   ctx.inject(["modelDirectories"], (scope) => {
-    installComposerFilter(scope, visibility);
+    installComposerFilter(scope, visibility, overrides);
   });
 }
 return module.exports;

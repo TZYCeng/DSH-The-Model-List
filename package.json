@@ -1,6 +1,6 @@
 {
   "name": "dsh-the-model-list",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "type": "module",
   "engines": {
     "node": ">=24",
@@ -74,7 +74,7 @@
     "llm"
   ],
   "author": "TZYCeng",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "peerDependencies": {
     "@deepseek-ai/dsh-llm": "0.2.2-rc.5"
   },

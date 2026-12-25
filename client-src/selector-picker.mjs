@@ -1,5 +1,5 @@
 import { familyChoices } from './selector-models.mjs'
-import { modelFamily } from './model-family.mjs'
+import { modelFamily, OTHER_FAMILY } from './model-family.mjs'
 
 const SLOT = 'conversation.input.model.options'
 const NS = 'the-model-list.selector'
@@ -11,6 +11,7 @@ const DICT = {
     back: 'Back to model menu', clear: 'Clear search', other: 'Unclassified', loading: 'Loading models…',
     failed: 'Could not switch models. Reopen the menu and try again.', account: 'DeepSeek Account' },
 }
+const otherSearchTerms = [OTHER_FAMILY, ...Object.values(DICT).map(labels => labels.other)].join(' ')
 
 // The slot outlet uses display:contents. Order only our own cell; keep DSH's native
 // menu, model picker, effort control, and other contributions mounted and intact.
@@ -67,8 +68,9 @@ export function familySearch(families, query) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const groups = [], rows = []
   for (const {family, rows: choices} of families) {
+    const familyTerms = family === OTHER_FAMILY ? otherSearchTerms : family
     const matches = terms.length ? choices.filter(row => {
-      const text = `${family} ${row.provider} ${row.label} ${row.id}`.toLowerCase()
+      const text = `${familyTerms} ${row.provider} ${row.label} ${row.id}`.toLowerCase()
       return terms.every(term => text.includes(term))
     }) : choices
     if (!matches.length) continue
@@ -101,7 +103,7 @@ function component(React, form) {
     const disabled = locked || Boolean(snapshot.pending) || snapshot.status === 'selecting'
     const current = snapshot.current
     const currentName = snapshot.groups.find(g => g.id === current?.provider)?.models.find(m => m.id === current?.model)?.name
-    const label = family => family === 'Other' ? t('other') : family
+    const label = family => family === OTHER_FAMILY ? t('other') : family
     const account = t('account')
     const families = React.useMemo(() => open ? familyChoices(snapshot, preferences, account) : [], [open, snapshot, preferences, account])
     const { groups, rows } = React.useMemo(() => familySearch(families, query), [families, query])

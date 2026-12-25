@@ -74,7 +74,7 @@ export function finishRowDrag(drag) {
   source?.element?.removeAttribute('data-moving')
 }
 
-export function rowOrder({ prefs, save, disabled, group, model, keys, t, drag, epoch, revision, index, byModel, announce }) {
+export function rowOrder({ prefs, save, disabled, group, model, keys, fullKeys = keys, t, drag, epoch, revision, index, byModel, announce }) {
   const key = preferenceKey(group.id, model.id)
   const tier = id => prefs.pins.includes(id) ? 0 : prefs.favorites.includes(id) ? 1 : 2
   const canDrag = !byModel && keys.length > 1
@@ -83,7 +83,7 @@ export function rowOrder({ prefs, save, disabled, group, model, keys, t, drag, e
   const move = (from, to) => {
     if (disabled || !canDrag) return
     if (!to || tier(from) !== tier(to)) { announce(t('order.rankHint')); return }
-    const next = moveRoute(prefs, keys, from, to)
+    const next = moveRoute(prefs, keys, from, to, fullKeys)
     if (next !== prefs) { announce(''); save(next) }
   }
   const start = event => {

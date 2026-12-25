@@ -25,17 +25,20 @@ export function toggleRoute(prefs, field, key) {
   const list = prefs[field]
   return { ...prefs, [field]: list.includes(key) ? list.filter(item => item !== key) : [key, ...list] }
 }
-export function moveRoute(prefs, orderedKeys, source, destination) {
+export function moveRoute(prefs, orderedKeys, source, destination, fullKeys = orderedKeys) {
   const keys = [...new Set(orderedKeys)]
-  const from = keys.indexOf(source), to = keys.indexOf(destination)
-  if (from < 0 || to < 0 || from === to) return prefs
   const pins = new Set(prefs.pins), favorites = new Set(prefs.favorites)
   const tier = key => pins.has(key) ? 0 : favorites.has(key) ? 1 : 2
-  if (tier(source) !== tier(destination)) return prefs
-  keys.splice(from,1);keys.splice(to,0,source)
-  const changed = new Set(keys)
-  // Ordering one visible subset leaves other providers and currently filtered-out rows intact.
+  const sourceTier = tier(source), tierKeys = keys.filter(key => tier(key) === sourceTier)
+  const from = tierKeys.indexOf(source), to = tierKeys.indexOf(destination)
+  if (from < 0 || to < 0 || from === to) return prefs
+  tierKeys.splice(from, 1)
+  tierKeys.splice(to, 0, source)
+  // fullKeys is already ranked; appending missing routes gives them the same
+  // unranked suffix semantics without moving other tiers or providers.
+  const order = [...new Set([...prefs.order, ...fullKeys, ...keys])]
+  const changed = new Set(tierKeys)
   let index = 0
-  const order = prefs.order.map(key => changed.has(key) ? keys[index++] : key).concat(keys.slice(index))
-  return { ...prefs, order }
+  const nextOrder = order.map(key => changed.has(key) ? tierKeys[index++] : key)
+  return { ...prefs, order: nextOrder }
 }

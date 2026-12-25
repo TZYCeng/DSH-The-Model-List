@@ -2,7 +2,7 @@
 
 # DSH-The-Model-List
 
-[![CI](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml/badge.svg)](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/dsh-the-model-list)](https://www.npmjs.com/package/dsh-the-model-list) [![MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![CI](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml/badge.svg)](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/dsh-the-model-list)](https://www.npmjs.com/package/dsh-the-model-list) [![MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-red.svg)](LICENSE)
 
 在 DeepSeek Harness 里整理模型、比较同款模型的不同线路，并在写入提供商之前核对能力。
 
@@ -51,6 +51,8 @@
 
 ## 模型工具
 
+在提供此功能的 DSH 版本中，「辅助模型」只在这个分页显示。可选择默认辅助模型及推理档位，仍由 DSH 保存设置。单项任务的覆盖设置保留在对应插件中。
+
 ![共享选模、指挥指令、子智能体模型、能力校验和关于插件](docs/model-tools.png)
 
 ### 能力核验与批量填入
@@ -67,7 +69,7 @@
 
 ### 子智能体与指挥指令
 
-展开「子智能体模型与描述」，用 **+** 搜索添加模型，**×** 移除模型。增删、任务描述和两个描述开关都在点击「保存」后提交。新授权在新会话生效。原生白名单和插件说明分步保存，部分失败时请按提示核对。
+展开「子智能体模型与描述」，用 **+** 搜索添加模型，**×** 移除模型。增删、任务描述和两个描述开关都在点击「保存」后提交。DSH 0.4 会在下次调用时读取当前授权；旧版可能需要新建会话。原生白名单和插件说明分步保存，部分失败时请按提示核对。
 
 ![子智能体已选列表、添加按钮和统一保存](docs/subagent-models.png)
 
@@ -94,7 +96,9 @@ npm run check:client
 
 [开发与发布](https://github.com/TZYCeng/DSH-The-Model-List/blob/main/HANDOVER.md) · [原「模型显示」版本记录](https://github.com/TZYCeng/dsh-model-visibility/releases) · [反馈问题](https://github.com/TZYCeng/DSH-The-Model-List/issues)
 
-## 第三方许可
+## 许可与第三方声明
+
+自 3.2.2 起，项目自有代码采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。此前按 MIT 分发的版本不受影响。
 
 响应兼容模块引用 [Mys12word/dsh-cc-relay v0.4.0（Mysword）](https://github.com/Mys12word/dsh-cc-relay/tree/8704f2f705a3d88a0c0d86f8067342e02e465e26)，© 2026 dsh-cc-relay contributors，保留 [MIT 许可证](lib/response-compat/LICENSE)。`tagged-text.js` 沿用原实现，`structured.js` 改编用于解析 Claude Code、Anthropic 和 OpenAI 响应。外部工具请求只显示为文本，不会执行。流式缓冲、宿主接入和 Messages 适配器由本项目独立实现。
 

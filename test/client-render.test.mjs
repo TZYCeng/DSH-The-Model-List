@@ -1362,6 +1362,22 @@ test('expanded directory rows expose favorite, pin, and keyboard reorder control
   openPage(ui,'page.tools');assert.equal(icons().length,0);assert.ok(byRole(ui,'SelectionOptions'))
 })
 
+test('the first keyboard reorder after a search swaps only the matching directory positions', async () => {
+  const catalog = structuredClone(CATALOG)
+  const ids = ['claude-3', 'gpt-4', 'kimi-k2', 'gpt-5']
+  catalog.value.groups[0].models = ids.map(id => ({ id, name: id, kind: 'chat' }))
+  const ui = await loaded({ catalog })
+  search(ui, 'gpt')
+  assert.deepEqual(titles(ui), ['gpt-4', 'gpt-5'])
+  const handle = ui.elements.find(el => el.props.draggable && el.props['aria-label'].endsWith(' / gpt-5'))
+  handle.props.onKeyDown({ altKey: true, key: 'ArrowUp', preventDefault() {} })
+  await pause()
+  search(ui, '')
+  assert.deepEqual(titles(ui), ['claude-3', 'gpt-5', 'kimi-k2', 'gpt-4'])
+  assert.equal(ui.writes.length, 1)
+  assert.equal(ui.writes[0].field, 'preferences')
+})
+
 test('drag uses the whole rendered model row and clears the source and drop cue when cancelled or dropped', async () => {
   const ui = await loaded()
   const handle = ui.elements.find(el => el.props.draggable && el.props['aria-label'].endsWith(' / grok-4.7'))

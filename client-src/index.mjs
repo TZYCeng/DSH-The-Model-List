@@ -99,7 +99,7 @@ function apply(ctx) {
   }, Section))
 
   ctx.inject(['modelDirectories'], (scope) => {
-    installComposerFilter(scope, visibility)
+    installComposerFilter(scope, visibility, overrides)
   })
 }
 

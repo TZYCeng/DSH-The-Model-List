@@ -1,6 +1,7 @@
 import { hiddenIndex } from './visibility-codec.mjs'
 import { FIELD } from './constants.mjs'
 import { modelFamily } from './model-family.mjs'
+import { MODEL_KINDS } from './model-kinds.mjs'
 
 const EMPTY = Object.freeze([])
 const array = value => Array.isArray(value) ? value : EMPTY
@@ -55,12 +56,18 @@ function marked(model, suffix) {
   return display
 }
 
-/** Build once per visibility revision, not once per model or session. */
-export function makeProjection(value) {
+/** Build once per visibility or override list, not once per model or session. */
+export function makeProjection(value, entries = EMPTY) {
   const preferences = value?.preferences
   if (preferences?.takeover === false) return catalog => catalog
   const hidden = hiddenIndex(value?.[FIELD])
   const rank = ranking(preferences)
+  // Native Session rows usually lack kind. Use the exact manual fact only
+  // for default visibility; never annotate the shared catalog or infer a route.
+  const kinds = new Map()
+  for (const entry of entries) {
+    if (MODEL_KINDS.includes(entry?.kind)) kinds.set(keyOf(entry.provider, entry.model), entry.kind)
+  }
   return (catalog, current = catalog?.current ?? catalog?.default) => {
     if (!Array.isArray(catalog?.groups)) return catalog
     let changed = false
@@ -70,9 +77,11 @@ export function makeProjection(value) {
       const visible = []
       for (const row of group.models) {
         const model = originals.get(row) ?? row
+        const key = kinds.size || !rank.empty ? keyOf(group.id, model.id) : undefined
         if (!matches(current, group.id, model.id) && !matches(catalog.pending, group.id, model.id) &&
-            !matches(catalog.default, group.id, model.id) && hidden.hasRoute(group.id, model.id, model.kind, model.name)) continue
-        visible.push(marked(row, rank.empty ? '' : rank.suffix(keyOf(group.id, model.id))))
+            !matches(catalog.default, group.id, model.id) &&
+            hidden.hasRoute(group.id, model.id, kinds.get(key) ?? model.kind, model.name)) continue
+        visible.push(marked(row, rank.empty ? '' : rank.suffix(key)))
       }
       const models = sorted(visible, group.id, rank)
       if (models.length === group.models.length && models.every((m, i) => m === group.models[i])) groups.push(group)
@@ -86,20 +95,28 @@ export function makeProjection(value) {
 }
 
 /** External-store selector, including the opt-in adapter for raw modelCatalog().value. */
-export function createSelectorView(form) {
-  let lastList, lastPreferences, project
+export function createSelectorView(form, overrides) {
+  let lastList, lastPreferences, lastEntries, project
+  const getProjection = () => {
+    const value = form.getSnapshot()?.value
+    const list = array(value?.[FIELD])
+    const entries = array(overrides?.getSnapshot()?.entries)
+    if (lastList !== list || lastPreferences !== value?.preferences || lastEntries !== entries) {
+      project = makeProjection(value, entries)
+      lastList = list
+      lastPreferences = value?.preferences
+      lastEntries = entries
+    }
+    return project
+  }
   return {
-    subscribe: listener => form.subscribe(listener),
-    project(catalog, current) {
-      const value = form.getSnapshot()?.value
-      const list = array(value?.[FIELD])
-      if (lastList !== list || lastPreferences !== value?.preferences) {
-        project = makeProjection(value)
-        lastList = list
-        lastPreferences = value?.preferences
-      }
-      return project(catalog, current)
+    subscribe(listener) {
+      const stop = form.subscribe(listener)
+      const stopKinds = overrides?.subscribe(listener, { selector: true })
+      return () => { stop(); stopKinds?.() }
     },
+    getProjection,
+    project: (catalog, current) => getProjection()(catalog, current),
   }
 }
 

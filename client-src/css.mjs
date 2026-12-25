@@ -1,8 +1,13 @@
 /** Native Models layout. The host owns the settings dialog and its background. */
+// DSH 0.4 renders its shared default immediately before the footer. The task
+// editors on individual plugin pages have data-plugin-models and are unrelated.
+export const AUXILIARY_CARD = 'section[aria-label][aria-busy]:not([data-plugin-models]):has(+ [data-slot="settings.models.footer"])'
+const auxiliaryError = 'p[role="alert"]:has(+ [data-slot="settings.models.footer"])'
+
 export const MODELS_CSS = `
 /* The official Models component renders its provider controls before its footer outlet. */
 @scope ([data-slot="settings.section"] :has(> [data-slot="settings.models.footer"] .mvp_modelNav)) {
-  :scope { reading-flow: flex-visual; }
+  :scope { reading-flow: flex-visual; --mvp-tools-gap: 10px; }
   /* DSH 0.3 wraps the heading and each list contribution. Keep the intro on Providers only. */
   :scope > div:first-child:has(> h2),
   :scope > [data-slot="settings.models.footer"],
@@ -11,6 +16,40 @@ export const MODELS_CSS = `
   :scope:has(> [data-slot="settings.models.footer"] .mvp_modelNav[data-mvp-model-view]:not([data-mvp-model-view="providers"])) > :is(p, ul, ul + div),
   :scope:has(.mvp_modelNav[data-mvp-model-view]:not([data-mvp-model-view="providers"])) > div:first-child:has(> h2) > p {
     display: none;
+  }
+  /* Keep the original React controls, including the save, retry and menu state. */
+  :scope:not(:has(.mvp_modelNav[data-mvp-model-view="tools"])) > :is(${AUXILIARY_CARD}, ${auxiliaryError}) {
+    display: none;
+  }
+  :scope:has(> [data-slot="settings.models.footer"] .mvp_modelNav[data-mvp-model-view="tools"]) {
+    row-gap: var(--mvp-tools-gap);
+    & > [data-slot="settings.models.footer"] .mvp_modelNav { margin-block: calc(24px - var(--mvp-tools-gap)); }
+    & > [data-slot="settings.models.footer"] .mvp_page { margin-block-start: 0; }
+    /* The shared picker relies on the section’s own read-only notice. */
+    & > div:first-child:has(> h2) + p:not([role]),
+    & > ${auxiliaryError} { display: block; }
+  }
+  :scope > :is(${AUXILIARY_CARD}, ${auxiliaryError}) {
+    box-sizing: border-box;
+    min-inline-size: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--dsw-alias-settings-card-stroke);
+    border-radius: var(--dsw-radius-sm, 8px);
+    background-color: var(--dsw-alias-settings-card-fill);
+  }
+  :scope > ${AUXILIARY_CARD} {
+    gap: 8px;
+    & > div:first-child > h3 { font-size: 13px; font-weight: 600; line-height: 20px; }
+    & > div:first-child > p { font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
+    & > div:has(button[aria-haspopup="menu"]) { font-size: 13px; line-height: 20px; }
+    & button[aria-haspopup="menu"] {
+      min-inline-size: 0;
+      padding-inline: 8px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: var(--dsw-radius-sm, 6px);
+      font-size: 12px;
+    }
+    & button[aria-haspopup="menu"]:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
   }
   :scope > [data-slot="settings.models.footer"] .mvp_modelNav {
     order: -1;
@@ -59,7 +98,7 @@ export const CSS = `
 .mvp_diagnosticsCard .mvp_cardTitle{display:block;font-size:12px;margin-block-end:2px}
 .mvp_sad_input[aria-invalid=true]{border-color:var(--dsw-alias-state-warn-primary)}
 .mvp_cardNote{margin:4px 0 0;font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
-.mvp_modelTools{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.mvp_modelTools{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--mvp-tools-gap,10px)}
 .mvp_commandModeRow{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
 .mvp_commandModeActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
 :scope[hidden],.mvp_directory[hidden],.mvp_modelTools[hidden],.mvp_editor[hidden]{display:none}

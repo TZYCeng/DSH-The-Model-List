@@ -1,3 +1,5 @@
+import { AUXILIARY_CARD } from './css.mjs'
+
 /**
  * Wallpaper Engine 1.5.2 sets data-we-adapter in the main client and removes it
  * during disposal. The marker is independent of the wallpaper and glass toggles.
@@ -6,6 +8,7 @@
 export const WALLPAPER_MODELS_CSS = `
 @scope (body[data-we-adapter] [data-slot="settings.section"] :has(> [data-slot="settings.models.footer"] .mvp_modelNav)) {
   :scope {
+    --mvp-tools-gap: 12px;
     --mvp-we-accent: var(--we-accent-src, var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)));
     /* The ordinary card token stays solid when wallpaper makes bg-base transparent. */
     --mvp-we-tone: var(--dsw-alias-card-fill, var(--dsw-alias-bg-layer-1));
@@ -34,6 +37,7 @@ export const WALLPAPER_MODELS_CSS = `
   /* Native provider rows and the add form use the overridden DSH tokens. */
   :scope > ul > li,
   :scope > ul + div > div:has(> div),
+  :scope > ${AUXILIARY_CARD},
   .mvp_page .mvp_card,
   .mvp_page .mvp_support.mvp_supportAbout {
     border: 1px solid var(--mvp-we-edge);
@@ -86,8 +90,6 @@ export const WALLPAPER_MODELS_CSS = `
     background-color: var(--mvp-we-hover);
   }
 
-  .mvp_page .mvp_modelTools { gap: 12px; }
-
   .mvp_page .mvp_directory .mvp_head {
     padding-block-end: 10px;
     border-block-end: 1px solid var(--mvp-we-edge);
@@ -101,6 +103,7 @@ export const WALLPAPER_MODELS_CSS = `
     border-radius: 8px;
   }
 
+  :scope > ${AUXILIARY_CARD} > div:first-child > h3::before,
   .mvp_page :is(.mvp_title, .mvp_cardTitle, .mvp_checkerTitle, .mvp_sad_head > strong)::before {
     content: "";
     display: inline-block;
@@ -117,6 +120,7 @@ export const WALLPAPER_MODELS_CSS = `
     border-color: var(--mvp-we-edge);
   }
 
+  :scope > ${AUXILIARY_CARD} button[aria-haspopup="menu"]:not(:hover),
   .mvp_page :is(.mvp_searchInput, .mvp_select, .mvp_number, .mvp_contextSelect, .mvp_sad_input, .mvp_button:not(.mvp_button--quiet)) {
     background-color: var(--mvp-we-control);
   }

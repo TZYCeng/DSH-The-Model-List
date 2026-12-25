@@ -10,9 +10,9 @@ import * as commandMode from '../lib/command-mode.js'
 const { COMMAND_MODE_FIELD, registerCommandModePrompt, registerCommandModeRoute } = commandMode
 
 const namespace = 'the-model-list'
-const main = { session: { header: { origin: 'local' } } }
+const main = { session: { header: { origin: 'local' }, surface: { nodes: [], systemNodes: [] } } }
 const contextOf = agent => ({ agent, scope: agent })
-const child = { session: { header: { origin: 'subagent', delegationDepth: 1 } } }
+const child = { session: { header: { origin: 'subagent', delegationDepth: 1 }, surface: { nodes: [], systemNodes: [] } } }
 
 function settingsFixture() {
   const values = { [COMMAND_MODE_FIELD]: false, hidden: ['keep/model'], subagentDescriptionsInPrompt: true }
@@ -119,12 +119,13 @@ test('the former command-mode plugin is no longer exported', () => {
 
 test('the installed DSH YAML parser finds only the three Host entries in the bundle patch', { skip: !install }, async () => {
   const include = fromDsh.resolve('@deepseek-ai/cordis-plugin-include')
-  const { applyEntryPatches, entryListSchema } = await import(pathToFileURL(include).href)
-  const { load: yaml } = createRequire(include)('js-yaml')
+  const { applyEntryPatches, entryListSchema, parseEntryYaml } = await import(pathToFileURL(include).href)
+  const yaml = parseEntryYaml ?? (text => createRequire(include)('js-yaml').load(text, { schema: entryListSchema }))
   const bundle = JSON.parse(readFileSync(manifest, 'utf8'))
   const patchURL = new URL(bundle.dsh.bundle.patch, manifest)
-  const patches = yaml(readFileSync(patchURL, 'utf8'), { schema: entryListSchema })
-  const rows = applyEntryPatches([], patches, warning => assert.fail(warning))
+  const patches = yaml(readFileSync(patchURL, 'utf8'))
+  const result = applyEntryPatches([], patches, warning => assert.fail(warning))
+  const rows = Array.isArray(result) ? result : result.data
   assert.deepEqual(rows, [
     { id: 'the-model-list', name: 'dsh-the-model-list', config: {} },
     { id: 'the-model-list-response', name: 'dsh-the-model-list/response', config: {} },
@@ -138,6 +139,10 @@ test('installed DSH adds one prompt section while preserving child prompts, comp
   ])
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
+  // No Session events are committed in this fixture. Use the projection's actual initial state.
+  ctx.provide('sessionProjections', {
+    register(definition) { return { stateOf: () => definition.init() } },
+  })
   await ctx.plugin(SystemPrompt)
   let scope
   await ctx.plugin({ inject: ['systemPrompt'], apply(injected) { scope = injected } })
@@ -154,7 +159,13 @@ test('installed DSH adds one prompt section while preserving child prompts, comp
   registerCommandModePrompt(scope, () => enabled)
 
   const signal = new AbortController().signal
-  const assemble = agent => scope.systemPrompt.assemble(assembleContextFor(agent, signal))
+  const assemble = async agent => {
+    const prompt = await scope.systemPrompt.assemble(assembleContextFor(agent, signal))
+    if (typeof prompt.systemUpdates !== 'function') return prompt
+    // Compare the actual writes, not per-assembly closures or freshly generated message IDs.
+    const systemUpdates = prompt.systemUpdates(false).map(({ message: { id, ...message }, ...update }) => ({ ...update, message }))
+    return { ...prompt, systemUpdates }
+  }
   const baseline = await assemble(main)
   const childBaseline = await assemble(child)
   const completeBaseline = await assemble(complete)

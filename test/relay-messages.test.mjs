@@ -137,7 +137,9 @@ test('loopback wire request, separated thinking, signed replay, cache counts and
   assert.deepEqual(chunks.filter(c => c.type === 'reasoning-delta').map(c => c.text), ['思考'])
   assert.deepEqual(chunks.filter(c => c.type === 'text-delta').map(c => c.text), ['answer'])
   assert.deepEqual(chunks.find(c => c.type === 'usage')?.usage, { inputTokens: 10, outputTokens: 7, totalTokens: 67, cacheReadTokens: 20, cacheWriteTokens: 30 })
-  assert.deepEqual(state.images, [[ref, { width: 3, height: 4, maxBytes: 5 }]])
+  const target = runtime.LlmAdapter.prototype.imageRequestTarget.call(adapter, provider, model, ref)
+  const limits = 'maxImageBytes' in target ? { maxImageBytes: 5, imageTargetBytes: 5 } : { maxBytes: 5 }
+  assert.deepEqual(state.images, [[ref, { width: 3, height: 4, ...limits }]])
   assert.deepEqual(state.signals, [signal])
   if (runtime.BlockAssembler) {
     const assembler = new runtime.BlockAssembler()

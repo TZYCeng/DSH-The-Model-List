@@ -1,5 +1,4 @@
 import { clientTrace } from './diagnostic-events.mjs'
-import { FIELD } from './constants.mjs'
 import { createSelectorView, familyEnabled, familyOptions, rankModels } from './selector-models.mjs'
 import { installFamilyPicker } from './selector-picker.mjs'
 
@@ -32,16 +31,14 @@ export function patchDirectoryStore(store, form, view = createSelectorView(form)
   let active = true
   let snapshot = readBase()
   let published = snapshot
-  let lastBase, lastList, lastPreferences
+  let lastBase, lastProjection
 
   const current = () => {
     const baseSnapshot = readBase()
     if (!active) return baseSnapshot
-    const value = form.getSnapshot()?.value
-    const list = value?.[FIELD]
-    const preferences = value?.preferences
-    if (baseSnapshot === lastBase && list === lastList && preferences === lastPreferences) return snapshot
-    const next = view.project(baseSnapshot)
+    const project = view.getProjection()
+    if (baseSnapshot === lastBase && project === lastProjection) return snapshot
+    const next = project(baseSnapshot)
     // Keep useSyncExternalStore stable for edits that did not affect this session.
     const sameGroups = baseSnapshot === lastBase && next !== baseSnapshot && snapshot !== baseSnapshot &&
       next.groups.length === snapshot.groups.length && next.groups.every((group, index) => {
@@ -50,8 +47,7 @@ export function patchDirectoryStore(store, form, view = createSelectorView(form)
           group.models.every((model, modelIndex) => model === prior.models[modelIndex]))
       })
     lastBase = baseSnapshot
-    lastList = list
-    lastPreferences = preferences
+    lastProjection = project
     if (!sameGroups) snapshot = next
     return snapshot
   }
@@ -72,7 +68,7 @@ export function patchDirectoryStore(store, form, view = createSelectorView(form)
       active = false
       restoreSnapshot()
       if (changed && notifyReaders) notify()
-      snapshot = published = lastBase = lastList = lastPreferences = null
+      snapshot = published = lastBase = lastProjection = null
     },
   }
 }
@@ -130,15 +126,17 @@ export function patchModelCommand(scope, form) {
 }
 
 /** Patch live and future directories without retaining closed sessions. */
-export function installComposerFilter(scope, form) {
+export function installComposerFilter(scope, form, overrides) {
   const models = scope.modelDirectories
   const original = models.directoryFor
   if (typeof original !== 'function') return
-  const view = createSelectorView(form)
+  const view = createSelectorView(form, overrides)
 
   scope.effect(() => {
     let active = true
     const records = new Map()
+    const notify = () => { for (const record of records.values()) record.emit() }
+    let stopKinds
     const ensure = (directory) => {
       const store = directory?.store
       if (!active || !store || records.has(store)) return directory
@@ -148,6 +146,7 @@ export function installComposerFilter(scope, form) {
         let restoreDispose
         const stop = (notifyReaders) => {
           if (!records.delete(store)) return
+          if (!records.size) { stopKinds?.(); stopKinds = undefined }
           clientTrace('composer', 'detach', { count: records.size })
           restoreDispose?.()
           record.restore({ notifyReaders })
@@ -159,6 +158,9 @@ export function installComposerFilter(scope, form) {
           return dispose.apply(this, args)
         })
         records.set(store, { emit: record.emit, stop })
+        // Settings alone needs no extra read. Share the override subscription
+        // across live composer directories and release it with the final one.
+        if (records.size === 1) stopKinds = overrides?.subscribe(notify, { selector: true })
         clientTrace('composer', 'attach', { count: records.size })
         record.emit()
       } catch {
@@ -180,9 +182,7 @@ export function installComposerFilter(scope, form) {
     }
     const live = models.live?.directories?.values
     if (live instanceof Set) for (const directory of live) ensure(directory)
-    const stopForm = form.subscribe(() => {
-      for (const record of records.values()) record.emit()
-    })
+    const stopForm = form.subscribe(notify)
 
     return () => {
       active = false

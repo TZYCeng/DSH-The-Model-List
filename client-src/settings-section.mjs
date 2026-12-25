@@ -257,6 +257,9 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       ))
       if (ownsEditor && !editedShown) rows.push(editor)
       const keys = matches.map(row=>row.id)
+      // Keep unfiltered positions even on the first move, before any order was saved.
+      const fullKeys = !folded && !byModel && matches.length !== allCount
+        ? catalogById.get(key).models.map(model => overrideIdentity(key, model.id)) : keys
       if (!folded) for (const [rowIndex, row] of matches.entries()) {
         const { group, model, id, shown, route } = row
         const label = byModel ? providerLabel(group, t) || group.id : null
@@ -266,7 +269,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           rows.push(modelRow({ group, model, provider, rowId: id, t, folded: true, onFold: () => fold([{ rows: [row] }], false) }))
           continue
         }
-        const order = rowOrder({prefs, disabled, group, model, keys, t, drag, epoch: snapshot.epoch,
+        const order = rowOrder({prefs, disabled, group, model, keys, fullKeys, t, drag, epoch: snapshot.epoch,
           revision: snapshot.revision, index: rowIndex, byModel, announce,
           save: next => runWrite(() => visibilityStore.savePreferences(next,snapshot), 'page.visibilityFailed')})
         rows.push(modelRow({ order, group, model, provider, rowId: id, editorId, t, shown, disabled,

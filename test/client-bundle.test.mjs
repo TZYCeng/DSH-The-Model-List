@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import vm from 'node:vm'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { MODELS_CSS } from '../client-src/css.mjs'
+import { AUXILIARY_CARD, MODELS_CSS } from '../client-src/css.mjs'
 import { WALLPAPER_MODELS_CSS } from '../client-src/wallpaper-style.mjs'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -101,6 +101,17 @@ test('model directory contributes only to the native Models footer', () => {
   for (const dispose of effects.reverse()) dispose?.()
   assert.equal(registrations.length, 0)
   assert.equal(styles.length, 0)
+})
+
+test('only Model tools exposes the native auxiliary picker and its retry state, with scoped card styling', () => {
+  const footer = '[data-slot="settings.models.footer"]'
+  assert.equal(AUXILIARY_CARD, `section[aria-label][aria-busy]:not([data-plugin-models]):has(+ ${footer})`)
+  const error = `p[role="alert"]:has(+ ${footer})`
+  const guard = `:scope:not(:has(.mvp_modelNav[data-mvp-model-view="tools"])) > :is(${AUXILIARY_CARD}, ${error})`
+  assert.ok(MODELS_CSS.includes(guard + ' {\n    display: none;'))
+  assert.ok(MODELS_CSS.includes(`& > ${error} { display: block; }`))
+  assert.ok(MODELS_CSS.includes('div:has(button[aria-haspopup="menu"])'))
+  assert.ok(WALLPAPER_MODELS_CSS.includes(`:scope > ${AUXILIARY_CARD} > div:first-child > h3::before`))
 })
 
 test('Wallpaper Engine styles stay in Models and leave the settings backdrop to DSH', () => {
