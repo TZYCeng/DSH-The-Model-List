@@ -9,7 +9,8 @@ if (pack?.name !== manifest.name || pack?.version !== manifest.version || !Array
 const paths = new Set(pack.files.map(file => file.path))
 const forbidden = [...paths].filter(file => file === 'HANDOVER.md' || /^(?:code_engineer|node_modules|test|\.dsh-local|\.github)(?:\/|$)/i.test(file))
 if (forbidden.length) throw new Error('Unpublishable paths: ' + forbidden.join(', '))
-for (const path of ['client.js', 'index.js', 'relay-host.js', 'response-host.js', 'cordis.patch.yml', 'README.md', 'LICENSE', 'lib/response-compat/LICENSE', 'locale/zh.json', 'locale/relay/zh.json', 'locale/response/zh.json']) {
+for (const path of ['client.js', 'index.js', 'relay-host.js', 'response-host.js', 'cordis.patch.yml', 'README.md', 'LICENSE', 'lib/response-compat/LICENSE',
+  ...['index', 'normalize', 'structured', 'tagged-text', 'tools'].map(name => `lib/response-compat/${name}.js`), 'locale/zh.json', 'locale/relay/zh.json', 'locale/response/zh.json']) {
   if (!paths.has(path)) throw new Error('Missing package file: ' + path)
 }
 for (const key of ['./icon', './relay/icon', './response/icon']) {

@@ -110,9 +110,11 @@ npm run check:client
 
 ## 许可与第三方声明
 
-自 3.2.2 起，项目自有代码采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。此前按 MIT 分发的版本不受影响。
+自 3.2.3 起，项目自有代码采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。此前按 MIT 分发的版本不受影响。
 
-响应兼容模块引用 [Mys12word/dsh-cc-relay v0.4.0（Mysword）](https://github.com/Mys12word/dsh-cc-relay/tree/8704f2f705a3d88a0c0d86f8067342e02e465e26)，© 2026 dsh-cc-relay contributors，保留 [MIT 许可证](lib/response-compat/LICENSE)。`tagged-text.js` 沿用原实现，`structured.js` 改编用于解析 Claude Code、Anthropic 和 OpenAI 响应。外部工具请求只显示为文本，不会执行。流式缓冲、宿主接入和 Messages 适配器由本项目独立实现。
+响应兼容核心基于 [dsh-cc-relay 0.6.1](https://github.com/Mys12word/dsh-cc-relay/tree/fd282f15ef039e2bcefa39b6b71053f2cd482355)（main 提交 `fd282f15ef039e2bcefa39b6b71053f2cd482355`，非发布标签），保留本项目的流式处理、取消与长度限制，不注册独立插件或统计服务。内嵌部分适用 [MITNC-1.0 完整许可](lib/response-compat/LICENSE)，包括特定主体排除及再分发限制，并非标准 MIT。
+
+支持分片 JSON、SSE 和 Codex 记录。默认仅将结构化工具调用显示为文本；仅在响应兼容配置中显式开启 `allowJsonToolCalls` 后，完整且匹配本次工具声明和参数约束的调用才会转换为工具事件。未声明或匹配不唯一时不执行，原生工具流保持透传。
 
 ## Core Engineer
 

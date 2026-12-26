@@ -23,4 +23,6 @@ If the picker saved you a few clicks, [star the repository on GitHub](https://gi
 
 [Report an issue](https://github.com/TZYCeng/DSH-The-Model-List/issues) with the plugin version, DSH version and steps to reproduce. Remove credentials and private endpoints from screenshots.
 
-Project code uses [MITNC-1.0](../LICENSE) from 3.2.2 onward. The response compatibility component retains its [third-party MIT notice](../lib/response-compat/LICENSE).
+Version 3.2.3 is distributed under [MITNC-1.0](../LICENSE), not standard MIT. The embedded response compatibility core is adapted from [dsh-cc-relay 0.6.1](https://github.com/Mys12word/dsh-cc-relay/tree/fd282f15ef039e2bcefa39b6b71053f2cd482355) (main commit `fd282f15ef039e2bcefa39b6b71053f2cd482355`, not a release tag). Its [full MITNC-1.0 terms](../lib/response-compat/LICENSE), including exclusions and redistribution restrictions, apply to the embedded portion.
+
+The embedded stream adapter supports fragmented JSON, SSE and Codex records while retaining cancellation and size limits. It adds no standalone plugin or telemetry. JSON tool calls are observational by default. Enabling `allowJsonToolCalls` permits conversion only for complete calls matching an unambiguous tool declaration and its supported argument constraints. Native tool events pass through unchanged.

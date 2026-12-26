@@ -289,3 +289,72 @@ test('emits an actual failure or cancellation for recognized contained failures'
   const cancelled = await send([JSON.stringify({ object: 'response', status: 'cancelled', id: 'resp_1' })])
   assert.equal(cancelled.at(-1).reason.kind, 'aborted')
 })
+
+const allowCalls = { allowJsonToolCalls: true }
+const lookup = { name: 'lookup', parameters: { type: 'object', properties: { x: { type: 'integer' } }, required: ['x'], additionalProperties: false } }
+const callEnvelope = (...calls) => JSON.stringify({
+  type: 'message', role: 'assistant', id: 'message', stop_reason: 'tool_use',
+  content: calls.map(call => ({ type: 'tool_use', id: 'call', name: 'lookup', input: { x: 1 }, ...call })),
+})
+
+test('JSON tool conversion requires explicit opt-in and a matching declaration', async () => {
+  const raw = callEnvelope({})
+  const options = { tools: [lookup] }
+  assertObservational(await send([raw], options), [observation])
+  assertObservational(await send([raw], options, { allowJsonToolCalls: false }), [observation])
+  const parts = [raw.slice(0, 2), raw.slice(2, -3), raw.slice(-3)]
+  const output = await send(parts, options, allowCalls)
+  const tool = { type: 'tool-call', name: 'lookup', id: 'call', arguments: JSON.stringify({ x: 1 }) }
+  assert.deepEqual(output, [
+    { type: 'block-start', index: 0, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index: 0, id: tool.id, name: tool.name, argumentsDelta: tool.arguments },
+    { type: 'block-end', index: 0, block: tool }, usage, { type: 'finish', reason: { kind: 'tool-calls' } },
+  ])
+})
+
+test('missing, unknown, ambiguous, duplicate and invalid JSON calls remain original text', async () => {
+  for (const [raw, tools] of [
+    [callEnvelope({}), undefined], [callEnvelope({}), []],
+    [callEnvelope({ name: 'other' }), [lookup]], [callEnvelope({}), [lookup, { ...lookup, name: 'functions.lookup' }]],
+    [callEnvelope({ id: '' }), [lookup]], [callEnvelope({}, {}), [lookup]],
+    [callEnvelope({ input: { x: 'one' } }), [lookup]], [callEnvelope({ input: {} }), [lookup]],
+    [callEnvelope({ input: { x: 1, y: 2 } }), [lookup]],
+  ]) assert.deepEqual(await send([raw], { tools }, allowCalls), [...textBlock([raw]), usage, finish()])
+})
+
+test('native tools, cancellation, disabled parsing and limits suppress JSON conversion', async () => {
+  const raw = callEnvelope({}), options = { tools: [lookup] }
+  const native = [...textBlock([raw]), ...toolBlock(1), usage, finish({ kind: 'tool-calls' })]
+  assert.deepEqual(await collect(normalizeStream(from(native), options, allowCalls)), native)
+  const input = [...textBlock([raw]), usage, finish()]
+  for (const config of [{ enabled: false }, { structuredJson: false }, { maxStructuredChars: raw.length - 1 }]) {
+    assert.deepEqual(await send([raw], options, { ...allowCalls, ...config }), input)
+  }
+  assert.deepEqual(await send([raw], { ...options, signal: AbortSignal.abort() }, allowCalls), input)
+})
+
+test('fragmented OpenAI tool deltas are assembled once, only after a terminal choice', async () => {
+  const chunk = (delta, finish_reason = null) => ({ object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] })
+  const steps = [
+    chunk({ tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name: 'look', arguments: '{"x":' } }] }),
+    chunk({ tool_calls: [{ index: 0, function: { name: 'up', arguments: '1}' } }] }),
+  ]
+  const partial = sse(steps)
+  const options = { tools: [lookup] }
+  assert.deepEqual(await send([partial], options, allowCalls), [...textBlock([partial]), usage, finish()])
+  const raw = sse([...steps, chunk({}, 'tool_calls')])
+  const output = await send([raw.slice(0, 1), raw.slice(1, 8), raw.slice(8)], options, allowCalls)
+  assert.deepEqual(blocks(output), [{ type: 'tool-call', name: 'lookup', id: 'call', arguments: JSON.stringify({ x: 1 }) }])
+  assert.equal(output.filter(chunk => chunk.type === 'tool-call-delta').length, 1)
+})
+
+test('Codex completed records deduplicate across chunks and never execute observed activity', async () => {
+  const item = { type: 'item.completed', item: { id: 'a', type: 'agent_message', text: 'answer' } }
+  const raw = jsonLines([{ type: 'turn.started' }, { type: 'item.completed', item: { id: 'b', type: 'reasoning', text: 'plan' } },
+    item, item, { type: 'item.completed', item: { id: 'c', type: 'mcp_tool_call', name: 'lookup' } }, { type: 'turn.completed' }])
+  const output = await send([raw.slice(0, 5), raw.slice(5)], { tools: [lookup] }, allowCalls)
+  assert.deepEqual(blocks(output).slice(0, 2), [{ type: 'reasoning', text: 'plan' }, { type: 'text', text: 'answer' }])
+  assert.equal(blocks(output).length, 3)
+  assert.equal(blocks(output)[2].type, 'text')
+  assert.equal(output.at(-1).reason.kind, 'stop')
+})
