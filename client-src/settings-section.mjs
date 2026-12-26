@@ -2,7 +2,7 @@ const React = require('react')
 const h = React.createElement
 
 import { kindOf, providerLabel, countModels, sourceOf, sourceLabel, readCollapsedGroups, persistCollapsedGroups } from './format.mjs'
-import { overrideIdentity } from './catalog-store.mjs'
+import { overrideIdentity, request } from './catalog-store.mjs'
 import { computeFilteredGroups, countKinds, CONTEXT_RANGES, modelIsHidden } from './pure.mjs'
 import { directoryGroups, directoryFamilies } from './directory-groups.mjs'
 import { OTHER_FAMILY } from './model-family.mjs'
@@ -20,7 +20,9 @@ import { VerifyPanel } from './checker-view.mjs'
 import { AboutPanel } from './support-panels.mjs'
 import { SubagentDescriptions } from './subagent-view.mjs'
 import { CommandModeSettings } from './command-mode-view.mjs'
+import { renderFeatureOverview } from './feature-overview.mjs'
 import { clientTrace } from './diagnostic-events.mjs'
+const featureEnabled = (state, id) => state?.features?.find?.(item => item.id === id)?.enabled !== false
 
 const EMPTY = []
 
@@ -321,7 +323,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         ),
       ),
       rankHint ? h('div', {role:'status',className:'mvp_cardNote'},rankHint) : null,
-      h(BackupPanel, { key:'backups:'+state.epoch, t, active, onRestored: () => Promise.all([
+      featureEnabled(state, 'backup') && h(BackupPanel, { key:'backups:'+state.epoch, t, active, onRestored: () => Promise.all([
         visibilityStore.load({supersede:true}),overrides.load({supersede:true}),catalog.afterChange({fresh:false})]) }),
       h('div', { className: 'mvp_filters' },
         h('div', { className: 'mvp_filterFields' },
@@ -381,7 +383,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const [pickerError,setPickerError] = React.useState(false)
     // These tools have their own versioned, read-before-write APIs. Don't wait
     // for relay probes to finish, or destroy a draft on a temporary fallback.
-    const canReadNotes = !featuresKnown || features.includes('subagentDescriptions')
+    const canReadNotes = featureEnabled(state, 'subagent-descriptions') && (!featuresKnown || features.includes('subagentDescriptions'))
     const keepNotes = canReadNotes || Boolean(subagentDescriptions?.getSnapshot().snapshot)
     const tools = h('section', {
       className: 'mvp_modelTools', id: toolsId, 'aria-label': t('page.tools'), hidden: !activeTools,
@@ -390,10 +392,11 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         disabled:!vis.writable || vis.status !== 'ready' || vis.refreshing || vis.pending,
         save:async prefs=>{setPickerError(false);try{if(!await visibilityStore.savePreferences(prefs,vis))setPickerError(true)}catch{setPickerError(true)}}}),
       pickerError ? h('p',{key:'picker-error',role:'alert',className:'mvp_cardNote'},t('page.visibilityFailed')) : null,
-      activeTools && commandMode && (!featuresKnown || features.includes('commandMode')) ? h(CommandModeSettings, { key: 'command', api: commandMode, t }) : null,
+      state?.features ? h(React.Fragment, { key: 'feature-overview' }, renderFeatureOverview({ h, t, React, request, features: state.features })) : null,
+      activeTools && featureEnabled(state, 'command-mode') && commandMode && (!featuresKnown || features.includes('commandMode')) ? h(CommandModeSettings, { key: 'command', api: commandMode, t }) : null,
       subagentDescriptions && keepNotes ? h('div', { key: 'notes', hidden: !canReadNotes }, h(SubagentDescriptions, { api: subagentDescriptions, catalog: state, t })) : null,
       !canReadNotes && keepNotes ? h('p', { key: 'notes-paused', className: 'mvp_cardNote', role: 'status' }, t('directory.notesUnavailable')) : null,
-      h(VerifyPanel, { key: 'verify', active: activeTools, verify, catalog: state, t, observeVerify, canUse: featuresKnown && state.status === 'ready' && supportsVerify, onFinished: catalog.afterChange,
+      featureEnabled(state, 'capability-verifier') && h(VerifyPanel, { key: 'verify', active: activeTools, verify, catalog: state, t, observeVerify, canUse: featuresKnown && state.status === 'ready' && supportsVerify, onFinished: catalog.afterChange,
         canFullScan: supportsVerify && features.includes('verifyFullScan'), canSetMode: features.includes('verifyModes'), canSetSourceMode }),
       h(AboutPanel, { key: 'about:' + state.epoch, t, features, active: activeTools }),
     ] : null)

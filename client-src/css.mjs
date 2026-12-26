@@ -99,6 +99,14 @@ export const CSS = `
 .mvp_sad_input[aria-invalid=true]{border-color:var(--dsw-alias-state-warn-primary)}
 .mvp_cardNote{margin:4px 0 0;font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .mvp_modelTools{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--mvp-tools-gap,10px)}
+.mvp_features progress{display:block;width:100%;height:4px;margin-block-start:6px;accent-color:var(--dsw-alias-brand-primary)}
+.mvp_featureGroups{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));margin-block-start:10px}
+.mvp_featureGroup{min-inline-size:0;border-block-start:1px solid var(--dsw-alias-border-l1);padding-block-start:8px;font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.mvp_featureGroup ul{margin:0;padding:0;list-style:none}
+.mvp_featureRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding-block:5px;font-size:12px;overflow-wrap:anywhere}
+.mvp_featureRow > div{flex:1 1 130px;min-inline-size:0}
+.mvp_featureRow .mvp_cardNote{margin:0}
+.mvp_featureGroup .mvp_details{margin-block:4px}
 .mvp_commandModeRow{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
 .mvp_commandModeActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
 :scope[hidden],.mvp_directory[hidden],.mvp_modelTools[hidden],.mvp_editor[hidden]{display:none}

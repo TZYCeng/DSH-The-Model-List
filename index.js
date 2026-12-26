@@ -40,6 +40,11 @@ import { createBulkEffortService } from './lib/bulk-efforts.js'
 import { profileDataFile } from './lib/profile-store.js'
 import { withStoreLock } from './lib/store-lock.js'
 import { registerVisibilityRoute } from './lib/visibility-route.js'
+import { createFeatureRegistry } from './lib/feature-registry.js'
+import { DEFAULT_FEATURE_IDS, FEATURE_DEFINITIONS } from './lib/feature-catalog.js'
+import { createFeatureManager } from './lib/feature-manager.js'
+import { registerFeatureManagementRoutes } from './lib/feature-management-routes.js'
+import { createAuxiliarySlot } from './lib/auxiliary-model.js'
 import { COMMAND_MODE_FIELD, registerCommandModePrompt, registerCommandModeRoute } from './lib/command-mode.js'
 import {
   MAX_SUBAGENT_DESCRIPTION_LENGTH, MAX_SUBAGENT_DESCRIPTIONS, MAX_SUBAGENT_PROVIDER_LENGTH, MAX_SUBAGENT_MODEL_LENGTH,
@@ -114,6 +119,8 @@ export const Config = z.object({
   })).max(MAX_SUBAGENT_DESCRIPTIONS).default([]).volatile(),
   /** Probe relay endpoints for capability metadata (set THE_MODEL_LIST_PROBE=0 to disable). */
   probe: z.boolean().default(true),
+  /** Optional feature packs; the core catalog remains mandatory. */
+  features: z.array(z.string()).default(DEFAULT_FEATURE_IDS).volatile(),
 })
 
 /**
@@ -122,6 +129,18 @@ export const Config = z.object({
  * @param config - resolved plugin config; `hidden` is a stable volatile reference.
  */
 export function apply(ctx, config) {
+  const logger = ctx.logger ?? console
+  const featureRegistry = createFeatureRegistry({ logger })
+  for (const definition of FEATURE_DEFINITIONS) featureRegistry.register(definition)
+  let featureFile
+  try { featureFile = profileDataFile('features.json', { importLegacy: false }) }
+  catch { logger.warn?.('Feature preferences unavailable; using configured defaults.') }
+  const manager = createFeatureManager({ selected: config.features, file: featureFile })
+  const featureManifest = manager.manifest()
+  const enabled = id => featureManifest.features.some(feature => feature.id === id && feature.enabled)
+  const auxiliarySlot = enabled('official-auxiliary-model') ? createAuxiliarySlot(ctx) : null
+  void auxiliarySlot?.bind()
+  ctx.effect(() => () => featureRegistry.dispose(), 'the-model-list: feature registry')
   ctx.inject(['settings'], (child) => {
     child.effect(() => child.settings.configure({ auto: false }, ctx.fiber))
   })
@@ -129,23 +148,21 @@ export function apply(ctx, config) {
     const value = config?.[field]
     return (typeof value?.get === 'function' ? value.get() : value) === true
   }
-  ctx.inject(['systemPrompt'], scope => {
+  if (enabled('command-mode')) ctx.inject(['systemPrompt'], scope => {
     registerCommandModePrompt(scope, () => optedIn(COMMAND_MODE_FIELD))
   })
   const descriptionServices = scope => ({
     getSettings: () => scope.settings, namespace: ENTRY, tools: scope.tools, sessionProjections: scope.sessionProjections,
     getSubagentModelSelection: () => scope.get('subagentModelSelection'),
   })
-  ctx.inject(['settings', 'tools', 'sessionProjections'], (scope) => {
+  if (enabled('subagent-descriptions')) ctx.inject(['settings', 'tools', 'sessionProjections'], (scope) => {
     registerSubagentDescriptionHook(scope, { ...descriptionServices(scope), isSharingEnabled: () => optedIn(SUBAGENT_DESCRIPTION_FIELDS.enabled) })
   })
-  ctx.inject(['settings', 'tools', 'sessionProjections', 'systemPrompt'], (scope) => {
+  if (enabled('subagent-descriptions')) ctx.inject(['settings', 'tools', 'sessionProjections', 'systemPrompt'], (scope) => {
     registerSubagentDescriptionPrompt(scope, {
       ...descriptionServices(scope), isPromptEnabled: () => optedIn(SUBAGENT_DESCRIPTION_FIELDS.injectIntoPrompt),
     })
   })
-
-  const logger = ctx.logger ?? console
 
   // Manual capability overrides live in their own file: they are structured,
   // change independently of the hidden list, and never patch a model. See `lib/model-overrides.js`.
@@ -308,30 +325,32 @@ export function apply(ctx, config) {
       service.invalidate()
     }
     const versions = createVersionInfo()
-    const bulk = createBulkEffortService({ settings, llm: scope.llm, configEditor, learned: learnedService,
-      overrides, readCatalog: service.peek, onBatchApplied: refreshAfterWrite, trace })
+    const bulk = enabled('bulk-efforts') ? createBulkEffortService({ settings, llm: scope.llm, configEditor, learned: learnedService,
+      overrides, readCatalog: service.peek, onBatchApplied: refreshAfterWrite, trace }) : null
+
     const traced = wrapConnection(connection, trace)
     registerVisibilityRoute(scope, { connection: traced, settings, namespace: ENTRY })
-    registerCommandModeRoute(scope, { connection: traced, namespace: ENTRY, getSettings: () => scope.get?.('settings') })
-    registerSubagentDescriptionsRoute(scope, {
+    if (enabled('command-mode')) registerCommandModeRoute(scope, { connection: traced, namespace: ENTRY, getSettings: () => scope.get?.('settings') })
+    if (enabled('subagent-descriptions')) registerSubagentDescriptionsRoute(scope, {
       connection: traced, namespace: ENTRY, getEntry: () => ctx.fiber?.entry,
       getSettings: () => scope.get?.('settings'), getConfigEditor: () => scope.get?.('configEditor'),
     })
-    registerBackupRoutes(scope, { connection: traced, settings, configEditor, service, overrides, learnedService, liveList,
+    if (enabled('backup')) registerBackupRoutes(scope, { connection: traced, settings, configEditor, service, overrides, learnedService, liveList,
       namespace: ENTRY, refreshAfterWrite })
-    registerSupportRoutes(scope, { connection: traced, diagnostics, versions, bulk })
+    registerSupportRoutes(scope, { connection: traced, diagnostics, versions, bulk, features: featureManifest })
+    registerFeatureManagementRoutes({ scope, connection: traced, manager })
     // The online capability verifier: the user's chosen checker model plus
     // public directories fill the learned snapshot and (optionally) write
     // back into the provider settings documents.
-    const verifier = createCapabilityVerifier({
+    const verifier = enabled('capability-verifier') ? createCapabilityVerifier({
       llm: scope.llm,
       settings,
-      configEditor, overrides, trace,
+      configEditor, overrides, trace, auxiliarySlot,
       automaticWriteFact: service.automaticWriteFact,
       onLearned: event => {
         // An earlier sweep cannot become a replacement simply because the switch changed mid-run.
-        const mode = bulk.inspect()
-        if (mode.enabled && Boolean(mode.overwrite) === Boolean(event.overwrite)) bulk.reconcile(event)
+        const mode = bulk?.inspect?.()
+        if (mode?.enabled && Boolean(mode.overwrite) === Boolean(event.overwrite)) bulk.reconcile(event)
       },
       onSettled: () => service.invalidate(),
       web: typeof scope.get === 'function' ? scope.get('web') : undefined,
@@ -342,18 +361,18 @@ export function apply(ctx, config) {
       learned: learnedService,
       logger,
       onApplied: refreshAfterWrite,
-    })
+    }) : null
     scope.effect(
       () => async () => {
         // Stop new bulk dispatches before waiting on workers.
-        bulk.dispose()
+        bulk?.dispose?.()
         versions.dispose()
-        await Promise.allSettled([probe?.dispose?.(), service.dispose?.(), verifier.dispose()])
+        await Promise.allSettled([probe?.dispose?.(), service.dispose?.(), verifier?.dispose?.()])
       },
       'the-model-list: catalog and verifier cleanup',
     )
     registerCoreRoutes(scope, { connection: traced, service, probe, clearFallbackProfiles, overrides, learnedService,
-      verifier, settings, configEditor, logger, liveList, trace, bulk })
+      verifier, auxiliarySlot, settings, configEditor, logger, liveList, trace, bulk, features: featureManifest })
 
     // A route/credential change invalidates both the capability cache and (when
     // it actually changed routing facts) the relay-probe cache. Ordinary

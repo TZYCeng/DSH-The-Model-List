@@ -24,6 +24,7 @@ function readPick() {
   }
   const concurrency = parsed?.concurrency
   return {
+    auxiliary: typeof parsed?.auxiliary === 'boolean' ? parsed.auxiliary : !(parsed?.provider && parsed?.model),
     provider: typeof parsed?.provider === 'string' ? parsed.provider : '',
     model: typeof parsed?.model === 'string' ? parsed.model : '',
     // The legacy choices are also kept for older Hosts that still control web access separately.
@@ -89,15 +90,18 @@ export function VerifyPanel({ verify, catalog, t, canUse, active = true, observe
   const panelId = React.useId()
 
   const hasFeatureList = catalog?.source === 'host' && Array.isArray(catalog.learned?.features)
-  const canEnableBulk = catalogAdvertisesBulk(catalog)
-  const readBulk = canEnableBulk || (open && (catalog?.status === 'error' || (!hasFeatureList && catalog?.status === 'ready')))
+  const enabled = (id) => catalog?.features?.find?.(item => item.id === id)?.enabled
+  const hasAuxiliary = enabled('official-auxiliary-model') === true
+  const bulkEnabled = enabled('bulk-efforts') !== false
+  const canEnableBulk = bulkEnabled && catalogAdvertisesBulk(catalog)
+  const readBulk = bulkEnabled && (canEnableBulk || (open && (catalog?.status === 'error' || (!hasFeatureList && catalog?.status === 'ready'))))
   const bulk = verify.bulk
   // Keep known operations reachable across catalog failures. Only probe Hosts
   // without a known feature list when the checker is opened.
   const cachedBulk = bulk?.getSnapshot()
   const keepBulk = (next) => Boolean(next?.snapshot?.enabled || next?.snapshot?.previewId || next?.snapshot?.running || next?.mayBeEnabled || next?.pending || next?.lostReply || next?.snapshot?.rows?.length)
   const bulkState = React.useSyncExternalStore(bulk && (readBulk || keepBulk(cachedBulk)) ? bulk.subscribe : noSubscription, bulk?.getSnapshot ?? noBulk)
-  const showBulk = bulk && (keepBulk(bulkState) || (readBulk && (canEnableBulk || bulkState?.available !== false)))
+  const showBulk = bulkEnabled && bulk && (keepBulk(bulkState) || (readBulk && (canEnableBulk || bulkState?.available !== false)))
   const scopeHint = React.useId()
   const policy = bulkPolicy(bulkState, canEnableBulk)
 
@@ -127,8 +131,9 @@ export function VerifyPanel({ verify, catalog, t, canUse, active = true, observe
   const models = React.useMemo(() => checkerModelsOf((groups ?? []).find((group) => group.id === selectedRoute.provider)),
     [groups, selectedRoute.provider])
   const validModel = models.some((model) => model.id === selectedRoute.model)
-  const missingChecker = usesChecker && (route === null || !validModel)
-  const excludedId = usesChecker && validModel ? selectedRoute.model : undefined
+  const auxiliary = usesChecker && hasAuxiliary && pick.auxiliary && !running
+  const missingChecker = usesChecker && !auxiliary && (route === null || !validModel)
+  const excludedId = usesChecker && !auxiliary && validModel ? selectedRoute.model : undefined
   const scope = React.useMemo(() => checkerScopeOf(groups, excludedId), [groups, excludedId])
   const runId = typeof progress?.runId === 'string' && progress.runId.trim() ? progress.runId : undefined
   const cancelLocked = pending || stopping || !runId
@@ -178,7 +183,7 @@ export function VerifyPanel({ verify, catalog, t, canUse, active = true, observe
     setMessage(null)
     setFullScan(false)
     verify.start({
-      ...(usesChecker ? { provider: pick.provider, model: pick.model } : {}),
+      ...(auxiliary ? { checkerSource: 'auxiliary' } : usesChecker ? { provider: pick.provider, model: pick.model } : {}),
       writeBack,
       ...(canSetSourceMode
         ? { mode: shownMode, fuzzyMatch: usesCatalog && fuzzyMatch }
@@ -296,10 +301,11 @@ export function VerifyPanel({ verify, catalog, t, canUse, active = true, observe
         ? 'checker.hint.' + shownMode : usesChecker ? 'checker.description' : 'checker.publicDescription')),
       usesChecker || (!canSetSourceMode && canSetMode) ? h('div', { className: 'mvp_checkerForm' },
         !canSetSourceMode && canSetMode ? checkbox('checker.useChecker', usesChecker, (useChecker) => commit({ ...pick, useChecker })) : null,
-        usesChecker ? select('checker.provider', route?.id ?? '',
+        usesChecker && hasAuxiliary && !running ? checkbox('checker.useAuxiliary', auxiliary, value => commit({ ...pick, auxiliary: value })) : null,
+        usesChecker && !auxiliary ? select('checker.provider', route?.id ?? '',
           routeOptions.map((entry) => [entry.id, entry.name]), (provider) => commit({ ...pick, provider, model: '' }),
           { placeholder: 'checker.chooseProvider' }) : null,
-        usesChecker ? select('checker.model', validModel ? selectedRoute.model : '',
+        usesChecker && !auxiliary ? select('checker.model', validModel ? selectedRoute.model : '',
           models.map((model) => [model.id, model.name ?? model.id]), (model) => commit({ ...pick, model }),
           { placeholder: 'checker.chooseModel', disabled: route === null }) : null,
       ) : null,

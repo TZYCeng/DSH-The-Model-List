@@ -1,5 +1,6 @@
 /** Checker-only copy; merged with the base and support dictionaries in the entry. */
 export const CHECKER_ZH = {
+  'checker.useAuxiliary': '使用 DSH 辅助模型',
   'bulk.defaultRequired': '写入档位时须保留提供商默认档位。',
   'bulk.reason.not-selected': '本次未选中', 'bulk.reason.cancelled': '已放弃本批',
   'bulk.reason.input-unsupported': '当前线路不支持此输入配置',
@@ -93,6 +94,7 @@ export const CHECKER_ZH = {
 }
 
 export const CHECKER_EN = {
+  'checker.useAuxiliary': 'Use DSH auxiliary model',
   'bulk.defaultRequired': 'Keep the provider default when writing levels.',
   'bulk.reason.not-selected': 'Not selected', 'bulk.reason.cancelled': 'Batch discarded',
   'bulk.reason.input-unsupported': 'This route does not support these inputs',

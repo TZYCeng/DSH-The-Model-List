@@ -13,6 +13,12 @@
 
 如果它帮你省下了翻列表的时间，欢迎到 [GitHub 仓库点个 ⭐ Star](https://github.com/TZYCeng/DSH-The-Model-List)，下次也方便找到它。
 
+## 3.3.0：按需启用模型工具
+
+打开 **设置 → 模型 → 模型工具 → 功能模块**，查看当前启用的功能。内置功能随插件一起安装，切换后请重载插件或重启 DSH，再刷新页面。启用功能时会同时启用依赖；停用依赖时，依赖它的功能也会停用。独立的响应兼容插件需在 DSH 的插件管理中单独管理。
+
+模型校验默认使用 DSH 辅助模型。若辅助模型不可用，取消勾选后手动选择校验模型。需要帮助时，可在功能模块中从 GitHub 下载只读校验指南，或移除本地副本。指南只包含数据，不会安装或执行远程代码。
+
 ## 安装
 
 在 DSH 的 **插件 → 添加插件** 中输入 `dsh-the-model-list`。安装或更新后重启 DSH，刷新页面，进入 **设置 → 模型**。
@@ -126,6 +132,6 @@ npm run check:client
 | :---: | :---: | :---: | :---: |
 | ![GPT-6.1 Sol](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-1sol.jpg) | ![GPT-6.2 Astra](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-2astra.png) | ![GPT-6.2 Sol](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-2sol.png) | ![Kimi K3](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/kimi-k3.jpg) |
 
-| Gemini 4 Hydrogen | MiniMax M4 | GPT-6.3 Astra | |
-| :---: | :---: | :---: | :---: |
-| ![Gemini 4 Hydrogen](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gemini-4-hydrogen.jpg) | ![MiniMax M4](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/minimax_m4.png) | ![GPT-6.3 Astra](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-3astra.png) | |
+| GPT-6.3 Astra |
+| :---: |
+| ![GPT-6.3 Astra](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-3astra.png) |

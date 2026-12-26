@@ -8,6 +8,7 @@ import { SUBAGENT_CSS } from './subagent-extras.mjs'
 import { BACKUP_CSS } from './backup.mjs'
 import componentIcon from './component-icon.png'
 import { DICT } from './dict.mjs'
+import { FEATURE_EN, FEATURE_ZH } from './feature-strings.mjs'
 import { CHECKER_EN, CHECKER_ZH } from './checker-dict.mjs'
 import { SUPPORT_DICT } from './support-dict.mjs'
 import { CSS, MODELS_CSS } from './css.mjs'
@@ -24,8 +25,8 @@ const inject = ['slots', 'locale', 'remote', 'remote.session']
 function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, {
     ...DICT,
-    en: { ...DICT.en, ...ORDER_EN, ...DIRECTORY_EN, ...CHECKER_EN, ...SUPPORT_DICT.en, ...SUBAGENT_DICT.en },
-    zh: { ...DICT.zh, ...ORDER_ZH, ...DIRECTORY_ZH, ...CHECKER_ZH, ...SUPPORT_DICT.zh, ...SUBAGENT_DICT.zh },
+    en: { ...DICT.en, ...ORDER_EN, ...DIRECTORY_EN, ...CHECKER_EN, ...SUPPORT_DICT.en, ...SUBAGENT_DICT.en, ...FEATURE_EN },
+    zh: { ...DICT.zh, ...ORDER_ZH, ...DIRECTORY_ZH, ...CHECKER_ZH, ...SUPPORT_DICT.zh, ...SUBAGENT_DICT.zh, ...FEATURE_ZH },
   }), 'the-model-list: dictionaries')
 
   ctx.effect(() => {

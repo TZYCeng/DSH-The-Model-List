@@ -64,7 +64,7 @@ export function effortNames(reasoning) {
 export function defaultEffortName(reasoning) {
   if (!reasoning || typeof reasoning.defaultEffort !== 'string') return null
   const efforts = Array.isArray(reasoning.efforts) ? reasoning.efforts : []
-  const found = efforts.find((effort) => effort !== null && effort.id === reasoning.defaultEffort)
+  const found = efforts.find((effort) => effort !== null && typeof effort === 'object' && effort.id === reasoning.defaultEffort)
   return found && typeof found.name === 'string' && found.name !== ''
     ? found.name
     : reasoning.defaultEffort

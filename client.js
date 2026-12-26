@@ -1485,8 +1485,105 @@ var DICT = {
   }
 };
 
+// client-src/feature-strings.mjs
+var FEATURE_EN = {
+  "features.title": "Feature modules",
+  "features.intro": "Features are grouped by purpose. Each lists its source. Reload the plugin to apply switches; install or remove the guide independently.",
+  "features.group.core": "Core",
+  "features.group.models": "Model services",
+  "features.group.verification": "Capability checks",
+  "features.group.agent-tools": "Agent tools",
+  "features.group.operations": "Data management",
+  "features.source.bundled": "Bundled",
+  "features.source.official": "DSH official",
+  "features.source.github": "GitHub download",
+  "features.source.other": "Other",
+  "features.name.model-catalog": "Model catalog",
+  "features.name.capability-verifier": "Capability checks",
+  "features.name.bulk-efforts": "Bulk reasoning settings",
+  "features.name.backup": "Backup and restore",
+  "features.name.subagent-descriptions": "Subagent model descriptions",
+  "features.name.command-mode": "Command mode",
+  "features.name.official-auxiliary-model": "Default auxiliary model",
+  "features.name.response-compat": "Response compatibility",
+  "features.guide": "Capability check guide",
+  "features.guide.locale": "en",
+  "features.guide.note": "Download read-only reference cards from GitHub to interpret image, tool and reasoning checks.",
+  "features.installed": "Installed",
+  "features.install": "Download and install",
+  "features.uninstall": "Remove",
+  "features.required": "Required",
+  "features.independent": "Separate plugin",
+  "features.enabled": "Enabled",
+  "features.disabled": "Disabled",
+  "features.enable": "Enable",
+  "features.disable": "Disable",
+  "features.pending": "Some changes are pending. Reload the plugin to apply them.",
+  "features.restart": "Pending reload",
+  "features.retry": "Retry",
+  "features.loading": "Loading module settings…",
+  "features.saving": "Saving settings…",
+  "features.downloading": "Downloading and verifying the guide…",
+  "features.loadError": "Could not load module settings.",
+  "features.saveError": "Settings were not saved. Try again.",
+  "features.downloadError": "Could not download or verify the guide. Check your connection or try again later.",
+  "features.readOnly": "Settings are unavailable. Modules are read-only.",
+  "features.cascade": "Disabling capability checks also disables bulk reasoning settings.",
+  "features.requires": "Enabling this also enables capability checks.",
+  "features.removed": "Guide removed.",
+  "features.saved": "Settings saved."
+};
+var FEATURE_ZH = {
+  "features.title": "功能模块",
+  "features.intro": "按功能分组，来源标在各项下方。内置模块可启停，重载插件后生效；校验指南可单独安装和移除。",
+  "features.group.core": "基础功能",
+  "features.group.models": "模型服务",
+  "features.group.verification": "模型能力校验",
+  "features.group.agent-tools": "代理工具",
+  "features.group.operations": "数据管理",
+  "features.source.bundled": "插件内置",
+  "features.source.official": "DSH 官方",
+  "features.source.github": "GitHub 按需下载",
+  "features.source.other": "其他来源",
+  "features.name.model-catalog": "模型目录",
+  "features.name.capability-verifier": "能力校验",
+  "features.name.bulk-efforts": "批量设置推理档位",
+  "features.name.backup": "备份与恢复",
+  "features.name.subagent-descriptions": "子代理模型说明",
+  "features.name.command-mode": "命令模式",
+  "features.name.official-auxiliary-model": "默认辅助模型",
+  "features.name.response-compat": "响应兼容",
+  "features.guide": "能力校验指南",
+  "features.guide.locale": "zh",
+  "features.guide.note": "从 GitHub 下载只读参考卡，帮助判断图片、工具和推理能力的校验结果。",
+  "features.installed": "已安装",
+  "features.install": "下载并安装",
+  "features.uninstall": "移除",
+  "features.required": "必需",
+  "features.independent": "独立入口",
+  "features.enabled": "已启用",
+  "features.disabled": "已停用",
+  "features.enable": "启用",
+  "features.disable": "停用",
+  "features.pending": "有待生效的更改，请重新加载插件。",
+  "features.restart": "待重载",
+  "features.retry": "重试",
+  "features.loading": "正在读取模块设置…",
+  "features.saving": "正在保存设置…",
+  "features.downloading": "正在下载并校验指南…",
+  "features.loadError": "暂时无法读取模块设置。",
+  "features.saveError": "设置未保存，请重试。",
+  "features.downloadError": "未能下载或验证指南。请检查网络或稍后重试。",
+  "features.readOnly": "设置文件不可用，当前仅可查看。",
+  "features.cascade": "停用能力校验也会停用批量设置推理档位。",
+  "features.requires": "启用此项会同时启用能力校验。",
+  "features.removed": "指南已移除。",
+  "features.saved": "设置已保存。"
+};
+
 // client-src/checker-dict.mjs
 var CHECKER_ZH = {
+  "checker.useAuxiliary": "使用 DSH 辅助模型",
   "bulk.defaultRequired": "写入档位时须保留提供商默认档位。",
   "bulk.reason.not-selected": "本次未选中",
   "bulk.reason.cancelled": "已放弃本批",
@@ -1611,6 +1708,7 @@ var CHECKER_ZH = {
   "bulk.reason.other": "原因：{code}"
 };
 var CHECKER_EN = {
+  "checker.useAuxiliary": "Use DSH auxiliary model",
   "bulk.defaultRequired": "Keep the provider default when writing levels.",
   "bulk.reason.not-selected": "Not selected",
   "bulk.reason.cancelled": "Batch discarded",
@@ -1900,6 +1998,14 @@ var CSS = `
 .mvp_sad_input[aria-invalid=true]{border-color:var(--dsw-alias-state-warn-primary)}
 .mvp_cardNote{margin:4px 0 0;font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .mvp_modelTools{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--mvp-tools-gap,10px)}
+.mvp_features progress{display:block;width:100%;height:4px;margin-block-start:6px;accent-color:var(--dsw-alias-brand-primary)}
+.mvp_featureGroups{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));margin-block-start:10px}
+.mvp_featureGroup{min-inline-size:0;border-block-start:1px solid var(--dsw-alias-border-l1);padding-block-start:8px;font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.mvp_featureGroup ul{margin:0;padding:0;list-style:none}
+.mvp_featureRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding-block:5px;font-size:12px;overflow-wrap:anywhere}
+.mvp_featureRow > div{flex:1 1 130px;min-inline-size:0}
+.mvp_featureRow .mvp_cardNote{margin:0}
+.mvp_featureGroup .mvp_details{margin-block:4px}
 .mvp_commandModeRow{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
 .mvp_commandModeActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
 :scope[hidden],.mvp_directory[hidden],.mvp_modelTools[hidden],.mvp_editor[hidden]{display:none}
@@ -2749,6 +2855,36 @@ function hiddenIndex(list) {
   } };
 }
 
+// client-src/feature-groups.mjs
+var FEATURE_GROUPS = Object.freeze(["core", "models", "verification", "agent-tools", "operations"]);
+function normalizeFeatureManifest(value) {
+  const rows = Array.isArray(value?.features) ? value.features : Array.isArray(value) ? value : [];
+  const features = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const row of rows) {
+    if (typeof row?.id !== "string") continue;
+    const id2 = row.id.trim();
+    if (!id2 || seen.has(id2)) continue;
+    seen.add(id2);
+    features.push({
+      id: id2,
+      group: typeof row.group === "string" ? row.group : "core",
+      source: typeof row.source === "string" ? row.source : "bundled",
+      version: typeof row.version === "string" ? row.version : null,
+      enabled: row.enabled !== false,
+      defaultEnabled: row.defaultEnabled !== false,
+      removable: row.removable !== false,
+      requires: Array.isArray(row.requires) ? row.requires.filter((item) => typeof item === "string") : []
+    });
+  }
+  return features;
+}
+function groupFeatures(value) {
+  const groups = new Map(FEATURE_GROUPS.map((id2) => [id2, []]));
+  for (const feature of normalizeFeatureManifest(value)) (groups.get(feature.group) ?? groups.get("core")).push(feature);
+  return groups;
+}
+
 // client-src/catalog-store.mjs
 function overrideIdentity(provider, model) {
   return JSON.stringify([provider, model]);
@@ -3033,7 +3169,7 @@ function createVisibility(options) {
   } };
 }
 function createCatalog(ctx, options) {
-  const initial = { status: "idle", groups: [], failures: [], providers: [], learned: null, error: null, detailsError: null, source: null, generatedAt: 0 };
+  const initial = { status: "idle", groups: [], failures: [], providers: [], learned: null, features: [], error: null, detailsError: null, source: null, generatedAt: 0 };
   const timeoutMs = options?.timeoutMs ?? 9e4;
   const primaryBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.8));
   const store = mirror({
@@ -3050,7 +3186,7 @@ function createCatalog(ctx, options) {
           ...group,
           models: Array.isArray(group.models) ? group.models.map((model) => model.reasoning?.efforts?.length ? { ...model, requestReasoning: model.reasoning } : model) : []
         })) : [];
-        return { groups, failures: Array.isArray(value.failures) ? value.failures : [], source: "catalog" };
+        return { groups, failures: Array.isArray(value.failures) ? value.failures : [], features: normalizeFeatureManifest(value.features), source: "catalog" };
       });
       if (!priority && typeof ctx.remote?.session?.modelCatalog === "function" && !store.getSnapshot().groups.length) {
         early = setTimeout(() => {
@@ -3074,6 +3210,7 @@ function createCatalog(ctx, options) {
           failures: Array.isArray(value.failures) ? value.failures : [],
           providers: Array.isArray(value.providers) ? value.providers : [],
           learned: record(value.learned) ? value.learned : null,
+          features: normalizeFeatureManifest(value.features),
           source: "host",
           generatedAt: Number.isFinite(value.generatedAt) ? value.generatedAt : 0
         };
@@ -3422,7 +3559,7 @@ function effortNames(reasoning) {
 function defaultEffortName(reasoning) {
   if (!reasoning || typeof reasoning.defaultEffort !== "string") return null;
   const efforts = Array.isArray(reasoning.efforts) ? reasoning.efforts : [];
-  const found = efforts.find((effort) => effort !== null && effort.id === reasoning.defaultEffort);
+  const found = efforts.find((effort) => effort !== null && typeof effort === "object" && effort.id === reasoning.defaultEffort);
   return found && typeof found.name === "string" && found.name !== "" ? found.name : reasoning.defaultEffort;
 }
 function modalityLabel(id2, t) {
@@ -5800,6 +5937,7 @@ function readPick() {
   }
   const concurrency = parsed?.concurrency;
   return {
+    auxiliary: typeof parsed?.auxiliary === "boolean" ? parsed.auxiliary : !(parsed?.provider && parsed?.model),
     provider: typeof parsed?.provider === "string" ? parsed.provider : "",
     model: typeof parsed?.model === "string" ? parsed.model : "",
     // The legacy choices are also kept for older Hosts that still control web access separately.
@@ -5862,13 +6000,16 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
   const modeHint = React10.useId();
   const panelId = React10.useId();
   const hasFeatureList = catalog?.source === "host" && Array.isArray(catalog.learned?.features);
-  const canEnableBulk = catalogAdvertisesBulk(catalog);
-  const readBulk = canEnableBulk || open && (catalog?.status === "error" || !hasFeatureList && catalog?.status === "ready");
+  const enabled = (id2) => catalog?.features?.find?.((item) => item.id === id2)?.enabled;
+  const hasAuxiliary = enabled("official-auxiliary-model") === true;
+  const bulkEnabled = enabled("bulk-efforts") !== false;
+  const canEnableBulk = bulkEnabled && catalogAdvertisesBulk(catalog);
+  const readBulk = bulkEnabled && (canEnableBulk || open && (catalog?.status === "error" || !hasFeatureList && catalog?.status === "ready"));
   const bulk = verify.bulk;
   const cachedBulk = bulk?.getSnapshot();
   const keepBulk = (next) => Boolean(next?.snapshot?.enabled || next?.snapshot?.previewId || next?.snapshot?.running || next?.mayBeEnabled || next?.pending || next?.lostReply || next?.snapshot?.rows?.length);
   const bulkState = React10.useSyncExternalStore(bulk && (readBulk || keepBulk(cachedBulk)) ? bulk.subscribe : noSubscription, bulk?.getSnapshot ?? noBulk);
-  const showBulk = bulk && (keepBulk(bulkState) || readBulk && (canEnableBulk || bulkState?.available !== false));
+  const showBulk = bulkEnabled && bulk && (keepBulk(bulkState) || readBulk && (canEnableBulk || bulkState?.available !== false));
   const scopeHint = React10.useId();
   const policy = bulkPolicy(bulkState, canEnableBulk);
   const progress = state.snapshot?.state;
@@ -5898,8 +6039,9 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
     [groups, selectedRoute.provider]
   );
   const validModel = models.some((model) => model.id === selectedRoute.model);
-  const missingChecker = usesChecker && (route === null || !validModel);
-  const excludedId = usesChecker && validModel ? selectedRoute.model : void 0;
+  const auxiliary = usesChecker && hasAuxiliary && pick.auxiliary && !running;
+  const missingChecker = usesChecker && !auxiliary && (route === null || !validModel);
+  const excludedId = usesChecker && !auxiliary && validModel ? selectedRoute.model : void 0;
   const scope = React10.useMemo(() => checkerScopeOf(groups, excludedId), [groups, excludedId]);
   const runId = typeof progress?.runId === "string" && progress.runId.trim() ? progress.runId : void 0;
   const cancelLocked = pending || stopping || !runId;
@@ -5942,7 +6084,7 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
     setMessage(null);
     setFullScan(false);
     verify.start({
-      ...usesChecker ? { provider: pick.provider, model: pick.model } : {},
+      ...auxiliary ? { checkerSource: "auxiliary" } : usesChecker ? { provider: pick.provider, model: pick.model } : {},
       writeBack,
       ...canSetSourceMode ? { mode: shownMode, fuzzyMatch: usesCatalog && fuzzyMatch } : {
         webSearch: usesChecker && pick.webSearch,
@@ -6106,14 +6248,15 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
         "div",
         { className: "mvp_checkerForm" },
         !canSetSourceMode && canSetMode ? checkbox("checker.useChecker", usesChecker, (useChecker) => commit({ ...pick, useChecker })) : null,
-        usesChecker ? select(
+        usesChecker && hasAuxiliary && !running ? checkbox("checker.useAuxiliary", auxiliary, (value) => commit({ ...pick, auxiliary: value })) : null,
+        usesChecker && !auxiliary ? select(
           "checker.provider",
           route?.id ?? "",
           routeOptions.map((entry) => [entry.id, entry.name]),
           (provider) => commit({ ...pick, provider, model: "" }),
           { placeholder: "checker.chooseProvider" }
         ) : null,
-        usesChecker ? select(
+        usesChecker && !auxiliary ? select(
           "checker.model",
           validModel ? selectedRoute.model : "",
           models.map((model) => [model.id, model.name ?? model.id]),
@@ -6973,9 +7116,157 @@ function CommandModeSettings({ api, t }) {
   );
 }
 
+// client-src/feature-overview.mjs
+var knownNames = /* @__PURE__ */ new Set([
+  "model-catalog",
+  "official-auxiliary-model",
+  "response-compat",
+  "capability-verifier",
+  "bulk-efforts",
+  "subagent-descriptions",
+  "command-mode",
+  "backup"
+]);
+function renderFeatureOverview(props) {
+  if (!props.features?.length && !props.features?.features?.length) return null;
+  return props.h(FeatureOverview, props);
+}
+function FeatureOverview({ h: h15, t, features, React: React16, request: request3 }) {
+  const label2 = (key) => t("features." + key);
+  const [state, setState] = React16.useState(null);
+  const [busy, setBusy] = React16.useState("");
+  const [error, setError] = React16.useState("");
+  const [notice, setNotice] = React16.useState("");
+  const current = React16.useRef(null);
+  const hintId = React16.useId();
+  React16.useEffect(() => () => current.current?.abort(), []);
+  async function run(action, payload2) {
+    if (current.current) return;
+    const controller = new AbortController();
+    current.current = controller;
+    setError("");
+    setNotice("");
+    setBusy(action === "install" ? "downloading" : payload2 ? "saving" : "loading");
+    try {
+      const next = await request3("/features/" + action, controller.signal, payload2);
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(next?.features)) throw new Error("invalid feature manifest");
+      setState(next);
+      if (payload2) setNotice(action === "install" ? "installed" : payload2.id === "verification-guide" ? "removed" : "saved");
+    } catch {
+      if (!controller.signal.aborted) setError(action === "install" ? "downloadError" : payload2 ? "saveError" : "loadError");
+    } finally {
+      current.current = null;
+      if (!controller.signal.aborted) setBusy("");
+    }
+  }
+  const groups = groupFeatures(state?.features ?? features);
+  const verification = groups.get("verification");
+  const enabled = (id2) => verification.some((item) => item.id === id2 && item.enabled);
+  const disabled = Boolean(busy) || !state?.writable;
+  const note = (text, id2) => h15("p", { className: "mvp_cardNote", id: id2 }, text);
+  const button2 = (key, title, click, describedBy) => h15("button", {
+    type: "button",
+    className: "mvp_button",
+    disabled,
+    onClick: click,
+    "aria-describedby": describedBy,
+    "aria-label": `${label2(key)} · ${title}`
+  }, label2(key));
+  function row(item) {
+    const title = knownNames.has(item.id) ? label2("name." + item.id) : item.id;
+    const source = ["bundled", "official", "github"].includes(item.source) ? item.source : "other";
+    const fixed = item.id === "response-compat" ? "independent" : "required";
+    const hint = item.id === "capability-verifier" && enabled("bulk-efforts") ? "cascade" : item.id === "bulk-efforts" && !enabled("capability-verifier") ? "requires" : null;
+    return h15(
+      "li",
+      { key: item.id, className: "mvp_featureRow" },
+      h15(
+        "div",
+        null,
+        h15("span", null, title),
+        note([label2("source." + source), item.removable ? label2(item.enabled ? "enabled" : "disabled") : label2(fixed)].join(" · ")),
+        hint && note(label2(hint), `${hintId}-${item.id}`)
+      ),
+      item.removable && button2(
+        item.enabled ? "disable" : "enable",
+        title,
+        () => run("change", { id: item.id, enabled: !item.enabled }),
+        hint ? `${hintId}-${item.id}` : void 0
+      )
+    );
+  }
+  const locale = label2("guide.locale") === "zh" ? "zh" : "en";
+  const payload = { id: "verification-guide" };
+  const guide = h15(
+    "section",
+    { className: "mvp_featureGroup" },
+    h15("h4", { className: "mvp_cardTitle" }, label2("source.github")),
+    state && h15(
+      "div",
+      { className: "mvp_featureRow" },
+      h15("div", null, label2("guide"), note(label2(state?.guide ? "installed" : "guide.note"))),
+      state?.guide ? button2("uninstall", label2("guide"), () => run("change", { ...payload, enabled: false })) : button2("install", label2("guide"), () => run("install", payload))
+    ),
+    state?.guide?.map((entry) => h15(
+      "details",
+      { className: "mvp_details", key: entry.key },
+      h15("summary", null, entry[locale].title),
+      note(entry[locale].text)
+    ))
+  );
+  return h15(
+    "details",
+    {
+      className: "mvp_card mvp_features",
+      onToggle: (event) => {
+        if (event.currentTarget.open && !state) void run("manage");
+      }
+    },
+    h15(
+      "summary",
+      { className: "mvp_sad_head" },
+      h15("strong", null, label2("title")),
+      h15("span", { className: "mvp_sad_status" }, `${label2("source.github")} · ${label2("guide")}`),
+      state?.pending && h15("span", { className: "mvp_sad_status" }, label2("restart"))
+    ),
+    note(label2("intro")),
+    busy && h15(
+      "div",
+      { role: "status", className: "mvp_cardNote" },
+      label2(busy),
+      h15("progress", { "aria-label": label2(busy) })
+    ),
+    error && h15(
+      "div",
+      { role: "alert", className: "mvp_featureRow" },
+      label2(error),
+      !state && h15("button", { type: "button", className: "mvp_button", onClick: () => run("manage") }, label2("retry"))
+    ),
+    state && !state.writable && note(label2("readOnly")),
+    h15(
+      "div",
+      { role: "status", className: "mvp_cardNote" },
+      [notice && label2(notice), state?.pending && label2("pending")].filter(Boolean).join(" ")
+    ),
+    h15(
+      "div",
+      { className: "mvp_featureGroups", "aria-busy": Boolean(busy) },
+      [...groups].map(([id2, items]) => items.length ? h15(
+        "section",
+        { key: id2, className: "mvp_featureGroup" },
+        h15("h4", { className: "mvp_cardTitle" }, label2("group." + id2)),
+        h15("ul", null, items.map(row))
+      ) : null),
+      guide
+    )
+  );
+}
+
 // client-src/settings-section.mjs
 var React14 = require("react");
 var h13 = React14.createElement;
+var featureEnabled = (state, id2) => state?.features?.find?.((item) => item.id === id2)?.enabled !== false;
 var EMPTY2 = [];
 function focusFirstAvailable(...targets) {
   const target = targets.find((node) => typeof node?.focus === "function" && node.isConnected !== false && !node.disabled && !node.closest?.("[hidden]"));
@@ -7405,7 +7696,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         )
       ),
       rankHint ? h13("div", { role: "status", className: "mvp_cardNote" }, rankHint) : null,
-      h13(BackupPanel, { key: "backups:" + state.epoch, t, active: active2, onRestored: () => Promise.all([
+      featureEnabled(state, "backup") && h13(BackupPanel, { key: "backups:" + state.epoch, t, active: active2, onRestored: () => Promise.all([
         visibilityStore.load({ supersede: true }),
         overrides.load({ supersede: true }),
         catalog.afterChange({ fresh: false })
@@ -7506,7 +7797,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const activeTools = view.active === "tools";
     const vis = useSource(visibilityStore);
     const [pickerError, setPickerError] = React14.useState(false);
-    const canReadNotes = !featuresKnown || features.includes("subagentDescriptions");
+    const canReadNotes = featureEnabled(state, "subagent-descriptions") && (!featuresKnown || features.includes("subagentDescriptions"));
     const keepNotes = canReadNotes || Boolean(subagentDescriptions?.getSnapshot().snapshot);
     const tools = h13("section", {
       className: "mvp_modelTools",
@@ -7529,10 +7820,11 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         }
       }),
       pickerError ? h13("p", { key: "picker-error", role: "alert", className: "mvp_cardNote" }, t("page.visibilityFailed")) : null,
-      activeTools && commandMode && (!featuresKnown || features.includes("commandMode")) ? h13(CommandModeSettings, { key: "command", api: commandMode, t }) : null,
+      state?.features ? h13(React14.Fragment, { key: "feature-overview" }, renderFeatureOverview({ h: h13, t, React: React14, request: request2, features: state.features })) : null,
+      activeTools && featureEnabled(state, "command-mode") && commandMode && (!featuresKnown || features.includes("commandMode")) ? h13(CommandModeSettings, { key: "command", api: commandMode, t }) : null,
       subagentDescriptions && keepNotes ? h13("div", { key: "notes", hidden: !canReadNotes }, h13(SubagentDescriptions, { api: subagentDescriptions, catalog: state, t })) : null,
       !canReadNotes && keepNotes ? h13("p", { key: "notes-paused", className: "mvp_cardNote", role: "status" }, t("directory.notesUnavailable")) : null,
-      h13(VerifyPanel, {
+      featureEnabled(state, "capability-verifier") && h13(VerifyPanel, {
         key: "verify",
         active: activeTools,
         verify,
@@ -7583,8 +7875,8 @@ var inject = ["slots", "locale", "remote", "remote.session"];
 function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, {
     ...DICT,
-    en: { ...DICT.en, ...ORDER_EN, ...DIRECTORY_EN, ...CHECKER_EN, ...SUPPORT_DICT.en, ...SUBAGENT_DICT.en },
-    zh: { ...DICT.zh, ...ORDER_ZH, ...DIRECTORY_ZH, ...CHECKER_ZH, ...SUPPORT_DICT.zh, ...SUBAGENT_DICT.zh }
+    en: { ...DICT.en, ...ORDER_EN, ...DIRECTORY_EN, ...CHECKER_EN, ...SUPPORT_DICT.en, ...SUBAGENT_DICT.en, ...FEATURE_EN },
+    zh: { ...DICT.zh, ...ORDER_ZH, ...DIRECTORY_ZH, ...CHECKER_ZH, ...SUPPORT_DICT.zh, ...SUBAGENT_DICT.zh, ...FEATURE_ZH }
   }), "the-model-list: dictionaries");
   ctx.effect(() => {
     const tag2 = document.createElement("style");

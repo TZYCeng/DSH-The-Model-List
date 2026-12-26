@@ -14,6 +14,12 @@
 
 If the picker saved you a few clicks, [star the repository on GitHub](https://github.com/TZYCeng/DSH-The-Model-List) to find it again.
 
+## 3.3.0: Choose your model tools
+
+Open **Settings → Models → Model tools → Feature modules**. Built-in modules ship with the plugin. After changing them, reload the plugin or restart DSH and refresh the page. Enabling a module enables its prerequisites; disabling a prerequisite also disables its dependents. Manage the separate response compatibility plugin in DSH’s plugin manager.
+
+Verification uses the DSH auxiliary model by default. If it is unavailable, clear the option and choose a checker manually. You can download the read-only verification guide from GitHub on demand or remove the local copy. The guide contains data only; no remote code is installed or executed.
+
 ## Before changing provider settings
 
 - **Check the source.** Catalog data is a reference, not proof that your account or endpoint accepts a feature. The active adapter determines the choices you can use in a conversation.

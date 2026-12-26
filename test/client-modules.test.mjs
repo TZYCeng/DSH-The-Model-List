@@ -19,7 +19,8 @@ import {
   formatTokens,
 } from '../client-src/pure.mjs'
 import { DICT } from '../client-src/dict.mjs'
-import { kindLabel } from '../client-src/format.mjs'
+import { defaultEffortName, kindLabel } from '../client-src/format.mjs'
+import { capabilityTags } from '../client-src/tags.mjs'
 import { MODEL_KINDS } from '../lib/capability-catalog.js'
 import { CSS } from '../client-src/css.mjs'
 import { catalogAdvertisesBulk, createCatalog, createOverrides, createSubagentDescriptionsApi, createVerifyApi, createBulkEffortsApi } from '../client-src/catalog-store.mjs'
@@ -35,6 +36,21 @@ test('formatTokens rounds into K/M readings', () => {
   assert.equal(formatTokens(1_000_000), '1M')
   assert.equal(formatTokens(1_048_576), '1M')
   assert.equal(formatTokens(33637594), '33.6M')
+})
+
+test('defaultEffortName tolerates malformed effort entries', () => {
+  assert.equal(defaultEffortName({ defaultEffort: 'high', efforts: [undefined, null, 'low', { id: 'high', name: 'High' }] }), 'High')
+  assert.equal(defaultEffortName({ defaultEffort: 'low', efforts: [undefined, null, 'low'] }), 'low')
+})
+
+test('capability tags tolerate malformed effort entries', () => {
+  const model = {
+    kind: 'chat',
+    reasoning: { efforts: [undefined, null, { id: 'high', name: 'High' }], defaultEffort: 'high' },
+    requestReasoning: { efforts: [undefined, { id: 'high', name: 'High' }], defaultEffort: 'high' },
+    reasoningSupported: true,
+  }
+  assert.doesNotThrow(() => capabilityTags(model, key => key))
 })
 
 test('bucketTotalOf tolerates partial buckets', () => {

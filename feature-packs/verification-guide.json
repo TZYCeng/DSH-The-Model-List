@@ -1,0 +1,61 @@
+{
+  "id": "verification-guide",
+  "version": "3.3.0",
+  "entries": [
+    {
+      "key": "text",
+      "zh": {
+        "title": "文本与对话",
+        "text": "先用短对话检查返回内容，再发一条追问。首轮成功不代表模型支持多轮上下文。"
+      },
+      "en": {
+        "title": "Text and chat",
+        "text": "Check a short reply, then ask a follow-up. A successful first turn does not establish multi-turn support."
+      }
+    },
+    {
+      "key": "tools",
+      "zh": {
+        "title": "工具调用",
+        "text": "先用无副作用的工具验证参数格式，再确认模型能读回工具结果。只在文字里描述调用不算通过。"
+      },
+      "en": {
+        "title": "Tool calls",
+        "text": "Use a read-only tool. Verify structured arguments and a follow-up based on its result, not just a description of a call."
+      }
+    },
+    {
+      "key": "image",
+      "zh": {
+        "title": "图片输入",
+        "text": "用内容不同的两张图分别提问，并比较答案。接口接受附件不代表模型读取了图片。"
+      },
+      "en": {
+        "title": "Image input",
+        "text": "Ask about two different images and compare the answers. Accepting an attachment does not confirm visual understanding."
+      }
+    },
+    {
+      "key": "reasoning",
+      "zh": {
+        "title": "推理档位",
+        "text": "逐档核对服务是否接受设置。若服务忽略参数，保留未确认状态，不要据此批量写入。"
+      },
+      "en": {
+        "title": "Reasoning effort",
+        "text": "Check each setting independently. If the service ignores a setting, leave it unconfirmed rather than applying it in bulk."
+      }
+    },
+    {
+      "key": "limits",
+      "zh": {
+        "title": "上下文与输出上限",
+        "text": "区分输入、输出与总上下文。一次短请求成功不能证明最大容量，优先核对提供方公布的限制。"
+      },
+      "en": {
+        "title": "Context and output limits",
+        "text": "Separate input, output and total context. Verify published limits rather than inferring capacity from a short request."
+      }
+    }
+  ]
+}

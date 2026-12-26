@@ -1,6 +1,6 @@
 {
   "name": "dsh-the-model-list",
-  "version": "3.2.3",
+  "version": "3.3.0",
   "type": "module",
   "engines": {
     "node": ">=24",
@@ -17,7 +17,10 @@
     "./relay/locale/*.json": "./locale/relay/*.json",
     "./response/locale/*.json": "./locale/response/*.json",
     "./relay/icon": "./client-src/component-icon.png",
-    "./response/icon": "./client-src/component-icon.png"
+    "./response/icon": "./client-src/component-icon.png",
+    "./features": "./lib/feature-catalog.js",
+    "./extensions": "./lib/github-extensions.js",
+    "./auxiliary": "./lib/auxiliary-model.js"
   },
   "files": [
     "index.js",
@@ -81,10 +84,14 @@
   "author": "TZYCeng",
   "license": "SEE LICENSE IN LICENSE",
   "peerDependencies": {
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-auxiliary-model": ">=0.4.0-alpha.1"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-auxiliary-model": {
       "optional": true
     }
   },
