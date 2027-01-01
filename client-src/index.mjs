@@ -5,7 +5,6 @@ import { ENTRY, MODELS_FOOTER_SLOT, NS } from './constants.mjs'
 import { DIRECTORY_EN, DIRECTORY_ZH } from './directory-dict.mjs'
 import { ORDER_EN, ORDER_ZH, ORDER_CSS } from './order-view.mjs'
 import { SUBAGENT_CSS } from './subagent-extras.mjs'
-import { BACKUP_CSS } from './backup.mjs'
 import componentIcon from './component-icon.png'
 import { DICT } from './dict.mjs'
 import { FEATURE_EN, FEATURE_ZH } from './feature-strings.mjs'
@@ -33,7 +32,7 @@ function apply(ctx) {
     const tag = document.createElement('style')
     tag.dataset.plugin = 'dsh-model-visibility'
     const directoryIcon = `[data-plugin-rows] :is([data-plugin-row="include:the-model-list"],[data-plugin-row="the-model-list"]) img[width="30"][height="30"]{content:url(${JSON.stringify(componentIcon)})}`
-    tag.textContent = directoryIcon + '\n' + MODELS_CSS + '\n@scope (.mvp_page) {\n' + CSS + CHECKER_CSS + BACKUP_CSS + SUBAGENT_CSS + ORDER_CSS + '\n}\n' + WALLPAPER_MODELS_CSS
+    tag.textContent = directoryIcon + '\n' + MODELS_CSS + '\n@scope (.mvp_page) {\n' + CSS + CHECKER_CSS + SUBAGENT_CSS + ORDER_CSS + '\n}\n' + WALLPAPER_MODELS_CSS
     document.head.appendChild(tag)
     return () => { tag.remove() }
   }, 'the-model-list: models styles')

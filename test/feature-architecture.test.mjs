@@ -28,6 +28,9 @@ test('feature registry rejects duplicate ids and dependency cycles', async () =>
 
 test('default feature manifest keeps core enabled and normalizes unknown selections', () => {
   assert.ok(DEFAULT_FEATURE_IDS.includes('official-auxiliary-model'))
+  assert.ok(!DEFAULT_FEATURE_IDS.includes('backup'))
+  assert.deepEqual(normalizeFeatureSelection(['model-catalog', 'backup', 'command-mode']), ['model-catalog', 'command-mode'])
+  assert.deepEqual(createFeatureManifest().features.map(item => item.id), DEFAULT_FEATURE_IDS)
   assert.deepEqual(normalizeFeatureSelection(['official-auxiliary-model', 'missing']), ['model-catalog', 'official-auxiliary-model'])
   const manifest = createFeatureManifest(['model-catalog'])
   assert.equal(manifest.apiVersion, 1)

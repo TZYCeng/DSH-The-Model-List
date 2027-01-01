@@ -2,7 +2,7 @@ import { groupFeatures, normalizeFeatureManifest } from './feature-groups.mjs'
 
 const knownNames = new Set([
   'model-catalog', 'official-auxiliary-model', 'response-compat', 'capability-verifier',
-  'bulk-efforts', 'subagent-descriptions', 'command-mode', 'backup',
+  'bulk-efforts', 'subagent-descriptions', 'command-mode',
 ])
 
 export function FeatureOverview({ h, t, features, React, request }) {
@@ -46,59 +46,63 @@ export function FeatureOverview({ h, t, features, React, request }) {
 
   const groups = groupFeatures(state?.features ?? features)
   const running = new Map(normalizeFeatureManifest(features).map(item => [item.id, item.enabled]))
-  const rowError = id => error?.id === id && h('div', { role: 'alert', className: 'mvp_editorError' }, label(error.message))
-  const verification = groups.get('verification')
-  const enabled = id => verification.some(item => item.id === id && item.enabled)
+  const enabled = id => groups.get('models').some(item => item.id === id && item.enabled)
   const disabled = Boolean(busy) || !state?.writable
+  const name = item => knownNames.has(item.id) ? label('name.' + item.id) : item.id
   const note = (text, id) => h('p', { className: 'mvp_cardNote', id }, text)
-  const button = (key, title, click, describedBy) => h('button', {
-    type: 'button', className: 'mvp_button', disabled, onClick: click,
-    'aria-describedby': describedBy,
-    'aria-label': `${label(key)} · ${title}`,
-  }, label(key))
+  const rowError = id => error?.id === id && h('div', { role: 'alert', className: 'mvp_editorError' }, label(error.message))
 
   function row(item) {
-    const title = knownNames.has(item.id) ? label('name.' + item.id) : item.id
-    const source = ['bundled', 'official', 'github'].includes(item.source) ? item.source : 'other'
-    const fixed = item.id === 'response-compat' ? 'independent' : 'required'
+    const title = name(item)
     const pending = state?.pending && running.has(item.id) && running.get(item.id) !== item.enabled
-    const status = pending ? (item.enabled ? 'pendingEnable' : 'pendingDisable') : (item.enabled ? 'enabled' : 'disabled')
-    const hint = item.id === 'capability-verifier' && enabled('bulk-efforts') ? 'cascade'
+    const dependency = item.id === 'capability-verifier' && enabled('bulk-efforts') ? 'cascade'
       : item.id === 'bulk-efforts' && !enabled('capability-verifier') ? 'requires' : null
+    const hint = [pending && label(item.enabled ? 'pendingEnable' : 'pendingDisable'), dependency && label(dependency)].filter(Boolean).join(' · ')
+    const descriptionId = hint ? `${hintId}-${item.id}` : undefined
     return h('li', { key: item.id, className: 'mvp_featureRow' },
-      h('div', null, h('span', null, title),
-        note([label('source.' + source), label(item.removable ? status : fixed)].join(' · ')),
-        hint && note(label(hint), `${hintId}-${item.id}`), rowError(item.id)),
-      item.removable && button(item.enabled ? 'disable' : 'enable', title,
-        () => run('change', { id: item.id, enabled: !item.enabled }), hint ? `${hintId}-${item.id}` : undefined))
+      h('div', null, title, hint && note(hint, descriptionId), rowError(item.id)),
+      h('button', {
+        type: 'button', className: 'mvp_switch', role: 'switch', disabled,
+        'aria-label': title, 'aria-checked': item.enabled, 'aria-describedby': descriptionId,
+        onClick: () => run('change', { id: item.id, enabled: !item.enabled }),
+      }, h('span', { className: 'mvp_thumb', 'aria-hidden': true })))
   }
 
-  const locale = label('guide.locale') === 'zh' ? 'zh' : 'en'
-  const payload = { id: 'verification-guide' }
-  const guide = state && h('section', { className: 'mvp_featureGroup' },
-    h('h4', { className: 'mvp_cardTitle' }, label('source.github')),
-    h('div', { className: 'mvp_featureRow' },
-      h('div', null, label('guide'), note(label(state.guide ? 'installed' : 'guide.note')), rowError(payload.id)),
-      state.guide ? button('uninstall', label('guide'), () => run('change', { ...payload, enabled: false }))
-        : button('install', label('guide'), () => run('install', payload))),
-    state.guide?.map(entry => h('details', { className: 'mvp_details', key: entry.key },
-      h('summary', null, entry[locale].title), note(entry[locale].text))))
+  function guide() {
+    const locale = label('guide.locale') === 'zh' ? 'zh' : 'en'
+    const payload = { id: 'verification-guide' }
+    const action = label(state.guide ? 'uninstall' : 'install')
+    return h('div', null,
+      h('div', { className: 'mvp_featureRow' },
+        h('div', null, label('guide'), !state.guide && note(label('guide.note'), `${hintId}-guide`), rowError(payload.id)),
+        h('button', {
+          type: 'button', className: 'mvp_button', disabled, 'aria-label': `${action} · ${label('guide')}`,
+          'aria-describedby': state.guide ? undefined : `${hintId}-guide`,
+          onClick: () => state.guide ? run('change', { ...payload, enabled: false }) : run('install', payload),
+        }, action)),
+      state.guide?.map(entry => h('details', { className: 'mvp_details', key: entry.key },
+        h('summary', null, entry[locale].title), note(entry[locale].text))))
+  }
 
+  const fixed = [...groups.values()].flat().filter(item => !item.removable)
+  const feedback = [notice && label(notice), state?.pending && label('pending')].filter(Boolean).join(' ')
   return h('div', { className: 'mvp_card mvp_features' },
     h('div', { className: 'mvp_featureHeading' },
       h('h3', { className: 'mvp_cardTitle' }, label('title')),
-      state?.pending && h('span', { className: 'mvp_badge' }, label('restart'))),
-    note(label('intro')),
-    busy && h('div', { role: 'status', className: 'mvp_cardNote' }, label(busy),
-      h('progress', { 'aria-label': label(busy) })),
+      h('span', { role: 'status', className: 'mvp_summary' }, busy ? label(busy) : feedback)),
+    busy && h('progress', { 'aria-label': label(busy) }),
     error && !state && h('div', { role: 'alert', className: 'mvp_featureRow' }, label(error.message),
       h('button', { type: 'button', className: 'mvp_button', onClick: () => run('manage') }, label('retry'))),
     state && !state.writable && note(label('readOnly')),
-    h('div', { role: 'status', className: 'mvp_cardNote' },
-      [notice && label(notice), state?.pending && label('pending')].filter(Boolean).join(' ')),
-    guide,
     h('div', { className: 'mvp_featureGroups', 'aria-busy': Boolean(busy) },
-      [...groups].map(([id, items]) => items.length ? h('section', { key: id, className: 'mvp_featureGroup' },
-        h('h4', { className: 'mvp_cardTitle' }, label('group.' + id)),
-        h('ul', null, items.map(row))) : null)))
+      [...groups].map(([id, items]) => {
+        const switches = items.filter(item => item.removable)
+        const showGuide = id === 'models' && state
+        if (!switches.length && !showGuide) return null
+        return h('section', { key: id, className: 'mvp_featureGroup' },
+          h('h4', { className: 'mvp_cardTitle' }, label('group.' + id)),
+          switches.length > 0 && h('ul', null, switches.map(row)),
+          showGuide && guide())
+      })),
+    fixed.length > 0 && note(fixed.map(item => `${name(item)} (${label(item.id === 'response-compat' ? 'independent' : 'required')})`).join(' · ')))
 }

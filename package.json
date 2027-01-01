@@ -1,12 +1,12 @@
 {
   "name": "dsh-the-model-list",
-  "version": "3.3.1",
+  "version": "3.3.2",
   "type": "module",
   "engines": {
     "node": ">=24",
     "dsh": ">=0.3.0-rc.1"
   },
-  "description": "A model picker for DeepSeek Harness (DSH): compare providers by model family, pin or hide models, verify capabilities and back up settings as CSV.",
+  "description": "A model picker for DeepSeek Harness (DSH): sync provider models, compare capabilities, pin or hide models and export the directory as CSV.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

@@ -249,7 +249,7 @@ export function createVisibility(options) {
 }
 
 export function createCatalog(ctx, options) {
-  const initial = { status: 'idle', groups: [], failures: [], providers: [], learned: null, features: [], error: null, detailsError: null, source: null, generatedAt: 0 }
+  const initial = { status: 'idle', groups: [], failures: [], providers: [], syncProviders: [], learned: null, features: [], error: null, detailsError: null, source: null, generatedAt: 0 }
   const timeoutMs = options?.timeoutMs ?? 90_000
   const primaryBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.8))
   // A fast Host needs just one request. Only slow cold reads start the native projection.
@@ -282,6 +282,7 @@ export function createCatalog(ctx, options) {
         if (!Array.isArray(value.groups)) throw new Error('Malformed capability catalog.')
         return { groups: value.groups, failures: Array.isArray(value.failures) ? value.failures : [],
           providers: Array.isArray(value.providers) ? value.providers : [], learned: record(value.learned) ? value.learned : null,
+          syncProviders: Array.isArray(value.syncProviders) ? value.syncProviders.filter(p => typeof p?.id === 'string' && p.id && typeof p.name === 'string') : [],
           features: normalizeFeatureManifest(value.features), source: 'host', generatedAt: Number.isFinite(value.generatedAt) ? value.generatedAt : 0 }
       } catch (error) {
         signal.throwIfAborted()
@@ -296,6 +297,13 @@ export function createCatalog(ctx, options) {
     },
   })
   return { ...store, refresh: () => store.load({ fresh: true }), reload: () => store.load({ reload: true }),
+    async syncProvider(provider, signal) {
+      const state = store.getSnapshot()
+      if (state.source !== 'host' || !state.syncProviders.some(row => row.id === provider)) throw new Error('Provider unavailable.')
+      const { added, removed, kept } = await store.mutate('sync-provider', local => request('/sync-provider', local, { provider }), null, null, signal)
+      if (![added, removed, kept].every(n => Number.isSafeInteger(n) && n >= 0) || !(added || kept)) throw new Error('Malformed provider sync receipt.')
+      return { added, removed, kept }
+    },
     afterChange: ({ fresh = true } = {}) => store.load({ fresh, supersede: true }) }
 }
 

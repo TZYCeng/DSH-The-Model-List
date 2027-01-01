@@ -85,7 +85,7 @@ test('a mounted directory and opt-in projection follow cold load, edits, clearin
   await overrides.save({ provider: local.provider, model: local.model, contextWindow: 1024 }, 'rev')
   check(local.model)
   rows = [local, demo]
-  await overrides.load({ supersede: true }) // Backup restore reloads the override list even if visibility did not change.
+  await overrides.load({ supersede: true }) // Overrides can refresh independently of visibility.
   check(demo.model)
   stopEditor(); stop()
   legacy = true

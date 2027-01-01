@@ -12,7 +12,8 @@ test('module changes include prerequisites, cascade on removal, and keep core', 
   assert.deepEqual(changeFeatureSelection(all, 'bulk-efforts', false), [...core, 'capability-verifier'])
   assert.throws(() => changeFeatureSelection(all, 'model-catalog', false))
   assert.throws(() => changeFeatureSelection(core, 'unknown-feature', true))
-  assert.throws(() => changeFeatureSelection(all, 'backup', null))
+  assert.throws(() => changeFeatureSelection(all, 'bulk-efforts', null))
+  assert.throws(() => changeFeatureSelection(all, 'backup', true))
   assert.deepEqual(normalizeFeatureSelection(['bulk-efforts', 'bulk-efforts', 'unknown-feature']), all)
 })
 
@@ -21,8 +22,20 @@ test('manifest keeps sources distinct and ignores invalid and duplicate entries'
   const groups = groupFeatures([...features, null, { id: '   ' }, features[0]])
   assert.equal([...groups.values()].flat().length, features.length)
   assert.ok(groups.get('models').some(item => item.id === 'official-auxiliary-model' && item.source === 'official' && item.enabled))
-  assert.ok(groups.get('verification').some(item => item.id === 'capability-verifier' && item.source === 'bundled'))
+  assert.ok(groups.get('models').some(item => item.id === 'capability-verifier' && item.source === 'bundled'))
+  assert.deepEqual([...groups.keys()], ['models', 'agent-tools'])
+  assert.deepEqual(groups.get('agent-tools').map(item => item.id), ['subagent-descriptions', 'command-mode'])
   assert.deepEqual(normalizeFeatureManifest({}), [])
+})
+
+test('older Hosts cannot reintroduce the retired module; unfamiliar modules remain visible', () => {
+  const groups = groupFeatures({ features: [
+    { id: 'backup', group: 'operations' },
+    { id: 'bulk-efforts', group: 'verification', enabled: false },
+    { id: 'new-tool', group: 'extensions' },
+  ] })
+  assert.deepEqual([...groups.values()].flat().map(item => item.id), ['bulk-efforts', 'new-tool'])
+  assert.equal(groups.get('models')[0].enabled, false)
 })
 
 test('registry resolves dependencies, rejects cycles, and protects active registrations', async () => {
@@ -59,7 +72,7 @@ test('module page loads on mount, applies switches and manages the guide without
   let selected = normalizeFeatureSelection(), guide = null
   const request = async (path, signal, body) => {
     calls.push({ path, body })
-    if (body?.id === 'backup') throw new Error('storage unavailable')
+    if (body?.id === 'command-mode') throw new Error('storage unavailable')
     if (body?.id === 'verification-guide') {
       guide = path === '/features/install' ? [{ key: 'checks', zh: { title: '校验说明', text: '说明内容' } }] : null
     } else if (body) selected = changeFeatureSelection(selected, body.id, body.enabled)
@@ -86,9 +99,14 @@ test('module page loads on mount, applies switches and manages the guide without
   await Promise.resolve()
   assert.deepEqual(calls, [{ path: '/features/manage', body: undefined }])
   assert.ok(!render().some(n => n.type === 'details'))
+  assert.deepEqual(render().filter(n => n.type === 'h4').map(n => n.children[0]), ['模型与校验', '代理与命令'])
+  const switches = render().filter(n => n.props?.role === 'switch')
+  assert.deepEqual(switches.map(n => n.props['aria-label']), ['能力校验', '批量设置推理档位', '默认辅助模型', '子代理模型说明', '命令模式'])
+  assert.ok(switches.every(n => n.props['aria-checked'] === true && !n.props.disabled))
+  assert.ok(render().some(n => n.type === 'p' && n.children[0].includes('模型目录') && n.children[0].includes('响应兼容')))
   const install = button('下载并安装 · 能力校验指南').props.onClick
   const downloading = install()
-  assert.equal(button('停用 · 能力校验').props.disabled, true)
+  assert.equal(button('能力校验').props.disabled, true)
   await install(); await downloading
   assert.equal(calls.length, 2)
   assert.deepEqual(calls.at(-1), { path: '/features/install', body: { id: 'verification-guide' } })
@@ -96,16 +114,21 @@ test('module page loads on mount, applies switches and manages the guide without
   await button('移除 · 能力校验指南').props.onClick()
   assert.deepEqual(calls.at(-1), { path: '/features/change', body: { id: 'verification-guide', enabled: false } })
   assert.ok(button('下载并安装 · 能力校验指南'))
-  const check = button('停用 · 能力校验')
+  const check = button('能力校验')
   assert.ok(render().some(n => n.props?.id === check.props['aria-describedby'] && n.children[0] === FEATURE_ZH['features.cascade']))
   await check.props.onClick()
-  assert.ok(render().some(n => n.children.includes(FEATURE_ZH['features.restart'])))
+  const status = () => render().find(n => n.props?.role === 'status').children[0]
+  assert.ok(status().includes(FEATURE_ZH['features.pending']))
   assert.equal(render().filter(n => n.type === 'p' && n.children[0]?.includes('重载后停用')).length, 2)
-  assert.ok(button('启用 · 能力校验'))
-  await button('启用 · 批量设置推理档位').props.onClick()
-  assert.ok(button('停用 · 能力校验'))
-  assert.ok(!render().some(n => n.children.includes(FEATURE_ZH['features.restart'])))
-  await button('停用 · 备份与恢复').props.onClick()
+  assert.equal(button('能力校验').props['aria-checked'], false)
+  const bulk = button('批量设置推理档位')
+  assert.equal(bulk.props['aria-checked'], false)
+  assert.ok(render().some(n => n.props?.id === bulk.props['aria-describedby'] && n.children[0].includes(FEATURE_ZH['features.requires'])))
+  await bulk.props.onClick()
+  assert.equal(button('能力校验').props['aria-checked'], true)
+  assert.equal(status(), FEATURE_ZH['features.saved'])
+  await button('命令模式').props.onClick()
+  assert.equal(button('命令模式').props['aria-checked'], true)
   assert.ok(render().some(n => n.props?.role === 'alert' && n.children[0] === FEATURE_ZH['features.saveError']))
   assert.ok(!render().some(n => n.children.some(text => typeof text === 'string' && text.includes(FEATURE_ZH['features.saved']))))
   cleanup()

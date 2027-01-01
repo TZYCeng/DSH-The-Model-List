@@ -46,7 +46,7 @@ var DIRECTORY_ZH = {
   "directory.family": "模型家族",
   "directory.family.all": "全部家族",
   "directory.family.other": "未识别家族",
-  "directory.family.count": "{count} 个提供商 · 可见 {enabled} / {total}",
+  "directory.family.count": "{count} 个提供商 · 匹配 {total} · 可见 {enabled} · 隐藏 {hidden}",
   "directory.context": "上下文范围",
   "directory.context.any": "上下文不限",
   "directory.context.below128k": "低于 128K",
@@ -55,7 +55,7 @@ var DIRECTORY_ZH = {
   "directory.context.512k": "512K – 1M",
   "directory.context.1m": "1M 及以上",
   "directory.context.unknown": "上下文未知",
-  "directory.filterHint": "筛选保留原有折叠状态。选择家族后，同一模型按提供商列出。批量更改只应用于确认清单。",
+  "directory.filterHint": "选择家族后，同一模型按提供商列出。筛选保留原有折叠状态。按钮数字是将更改的项数，包含折叠项；筛选后只更改匹配项。请在确认前核对清单。",
   "directory.rangeHint": "上下文区间含下限、不含上限。1K = 1,000，1M = 1,000,000。",
   "directory.notesUnavailable": "当前宿主未提供子智能体描述。草稿仍保留在本页。"
 };
@@ -63,7 +63,7 @@ var DIRECTORY_EN = {
   "directory.family": "Model family",
   "directory.family.all": "All families",
   "directory.family.other": "Unrecognized family",
-  "directory.family.count": "{count} providers · {enabled} / {total} visible",
+  "directory.family.count": "Providers: {count} · Matched: {total} · {enabled} visible · {hidden} hidden",
   "directory.context": "Context range",
   "directory.context.any": "Any context",
   "directory.context.below128k": "Below 128K",
@@ -72,7 +72,7 @@ var DIRECTORY_EN = {
   "directory.context.512k": "512K – 1M",
   "directory.context.1m": "1M and above",
   "directory.context.unknown": "Unknown context",
-  "directory.filterHint": "Filters keep your groups folded or expanded. Choose a family to compare providers by model. Bulk changes apply only to the confirmation list.",
+  "directory.filterHint": "Choose a family to compare providers by model. Filtering preserves folds. Button counts include only items that will change, even in folded groups. With filters on, only matches can change. Review the list before confirming.",
   "directory.rangeHint": "Context ranges include the lower bound and exclude the upper bound. 1K = 1,000; 1M = 1,000,000.",
   "directory.notesUnavailable": "This Host does not currently offer subagent notes. Drafts are kept on this page."
 };
@@ -352,292 +352,6 @@ var SUBAGENT_CSS = `
 }
 `;
 
-// client-src/backup.mjs
-var React2 = require("react");
-var h2 = React2.createElement;
-var BACKUP_CSS = `
-.mvp_backup{min-width:0;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.55}
-.mvp_backup summary{cursor:pointer;font-weight:500;width:fit-content;max-width:100%}
-.mvp_backup :focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
-.mvp_backup p{margin:6px 0;color:var(--dsw-alias-label-secondary)}
-.mvp_backupActions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
-.mvp_backupActions .mvp_select{flex:1 1 175px;min-width:0;max-width:100%;text-overflow:ellipsis}
-.mvp_backupResult{border-top:1px solid var(--dsw-alias-border-l2);padding-top:8px;margin-top:8px}
-.mvp_backupResult ul{padding:0;list-style:none;max-height:210px;overflow:auto;margin:6px 0}
-.mvp_backupResult li{padding:5px 0;border-top:1px solid var(--dsw-alias-border-l2);white-space:pre-wrap}
-.mvp_backupResult code{display:block;white-space:pre-wrap;font-size:11px;color:var(--dsw-alias-label-secondary)}
-.mvp_backup [role=alert]{color:var(--dsw-alias-state-warn-primary);margin-top:6px}
-.mvp_backup [role=status]:not(:empty){margin-top:6px}
-`;
-var endpoint = API + "/backups";
-var limit = 4 * 1024 * 1024;
-async function request(body, signal) {
-  const response = await fetch(endpoint, {
-    method: body ? "POST" : "GET",
-    credentials: "same-origin",
-    cache: "no-store",
-    signal,
-    ...body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}
-  });
-  const data = await response.json();
-  if (!response.ok || !data?.ok) throw new Error(data?.error?.code ?? "backup/unavailable");
-  return data.value;
-}
-function reason(code, tr) {
-  switch (code) {
-    case "provider":
-      return tr("非可写自定义提供商，或当前未注册", "Not a writable custom provider or not registered");
-    case "missing":
-      return tr("清单行无可迁移配置", "Inventory only; no configuration to migrate");
-    case "unsafe":
-      return tr("配置含表达式或来源不明确", "Expression or unverified configuration");
-    case "default":
-      return tr("与当前默认推理档位冲突", "Conflicts with the default reasoning level");
-    case "visibility":
-      return tr("显隐偏好未确认", "Visibility not confirmed");
-    case "manual":
-      return tr("本地标注未确认", "Manual labels not confirmed");
-    case "conflict":
-      return tr("配置发生变化", "Configuration changed");
-    default:
-      return tr("写入或回读未确认，请刷新核对", "Write unconfirmed; refresh and check");
-  }
-}
-function errorText(code, tr) {
-  switch (code) {
-    case "backup/limit":
-      return tr("备份上限为 4 MiB、10,000 个模型。", "Backups are limited to 4 MiB and 10,000 models.");
-    case "backup/version":
-      return tr("请使用本面板生成的 v1 备份 CSV，普通模型报表不能恢复。", "Use a v1 backup CSV from this panel, not the model report.");
-    case "backup/duplicate":
-      return tr("备份含重复的提供商与模型组合。", "Duplicate provider/model pair in backup.");
-    case "backup/file":
-    case "backup/name":
-      return tr("找不到该备份，或文件已变更。请刷新。", "Backup missing or changed. Refresh the list.");
-    case "backup/config":
-    case "backup/csv":
-    case "backup/preferences":
-    case "backup/manual":
-      return tr("CSV 格式或字段无效。请检查备份内容与 UTF-8 编码。", "Invalid CSV or fields. Check the backup and UTF-8 encoding.");
-    case "backup/safety":
-      return tr("无法创建恢复前的备份，未写入。", "Could not save the pre-restore backup. No changes made.");
-    case "backup/stale":
-    case "backup/busy":
-      return tr("预览已过期、正在恢复或配置已变化。请重新预览。", "Preview expired, busy or settings changed. Preview again.");
-    case "backup/open":
-      return tr("无法打开主机备份目录。", "Cannot open the backup folder on the host.");
-    default:
-      return tr("操作未确认。请检查主机连接与备份目录，刷新后再试。", "Operation unconfirmed. Check the host and backup folder, then refresh.");
-  }
-}
-function routeLabel(row) {
-  return h2("bdi", null, row.provider, " · ", row.model);
-}
-function problems(rows, tr) {
-  if (!rows?.length) return null;
-  return h2(
-    "details",
-    null,
-    h2("summary", null, tr("查看原因", "View reasons") + ` (${rows.length})`),
-    h2("ul", { tabIndex: 0 }, rows.map((row, i) => h2("li", { key: i }, routeLabel(row), " — ", reason(row.code, tr))))
-  );
-}
-function diff(label2, before, after, tr) {
-  const show = (value) => value == null ? tr("无", "None") : JSON.stringify(value);
-  return h2("code", null, label2, ": ", show(before), " → ", show(after));
-}
-function describe(file, tr) {
-  const stamp = file.timestamp.replace(/^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-\d{3}$/, "$1-$2-$3 $4:$5:$6");
-  return `${stamp} · ${file.count} ${tr("个模型", "models")}${file.automatic ? tr(" · 恢复前", " · pre-restore") : ""}`;
-}
-function BackupPanel({ t, onRestored }) {
-  const zh = /[\u3400-\u9fff]/u.test(t("export.models"));
-  const tr = (cn, en) => zh ? cn : en;
-  const [files, setFiles] = React2.useState([]);
-  const [choice, setChoice] = React2.useState("");
-  const [busy, setBusy] = React2.useState(false);
-  const [error, setError] = React2.useState("");
-  const [message, setMessage] = React2.useState("");
-  const [preview, setPreview] = React2.useState(null);
-  const [result, setResult] = React2.useState(null);
-  const [page, setPage] = React2.useState(0);
-  const upload = React2.useRef(null);
-  const lock = React2.useRef(null);
-  React2.useEffect(() => () => lock.current?.abort(), []);
-  const reset = () => {
-    setPreview(null);
-    setResult(null);
-    setError("");
-    setMessage("");
-    setPage(0);
-  };
-  async function run(job) {
-    if (lock.current) return;
-    const controller = new AbortController();
-    lock.current = controller;
-    const timer2 = setTimeout(() => controller.abort(), 12e4);
-    setBusy(true);
-    setError("");
-    setMessage("");
-    try {
-      await job(controller.signal);
-    } catch (e) {
-      setError(errorText(e?.message, tr));
-    } finally {
-      clearTimeout(timer2);
-      lock.current = null;
-      setBusy(false);
-    }
-  }
-  const refresh = () => run(async (signal) => {
-    const list = (await request(null, signal)).files;
-    setFiles(list);
-    setChoice((prev) => list.some((file) => file.name === prev) ? prev : list[0]?.name ?? "");
-  });
-  const selectFile = (file) => {
-    setFiles((prev) => [file, ...prev.filter((f) => f.name !== file.name)].slice(0, 250));
-    setChoice(file.name);
-  };
-  const create = () => run(async (signal) => {
-    reset();
-    const data = await request({ action: "create" }, signal);
-    selectFile(data.file);
-    setMessage(tr(
-      `已备份 ${data.file.count} 个模型，其中 ${data.configured} 个含配置。跳过 ${data.skipped} 项。`,
-      `Saved ${data.file.count} models, ${data.configured} configured. Skipped ${data.skipped}.`
-    ));
-  });
-  const open = () => run(async (signal) => {
-    await request({ action: "open" }, signal);
-    setMessage(tr("已请求在主机打开目录。", "Requested folder on the host."));
-  });
-  const inspect = (file) => run(async (signal) => {
-    reset();
-    if (file && file.size > limit) throw new Error("backup/limit");
-    const source = file ? { csv: await file.text() } : { name: choice };
-    const data = await request({ action: "preview", ...source }, signal);
-    setPreview({ ...data, label: file?.name ?? choice });
-  });
-  const restore = () => run(async (signal) => {
-    const token = preview.token;
-    setPreview(null);
-    const data = await request({ action: "restore", token, confirm: true }, signal);
-    setResult(data);
-    selectFile(data.safety);
-    try {
-      await onRestored?.(data);
-    } catch {
-      setError(tr("恢复已返回结果，请手动刷新目录。", "Restore finished; refresh the catalog manually."));
-    }
-  });
-  const button2 = (label2, onClick, disabled = false, primary = false) => h2("button", {
-    type: "button",
-    disabled: busy || disabled,
-    className: "mvp_button" + (primary ? " mvp_button--primary" : ""),
-    onClick
-  }, label2);
-  const counts = preview?.totals;
-  const offset = page * 30;
-  return h2(
-    "details",
-    { className: "mvp_card mvp_backup", onToggle: (event) => {
-      if (event.target === event.currentTarget && event.currentTarget.open && !preview) refresh();
-    } },
-    h2("summary", null, tr("CSV 备份与迁移", "CSV backup & migration")),
-    h2("p", null, tr(
-      "备份模型清单、自定义提供商的输入、上下文、推理映射、本地标注和显隐。不含密钥或地址。仅支持此处生成的 CSV。",
-      "Back up inventory, custom-provider input, context, reasoning maps, labels and visibility. No keys or URLs. Only CSVs made here can be restored."
-    )),
-    h2(
-      "div",
-      { className: "mvp_backupActions" },
-      button2(tr("创建备份", "Back up"), create),
-      button2(tr("打开主机目录", "Open host folder"), open),
-      button2(tr("上传 CSV 预览", "Preview upload"), () => upload.current?.click()),
-      h2("input", { type: "file", accept: ".csv,text/csv", hidden: true, ref: upload, disabled: busy, onChange: (event) => {
-        const file = event.target.files?.[0];
-        event.target.value = "";
-        if (file) inspect(file);
-      } })
-    ),
-    h2(
-      "div",
-      { className: "mvp_backupActions" },
-      h2(
-        "select",
-        {
-          className: "mvp_select",
-          value: choice,
-          disabled: busy || !files.length,
-          "aria-label": tr("已存备份", "Saved backups"),
-          title: choice,
-          onChange: (event) => {
-            reset();
-            setChoice(event.target.value);
-          }
-        },
-        files.length ? files.map((f) => h2("option", { value: f.name, key: f.name }, describe(f, tr))) : h2("option", { value: "" }, tr("暂无备份", "No backups yet"))
-      ),
-      button2(tr("刷新", "Refresh"), refresh),
-      choice && !busy ? h2("a", { className: "mvp_button", href: endpoint + "?download=" + encodeURIComponent(choice), download: choice }, tr("下载", "Download")) : null,
-      button2(tr("预览恢复", "Preview restore"), () => inspect(), !choice)
-    ),
-    h2("div", { role: "status" }, busy ? tr("处理中…", "Working…") : message),
-    error ? h2("div", { role: "alert" }, error) : null,
-    preview ? h2(
-      "div",
-      { className: "mvp_backupResult" },
-      h2("strong", null, tr("变更预览：", "Preview: "), preview.label),
-      h2("p", { role: "status" }, tr(
-        `新增 ${counts.add} · 修改 ${counts.update} · 标注 ${counts.manual} · 显隐 ${counts.visibility} · 不变 ${counts.unchanged} · 跳过 ${preview.skipped.length}`,
-        `Add ${counts.add} · Update ${counts.update} · Labels ${counts.manual} · Visibility ${counts.visibility} · Unchanged ${counts.unchanged} · Skipped ${preview.skipped.length}`
-      )),
-      problems(preview.skipped, tr),
-      preview.token ? h2(
-        React2.Fragment,
-        null,
-        h2("ul", { key: page, tabIndex: 0 }, preview.changes.slice(offset, offset + 30).map((row, i) => h2(
-          "li",
-          { key: i },
-          row.add ? tr("新增 ", "Add ") : "",
-          routeLabel(row),
-          row.after !== void 0 ? diff(tr("配置", "Config"), row.before, row.after, tr) : null,
-          row.manualAfter !== void 0 ? diff(tr("标注", "Labels"), row.manualBefore, row.manualAfter, tr) : null,
-          row.hidden !== void 0 ? h2("code", null, row.hidden ? tr("隐藏", "Hide") : tr("显示", "Show")) : null
-        ))),
-        preview.changes.length > 30 ? h2(
-          "div",
-          { className: "mvp_backupActions" },
-          button2(tr("上一页", "Previous"), () => setPage(page - 1), page === 0),
-          `${page + 1} / ${Math.ceil(preview.changes.length / 30)}`,
-          button2(tr("下一页", "Next"), () => setPage(page + 1), offset + 30 >= preview.changes.length)
-        ) : null,
-        h2("p", null, tr(
-          "仅按完全相同的提供商和模型 ID 恢复。可能清除已列出的配置或标注；不删除模型，不新建提供商。写入前自动备份。",
-          "Matches exact provider and model IDs. Listed fields or labels may be cleared. No models deleted or providers created. A backup is saved first."
-        ))
-      ) : null,
-      h2(
-        "div",
-        { className: "mvp_backupActions" },
-        preview.token ? button2(tr("确认恢复", "Confirm restore"), restore, false, true) : null,
-        button2(tr("关闭预览", "Close preview"), reset)
-      )
-    ) : null,
-    result ? h2(
-      "div",
-      { className: "mvp_backupResult" },
-      h2("strong", { role: result.failures.length ? "alert" : "status" }, tr(
-        `已确认 ${result.applied} · 未完全确认 ${result.failures.length} · 跳过 ${result.skipped}`,
-        `Confirmed ${result.applied} · Incomplete ${result.failures.length} · Skipped ${result.skipped}`
-      )),
-      h2("p", null, tr("恢复前备份：", "Pre-restore backup: "), result.safety.name),
-      problems(result.failures, tr),
-      result.refreshFailed ? h2("p", null, tr("请手动刷新目录。", "Please refresh the catalog.")) : null
-    ) : null
-  );
-}
-
 // client-src/component-icon.png
 var component_icon_default = "data:image/png;base64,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";
 
@@ -657,7 +371,27 @@ var DICT = {
     "commandMode.saveFailed": "未能确认保存结果，请重新读取后核对。",
     "commandMode.unconfirmed": "连接已切换，之前的保存结果未确认。",
     "commandMode.retry": "重新读取",
-    "page.providers": "提供商管理",
+    "page.providers": "提供商",
+    "sync.provider": "提供商",
+    "sync.scope": "要同步的提供商",
+    "sync.every": "全部可同步（{count}）",
+    "sync.all": "同步全部",
+    "sync.one": "同步模型",
+    "sync.hint": "按提供商完整列表新增和移除模型，不受下方筛选影响。",
+    "sync.missing": "该提供商已不可用，请重新选择。",
+    "sync.empty": "暂无支持同步的自定义提供商。",
+    "sync.busy": "同步中…",
+    "sync.draft": "请先保存或取消当前模型编辑。",
+    "sync.wait": "请等待当前操作完成。",
+    "sync.unavailable": "当前无法读取可同步的提供商，请刷新目录。",
+    "sync.confirmTitle": "同步以下 {count} 个提供商？",
+    "sync.confirmBody": "将按每家提供商的完整列表新增模型，并移除上游不再提供的模型。此操作不受目录筛选影响。",
+    "sync.confirmAction": "确认同步全部",
+    "sync.changed": "提供商列表已变化，请取消并重新核对。",
+    "sync.progress": "正在同步 {name}（{index}/{total}）",
+    "sync.done": "已同步 {success}/{total} 个提供商 · 新增 {added} · 移除 {removed}",
+    "sync.failed": "未能确认同步，请核对后重试：{names}",
+    "sync.refreshFailed": "目录未能刷新，请手动刷新。",
     "page.sections": "模型设置分区",
     "page.diagnosticsTitle": "诊断",
     "page.clearFilters": "清除筛选",
@@ -666,7 +400,7 @@ var DICT = {
     "page.collapseMatches": "折叠匹配组",
     "page.listHelp": "显示帮助",
     "page.listHint": "隐藏只影响聊天菜单，不会停用模型或提供商；当前会话已经选中的模型仍保留，切换后才从菜单隐藏。",
-    "page.filterHint": "搜索或筛选会临时展开命中分组。组标题显示匹配数和其中可见数；批量操作只更改确认清单里的模型。",
+    "page.filterHint": "筛选不改变折叠状态。分组显示匹配项中的可见数和隐藏数；批量操作只更改确认清单里的模型。",
     "page.confirmEnable": "在菜单显示 {count} 个模型？",
     "page.confirmDisable": "隐藏 {count} 个模型？",
     "page.confirmScope": "范围：{scope}。只更改下列 {count} 个模型在聊天列表中的可见性，不切换当前会话。",
@@ -680,8 +414,8 @@ var DICT = {
     "page.visibilityFailed": "可见性未保存。配置可能已更改或只读，请核对最新状态后重试。",
     "page.visibilityReadOnly": "模型可见性只读：当前没有可安全更新的配置版本。",
     "page.dismissReceipt": "收起回执",
-    "group.count": "菜单可见 {enabled} / {total}",
-    "group.matchCount": "匹配 {matches} / {total} · 其中可见 {enabled}",
+    "group.count": "共 {total} · 可见 {enabled} · 隐藏 {hidden}",
+    "group.matchCount": "匹配 {matches} / {total} · 可见 {enabled} · 隐藏 {hidden}",
     "row.visibilityNamed": "在聊天列表显示 {provider} 的 {name}",
     "row.facts": "能力来源",
     "row.factsNamed": "查看 {name} 的能力来源",
@@ -728,13 +462,13 @@ var DICT = {
     "page.filterEmpty": "当前筛选下没有模型。",
     "page.error": "模型列表加载失败：{message}",
     "page.saveFailed": "保存失败，请重试。",
-    "page.refresh": "刷新",
+    "page.refresh": "刷新目录",
     "page.refreshing": "刷新中…",
     "page.refreshTitle": "重新读取适配器与中转站的能力，跳过 TTL；可复用正在进行的探测。",
     "page.reload": "重新获取能力",
     "page.reloading": "正在获取…",
     "page.reloadTitle": "清空本插件的能力缓存和正在进行的读取，重新询问适配器与所有中转站；不会改动任何模型开关。适配器没有公布的思考强度仍不会凭空出现。",
-    "page.reloadUnavailable": "Host 半不支持强制重新获取；重启 DSH 后可用。",
+    "page.reloadUnavailable": "当前 DSH 不支持强制重新获取能力。",
     "page.collapseGroups": "折叠全部",
     "page.expandGroups": "展开全部",
     "page.collapseGroupsTitle": "只保留分组标题，方便跳到其他分组",
@@ -751,7 +485,7 @@ var DICT = {
     "page.learnedNote": "学习快照 {models} 条（{date}）",
     "export.preparing": "正在准备模型 CSV…",
     "export.failed": "CSV 下载失败：{message}",
-    "export.models": "导出报表 CSV",
+    "export.models": "导出模型 CSV",
     "export.modelsTitle": "下载全部提供商模型的可见性与能力表",
     "checker.title": "能力校验",
     "checker.sourceMode": "校验来源",
@@ -911,11 +645,11 @@ var DICT = {
     "page.visibility.all": "不限可见性",
     "page.visibility.enabled": "菜单可见",
     "page.visibility.disabled": "菜单隐藏",
-    "group.showAll": "本组显示 {count} 个",
+    "group.showAll": "显示已隐藏的 {count} 项",
     "group.enabledCount": "全组菜单可见 / 模型总数",
-    "group.hideAll": "本组隐藏 {count} 个",
-    "group.showFiltered": "显示匹配的 {count} 个",
-    "group.hideFiltered": "隐藏匹配的 {count} 个",
+    "group.hideAll": "隐藏可见的 {count} 项",
+    "group.showFiltered": "显示匹配项（{count}）",
+    "group.hideFiltered": "隐藏匹配项（{count}）",
     "group.collapseNamed": "折叠 {name} 分组",
     "group.expandNamed": "展开 {name} 分组",
     "group.draftPending": "有未保存的编辑",
@@ -1077,7 +811,27 @@ var DICT = {
     "commandMode.saveFailed": "Could not confirm the save. Reload and check the setting.",
     "commandMode.unconfirmed": "The connection changed before the save was confirmed.",
     "commandMode.retry": "Reload",
-    "page.providers": "Model providers",
+    "page.providers": "Providers",
+    "sync.provider": "Provider",
+    "sync.scope": "Providers to sync",
+    "sync.every": "All eligible ({count})",
+    "sync.all": "Sync all",
+    "sync.one": "Sync models",
+    "sync.hint": "Adds and removes models using the full provider list, regardless of filters.",
+    "sync.missing": "Provider unavailable. Select another provider.",
+    "sync.empty": "No eligible custom providers.",
+    "sync.busy": "Syncing…",
+    "sync.draft": "Save or cancel your model edits first.",
+    "sync.wait": "Wait for the current operation to finish.",
+    "sync.unavailable": "Could not load eligible providers. Refresh the directory.",
+    "sync.confirmTitle": "Sync these {count} providers?",
+    "sync.confirmBody": "This adds new models and removes models no longer on each provider’s full list. Directory filters do not apply.",
+    "sync.confirmAction": "Confirm sync",
+    "sync.changed": "The provider list changed. Cancel and review the list again.",
+    "sync.progress": "Syncing {name} ({index}/{total})",
+    "sync.done": "Synced {success}/{total} providers · Added {added} · Removed {removed}",
+    "sync.failed": "Could not confirm sync. Check and retry: {names}",
+    "sync.refreshFailed": "Could not refresh the directory. Refresh it manually.",
     "page.sections": "Model settings sections",
     "page.diagnosticsTitle": "Diagnostics",
     "page.clearFilters": "Clear filters",
@@ -1086,7 +840,7 @@ var DICT = {
     "page.collapseMatches": "Collapse matching groups",
     "page.listHelp": "Visibility help",
     "page.listHint": "Hiding affects the chat picker only. It does not disable the model or provider. The active session keeps its selection; the hidden model leaves the picker after you switch.",
-    "page.filterHint": "Searching or filtering temporarily expands matching groups. Group headers show matches and how many are shown. Bulk changes apply only to the confirmation list.",
+    "page.filterHint": "Filters preserve folded groups. Headers count visible and hidden matches. Bulk changes apply only to the confirmation list.",
     "page.confirmEnable": "Show {count} models in the picker?",
     "page.confirmDisable": "Hide {count} models?",
     "page.confirmScope": "Scope: {scope}. Only the {count} models listed below change visibility in the chat picker. The current session stays on its model.",
@@ -1100,8 +854,8 @@ var DICT = {
     "page.visibilityFailed": "Visibility was not saved. The settings may have changed or become read-only. Review the latest state and try again.",
     "page.visibilityReadOnly": "Model visibility is read-only: no safely writable settings revision is available.",
     "page.dismissReceipt": "Dismiss receipt",
-    "group.count": "Shown {enabled} / {total}",
-    "group.matchCount": "{matches} / {total} match · {enabled} shown",
+    "group.count": "{total} total · {enabled} visible · {hidden} hidden",
+    "group.matchCount": "{matches} / {total} match · {enabled} visible · {hidden} hidden",
     "row.visibilityNamed": "Show {name} from {provider} in the chat picker",
     "row.facts": "Sources",
     "row.factsNamed": "Show capability sources for {name}",
@@ -1148,7 +902,7 @@ var DICT = {
     "page.filterEmpty": "No models match this filter.",
     "page.error": "Could not load the model list: {message}",
     "page.saveFailed": "Could not save this change. Try again.",
-    "page.refresh": "Refresh",
+    "page.refresh": "Refresh directory",
     "page.refreshing": "Refreshing…",
     "page.refreshTitle": "Read adapter and relay capabilities again, skipping cache TTLs; may join an ongoing probe.",
     "page.reload": "Re-fetch capabilities",
@@ -1171,7 +925,7 @@ var DICT = {
     "page.learnedNote": "Learned {models} facts ({date})",
     "export.preparing": "Preparing the models CSV…",
     "export.failed": "CSV download failed: {message}",
-    "export.models": "Export report CSV",
+    "export.models": "Export models CSV",
     "export.modelsTitle": "Download visibility and capability table of every provider model",
     "checker.title": "Capability verification",
     "checker.sourceMode": "Verification source",
@@ -1331,9 +1085,9 @@ var DICT = {
     "page.visibility.all": "Any visibility",
     "page.visibility.enabled": "Shown in picker",
     "page.visibility.disabled": "Hidden in picker",
-    "group.showAll": "Show {count} in group",
+    "group.showAll": "Show {count} hidden",
     "group.enabledCount": "Shown in picker / total in this group",
-    "group.hideAll": "Hide {count} in group",
+    "group.hideAll": "Hide {count} visible",
     "group.showFiltered": "Show {count} matches",
     "group.hideFiltered": "Hide {count} matches",
     "group.collapseNamed": "Collapse the {name} group",
@@ -1487,42 +1241,27 @@ var DICT = {
 
 // client-src/feature-strings.mjs
 var FEATURE_EN = {
-  "features.sections": "Model tool categories",
   "features.title": "Feature modules",
-  "features.intro": "Download and install the guide here. Reload the plugin after enabling or disabling optional modules.",
-  "features.group.core": "Core",
-  "features.group.models": "Model services",
-  "features.group.verification": "Capability checks",
-  "features.group.agent-tools": "Agent tools",
-  "features.group.operations": "Data management",
-  "features.source.bundled": "Bundled",
-  "features.source.official": "DSH official",
-  "features.source.github": "GitHub download",
-  "features.source.other": "Other",
+  "features.group.models": "Models and checks",
+  "features.group.agent-tools": "Agents and commands",
   "features.name.model-catalog": "Model catalog",
   "features.name.capability-verifier": "Capability checks",
   "features.name.bulk-efforts": "Bulk reasoning settings",
-  "features.name.backup": "Backup and restore",
   "features.name.subagent-descriptions": "Subagent model descriptions",
   "features.name.command-mode": "Command mode",
   "features.name.official-auxiliary-model": "Default auxiliary model",
   "features.name.response-compat": "Response compatibility",
   "features.guide": "Capability check guide",
   "features.guide.locale": "en",
-  "features.guide.note": "Download read-only reference cards from GitHub to interpret image, tool and reasoning checks.",
-  "features.installed": "Installed",
+  "features.guide.note": "Download a guide from GitHub to interpret check results.",
+  "features.installed": "Guide installed.",
   "features.install": "Download and install",
   "features.uninstall": "Remove",
   "features.required": "Required",
   "features.independent": "Separate plugin",
-  "features.enabled": "Enabled",
-  "features.disabled": "Disabled",
   "features.pendingEnable": "Enabled after reload",
   "features.pendingDisable": "Disabled after reload",
-  "features.enable": "Enable",
-  "features.disable": "Disable",
-  "features.pending": "Some changes are pending. Reload the plugin to apply them.",
-  "features.restart": "Pending reload",
+  "features.pending": "Reload the plugin to apply module changes.",
   "features.retry": "Retry",
   "features.loading": "Loading module settings…",
   "features.saving": "Saving settings…",
@@ -1531,48 +1270,33 @@ var FEATURE_EN = {
   "features.saveError": "Settings were not saved. Try again.",
   "features.downloadError": "Could not download or verify the guide. Check your connection or try again later.",
   "features.readOnly": "Settings are unavailable. Modules are read-only.",
-  "features.cascade": "Disabling capability checks also disables bulk reasoning settings.",
-  "features.requires": "Enabling this also enables capability checks.",
+  "features.cascade": "Turning this off also disables bulk reasoning settings.",
+  "features.requires": "Turning this on also enables capability checks.",
   "features.removed": "Guide removed.",
   "features.saved": "Settings saved."
 };
 var FEATURE_ZH = {
-  "features.sections": "模型工具分类",
   "features.title": "功能模块",
-  "features.intro": "可在这里下载、安装或移除校验指南。启用或停用可选模块后，请重新加载插件。",
-  "features.group.core": "基础功能",
-  "features.group.models": "模型服务",
-  "features.group.verification": "模型能力校验",
-  "features.group.agent-tools": "代理工具",
-  "features.group.operations": "数据管理",
-  "features.source.bundled": "插件内置",
-  "features.source.official": "DSH 官方",
-  "features.source.github": "GitHub 按需下载",
-  "features.source.other": "其他来源",
+  "features.group.models": "模型与校验",
+  "features.group.agent-tools": "代理与命令",
   "features.name.model-catalog": "模型目录",
   "features.name.capability-verifier": "能力校验",
   "features.name.bulk-efforts": "批量设置推理档位",
-  "features.name.backup": "备份与恢复",
   "features.name.subagent-descriptions": "子代理模型说明",
   "features.name.command-mode": "命令模式",
   "features.name.official-auxiliary-model": "默认辅助模型",
   "features.name.response-compat": "响应兼容",
   "features.guide": "能力校验指南",
   "features.guide.locale": "zh",
-  "features.guide.note": "从 GitHub 下载只读参考卡，帮助判断图片、工具和推理能力的校验结果。",
-  "features.installed": "已安装",
+  "features.guide.note": "从 GitHub 下载，帮助解读校验结果。",
+  "features.installed": "指南已安装。",
   "features.install": "下载并安装",
   "features.uninstall": "移除",
   "features.required": "必需",
   "features.independent": "独立入口",
-  "features.enabled": "已启用",
-  "features.disabled": "已停用",
   "features.pendingEnable": "重载后启用",
   "features.pendingDisable": "重载后停用",
-  "features.enable": "启用",
-  "features.disable": "停用",
-  "features.pending": "有待生效的更改，请重新加载插件。",
-  "features.restart": "待重载",
+  "features.pending": "重新加载插件后，模块更改生效。",
   "features.retry": "重试",
   "features.loading": "正在读取模块设置…",
   "features.saving": "正在保存设置…",
@@ -1581,8 +1305,8 @@ var FEATURE_ZH = {
   "features.saveError": "设置未保存，请重试。",
   "features.downloadError": "未能下载或验证指南。请检查网络或稍后重试。",
   "features.readOnly": "设置文件不可用，当前仅可查看。",
-  "features.cascade": "停用能力校验也会停用批量设置推理档位。",
-  "features.requires": "启用此项会同时启用能力校验。",
+  "features.cascade": "关闭后将无法批量设置推理档位。",
+  "features.requires": "打开此项会同时启用能力校验。",
   "features.removed": "指南已移除。",
   "features.saved": "设置已保存。"
 };
@@ -1924,15 +1648,13 @@ var MODELS_CSS = `
     display: none;
   }
   /* Keep the original React controls, including the save, retry and menu state. */
-  :scope:not(:has(.mvp_toolsNav[data-mvp-tool-view="tools"])) > :is(${AUXILIARY_CARD}, ${auxiliaryError}) {
+  :scope:not(:has(.mvp_modelNav[data-mvp-model-view="tools"])) > :is(${AUXILIARY_CARD}, ${auxiliaryError}) {
     display: none;
   }
   :scope:has(> [data-slot="settings.models.footer"] .mvp_modelNav[data-mvp-model-view="tools"]) {
     row-gap: var(--mvp-tools-gap);
     & > [data-slot="settings.models.footer"] .mvp_modelNav { margin-block-start: calc(24px - var(--mvp-tools-gap)); }
     & > [data-slot="settings.models.footer"] .mvp_page { margin-block-start: 0; }
-  }
-  :scope:has(> [data-slot="settings.models.footer"] .mvp_toolsNav[data-mvp-tool-view="tools"]) {
     /* The shared picker relies on the section’s own read-only notice. */
     & > div:first-child:has(> h2) + p:not([role]),
     & > ${auxiliaryError} { display: block; }
@@ -1961,45 +1683,20 @@ var MODELS_CSS = `
   }
   :scope > [data-slot="settings.models.footer"] .mvp_modelNav {
     order: -1;
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    container: mvp-nav / inline-size;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
     padding: 4px;
     background: var(--dsw-alias-settings-card-fill);
     border: 1px solid var(--dsw-alias-settings-card-stroke);
     border-radius: var(--dsw-radius-sm, 8px);
   }
-  /* Both navigation rows precede the native picker; DOM order keeps the main row first. */
-  :scope > [data-slot="settings.models.footer"] .mvp_toolsNav {
-    order: -1;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    border-block-end: 1px solid var(--dsw-alias-border-l1);
-  }
-  .mvp_toolsNav > button {
-    min-block-size: 32px;
-    padding: 5px 8px;
-    border: 0;
-    border-block-end: 2px solid transparent;
-    background: transparent;
-    color: var(--dsw-alias-label-secondary);
-    font: inherit;
-    font-size: 12px;
-    overflow-wrap: anywhere;
-    cursor: pointer;
-  }
-  .mvp_toolsNav > button:hover { background: var(--dsw-alias-bg-layer-2); }
-  .mvp_toolsNav > button[aria-pressed="true"] {
-    border-block-end-color: var(--mvp-we-accent, var(--dsw-alias-brand-primary));
-    color: var(--dsw-alias-label-primary);
-    font-weight: 600;
-  }
-  .mvp_toolsNav > button:focus-visible {
-    outline: 2px solid var(--dsw-alias-brand-primary);
-    outline-offset: -2px;
+  @container mvp-nav (max-width: 460px) {
+    .mvp_modelNav > button { grid-column: span 2; }
   }
   .mvp_modelNav > button {
-    flex: 1 1 auto;
+    overflow-wrap: anywhere;
     min-inline-size: 0;
     min-block-size: 30px;
     padding: 4px 10px;
@@ -2039,7 +1736,8 @@ var CSS = `
 .mvp_featureGroups{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));margin-block-start:10px}
 .mvp_featureGroup{min-inline-size:0;border-block-start:1px solid var(--dsw-alias-border-l1);padding-block-start:8px;font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 .mvp_featureHeading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
-.mvp_features > .mvp_featureGroup{margin-block-start:10px}
+.mvp_toolGroup{display:grid;gap:6px;min-inline-size:0;grid-template-columns:minmax(0,1fr)}
+.mvp_toolHeading{margin:4px 0 0;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}
 .mvp_featureRow .mvp_button{max-inline-size:100%;height:auto;min-height:26px;white-space:normal;overflow-wrap:anywhere}
 .mvp_featureGroup ul{margin:0;padding:0;list-style:none}
 .mvp_featureRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding-block:5px;font-size:12px;overflow-wrap:anywhere}
@@ -2096,6 +1794,17 @@ var CSS = `
 
 /* --------------------------------------------------------------- filters */
 .mvp_filters{flex:none;align-items:center;gap:8px 16px;border-bottom:1px solid var(--dsw-alias-border-l1);padding:8px 0 10px;display:flex;flex-wrap:wrap}
+.mvp_providerToolbar{display:grid;grid-template-columns:minmax(0,1fr);flex:1 1 100%;gap:5px;min-inline-size:0}
+.mvp_syncControls,.mvp_syncControls label,.mvp_syncFeedback{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-inline-size:0;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px}
+.mvp_syncControls label{flex-wrap:nowrap;white-space:nowrap;max-inline-size:100%}
+.mvp_syncControls select{inline-size:clamp(132px,30cqi,230px);font-size:12px;text-overflow:ellipsis}
+.mvp_syncControls select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+.mvp_syncControls .mvp_button{height:28px}
+.mvp_syncHint{flex:1 1 175px;font-size:11px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.mvp_syncFeedback{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mvp_syncFeedback[role=alert]{color:var(--dsw-alias-state-warn-primary)}
+.mvp_syncFeedback progress{inline-size:82px;block-size:5px;accent-color:var(--dsw-alias-brand-primary)}
+.mvp_syncFeedback button{margin-inline-start:auto}
 .mvp_filterFields{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-inline-size:0}
 .mvp_searchInput,.mvp_contextSelect{box-sizing:border-box;min-width:0;max-width:100%;height:28px;color:var(--dsw-alias-label-primary);background:var(--mvp-inset-fill);border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);padding:0 8px;font-family:inherit;font-size:12px}
 .mvp_searchInput{flex:1 1 160px}
@@ -2132,7 +1841,10 @@ var CSS = `
 /* ---------------------------------------------------------------- groups */
 .mvp_groups{flex:none;flex-direction:column;display:flex}
 .mvp_group{flex:none;flex-direction:column;display:flex}
-.mvp_groupHead{justify-content:space-between;align-items:center;gap:12px;border-bottom:.5px solid var(--dsw-alias-border-l2);padding:10px 0 6px;display:flex}
+.mvp_groupHead{justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 12px;border-bottom:.5px solid var(--dsw-alias-border-l2);padding:10px 0 6px;display:flex}
+.mvp_groupActions{display:flex;gap:2px 6px;flex-wrap:wrap;max-inline-size:100%;margin-inline-start:auto}
+.mvp_groupActions .mvp_button{font-size:11px;padding-inline:6px}
+.mvp_directory .mvp_groupTitle{flex-basis:min(205px,100%)}
 .mvp_groupTitle{flex:1;min-width:0;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;background:0 0;border:0;align-items:baseline;column-gap:8px;row-gap:2px;padding:0;font-family:inherit;font-size:13px;font-weight:500;line-height:20px;display:flex;flex-wrap:wrap}
 .mvp_groupTitle:hover .mvp_groupName{color:var(--dsw-alias-brand-primary)}
 .mvp_groupTitle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;border-radius:4px}
@@ -2485,7 +2197,6 @@ var WALLPAPER_MODELS_CSS = `
   }
 
   .mvp_modelNav > button {
-    flex: 1 1 0;
     padding-inline: 8px;
     border-radius: 7px;
     overflow-wrap: anywhere;
@@ -2896,7 +2607,7 @@ function hiddenIndex(list) {
 }
 
 // client-src/feature-groups.mjs
-var FEATURE_GROUPS = Object.freeze(["core", "models", "verification", "agent-tools", "operations"]);
+var FEATURE_GROUPS = Object.freeze(["models", "agent-tools"]);
 function normalizeFeatureManifest(value) {
   const rows = Array.isArray(value?.features) ? value.features : Array.isArray(value) ? value : [];
   const features = [];
@@ -2904,11 +2615,11 @@ function normalizeFeatureManifest(value) {
   for (const row of rows) {
     if (typeof row?.id !== "string") continue;
     const id2 = row.id.trim();
-    if (!id2 || seen.has(id2)) continue;
+    if (!id2 || id2 === "backup" || seen.has(id2)) continue;
     seen.add(id2);
     features.push({
       id: id2,
-      group: typeof row.group === "string" ? row.group : "core",
+      group: FEATURE_GROUPS.includes(row.group) ? row.group : "models",
       source: typeof row.source === "string" ? row.source : "bundled",
       version: typeof row.version === "string" ? row.version : null,
       enabled: row.enabled !== false,
@@ -2921,7 +2632,7 @@ function normalizeFeatureManifest(value) {
 }
 function groupFeatures(value) {
   const groups = new Map(FEATURE_GROUPS.map((id2) => [id2, []]));
-  for (const feature of normalizeFeatureManifest(value)) (groups.get(feature.group) ?? groups.get("core")).push(feature);
+  for (const feature of normalizeFeatureManifest(value)) groups.get(feature.group).push(feature);
   return groups;
 }
 
@@ -2965,7 +2676,7 @@ function bounded(controller, timeoutMs, operation) {
     signal.removeEventListener("abort", rejectAbort);
   });
 }
-async function request2(path, signal, payload) {
+async function request(path, signal, payload) {
   const response = await tracedFetch(API + path, {
     headers: payload === void 0 ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
     credentials: "same-origin",
@@ -3162,7 +2873,7 @@ function createVisibility(options) {
     initial,
     timeoutMs: options?.timeoutMs,
     cadence: (state) => state.status === "error" ? options?.retryMs ?? 5e3 : 0,
-    read: async (signal) => decode(await request2("/visibility", signal))
+    read: async (signal) => decode(await request("/visibility", signal))
   });
   return { ...store, async savePreferences(input, displayed = store.getSnapshot()) {
     const current = store.getSnapshot();
@@ -3170,7 +2881,7 @@ function createVisibility(options) {
     const preferences2 = checkedPreferences(input);
     const { instance, revision: expectedRevision } = current;
     try {
-      await store.mutate("preferences", (signal) => request2("/visibility", signal, { instance, expectedRevision, preferences: preferences2 }), (value) => {
+      await store.mutate("preferences", (signal) => request("/visibility", signal, { instance, expectedRevision, preferences: preferences2 }), (value) => {
         const next = decode(value);
         if (next.instance !== instance || next.revision < expectedRevision || !value.preferences || JSON.stringify(next.value.preferences) !== JSON.stringify(preferences2)) throw Error("Unconfirmed preference update.");
         return next;
@@ -3191,7 +2902,7 @@ function createVisibility(options) {
       ...typeof name === "string" ? { name } : {}
     }));
     try {
-      await store.mutate("save", (signal) => request2("/visibility", signal, { instance, expectedRevision, visible, routes: owned }), (value) => {
+      await store.mutate("save", (signal) => request("/visibility", signal, { instance, expectedRevision, visible, routes: owned }), (value) => {
         const next = decode(value);
         const index = hiddenIndex(next.value.hidden);
         if (next.instance !== instance || next.revision < expectedRevision || owned.some((r) => index.hasRoute(r.provider, r.model, r.kind, r.name) !== !visible)) {
@@ -3209,7 +2920,7 @@ function createVisibility(options) {
   } };
 }
 function createCatalog(ctx, options) {
-  const initial = { status: "idle", groups: [], failures: [], providers: [], learned: null, features: [], error: null, detailsError: null, source: null, generatedAt: 0 };
+  const initial = { status: "idle", groups: [], failures: [], providers: [], syncProviders: [], learned: null, features: [], error: null, detailsError: null, source: null, generatedAt: 0 };
   const timeoutMs = options?.timeoutMs ?? 9e4;
   const primaryBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.8));
   const store = mirror({
@@ -3243,13 +2954,14 @@ function createCatalog(ctx, options) {
       try {
         signal.throwIfAborted();
         const query = priority === 2 ? "?fresh=1&reload=1" : priority === 1 ? "?fresh=1" : "";
-        const value = await bounded(primary, primaryBudgetMs, (local) => request2("/models" + query, local));
+        const value = await bounded(primary, primaryBudgetMs, (local) => request("/models" + query, local));
         if (!Array.isArray(value.groups)) throw new Error("Malformed capability catalog.");
         return {
           groups: value.groups,
           failures: Array.isArray(value.failures) ? value.failures : [],
           providers: Array.isArray(value.providers) ? value.providers : [],
           learned: record(value.learned) ? value.learned : null,
+          syncProviders: Array.isArray(value.syncProviders) ? value.syncProviders.filter((p) => typeof p?.id === "string" && p.id && typeof p.name === "string") : [],
           features: normalizeFeatureManifest(value.features),
           source: "host",
           generatedAt: Number.isFinite(value.generatedAt) ? value.generatedAt : 0
@@ -3268,6 +2980,13 @@ function createCatalog(ctx, options) {
     ...store,
     refresh: () => store.load({ fresh: true }),
     reload: () => store.load({ reload: true }),
+    async syncProvider(provider, signal) {
+      const state = store.getSnapshot();
+      if (state.source !== "host" || !state.syncProviders.some((row) => row.id === provider)) throw new Error("Provider unavailable.");
+      const { added, removed, kept } = await store.mutate("sync-provider", (local) => request("/sync-provider", local, { provider }), null, null, signal);
+      if (![added, removed, kept].every((n) => Number.isSafeInteger(n) && n >= 0) || !(added || kept)) throw new Error("Malformed provider sync receipt.");
+      return { added, removed, kept };
+    },
     afterChange: ({ fresh = true } = {}) => store.load({ fresh, supersede: true })
   };
 }
@@ -3293,7 +3012,7 @@ function createOverrides(options) {
     timeoutMs: options?.timeoutMs,
     read: async (signal) => {
       try {
-        return readyState(await request2("/overrides", signal));
+        return readyState(await request("/overrides", signal));
       } catch (error) {
         if (error.status === 404) return unavailable;
         throw error;
@@ -3308,7 +3027,7 @@ function createOverrides(options) {
     }
     return store.mutate(
       payload.remove ? "remove" : "save",
-      (signal) => request2("/overrides", signal, { ...payload, expectedRevision }),
+      (signal) => request("/overrides", signal, { ...payload, expectedRevision }),
       (value) => value.localReadUnavailable === true && typeof value.provider?.written === "boolean" ? { ...state, status: "error", error: "overrides/read-after-save" } : readyState(value),
       (error) => error.status === 404 ? unavailable : { ...state, status: "error", error: failureText(error) }
     );
@@ -3353,7 +3072,7 @@ function createSubagentDescriptionsApi(options) {
     initial,
     timeoutMs: options?.timeoutMs,
     warnOnLost: (action) => action === "save",
-    read: async (signal) => decode(await request2(path, signal))
+    read: async (signal) => decode(await request(path, signal))
   });
   return { ...store, async save(patch, displayed) {
     const state = store.getSnapshot();
@@ -3378,7 +3097,7 @@ function createSubagentDescriptionsApi(options) {
     }
     const payload = { ...patch, instance, expectedRevision, expectedNativeRevision };
     try {
-      return await store.mutate("save", (signal) => request2(path, signal, payload), (value) => {
+      return await store.mutate("save", (signal) => request(path, signal, payload), (value) => {
         const next = decode(value);
         if (value.instance !== instance || value.revision < expectedRevision || (changesModels ? !(value.nativeRevision > expectedNativeRevision) : value.nativeRevision !== expectedNativeRevision) || value.nativeAvailable !== current.nativeAvailable || value.nativeEnabled !== (current.nativeEnabled && selected.size > 0) || value.enabled !== (patch.enabled ?? current.enabled) || value.injectIntoPrompt !== (patch.injectIntoPrompt ?? current.injectIntoPrompt) || value.routes.length !== order.length || value.routes.some((row, index) => id2(row) !== order[index]) || next.snapshot.retained.length !== [...notes.keys()].filter((key) => !selected.has(key)).length || [...value.routes, ...next.snapshot.retained].some((row) => row.description !== (notes.get(id2(row)) ?? ""))) {
           throw new Error("Unconfirmed subagent settings receipt.");
@@ -3403,7 +3122,7 @@ function createCommandModeApi() {
     name: "command-mode",
     initial: emptySnapshot(),
     warnOnLost: () => true,
-    read: async (signal) => decode(await request2(path, signal))
+    read: async (signal) => decode(await request(path, signal))
   });
   return { ...store, async save(enabled, displayed) {
     const state = store.getSnapshot();
@@ -3412,7 +3131,7 @@ function createCommandModeApi() {
     if (typeof enabled !== "boolean" || state.epoch !== displayed?.epoch || current.instance !== displayed.snapshot?.instance || current.revision !== displayed.snapshot?.revision) return false;
     const { instance, revision: expectedRevision } = current;
     try {
-      await store.mutate("save", (signal) => request2(path, signal, { instance, expectedRevision, enabled }), (value) => {
+      await store.mutate("save", (signal) => request(path, signal, { instance, expectedRevision, enabled }), (value) => {
         const next = decode(value);
         if (value.instance !== instance || value.revision < expectedRevision || value.enabled !== enabled) {
           throw new Error("Unconfirmed command mode settings receipt.");
@@ -3437,12 +3156,12 @@ function createVerifyApi(options) {
     name: "verify",
     initial: emptySnapshot(),
     timeoutMs: options?.timeoutMs,
-    read: async (signal) => verifyValue(await request2("/verify", signal)),
+    read: async (signal) => verifyValue(await request("/verify", signal)),
     cadence: ({ snapshot }) => snapshot?.state?.running || snapshot?.state?.pendingWrite ? 2e3 : 6e4
   });
   const post = (action, payload) => store.mutate(
     action,
-    (signal) => request2("/verify", signal, payload),
+    (signal) => request("/verify", signal, payload),
     (value) => {
       const next = verifyValue(value);
       const { runId, running, phase } = value.state;
@@ -3504,7 +3223,7 @@ function createBulkEffortsApi(options) {
     warnOnLost: () => true,
     read: async (signal) => {
       try {
-        return valueOf(await request2("/bulk-efforts", signal));
+        return valueOf(await request("/bulk-efforts", signal));
       } catch (error) {
         if (error.status === 404 && store.getSnapshot().available !== true) return { available: false };
         throw error;
@@ -3520,7 +3239,7 @@ function createBulkEffortsApi(options) {
   };
   const change = (action, fields) => store.mutate(
     action,
-    (signal) => request2("/bulk-efforts", signal, { ...fields, action }),
+    (signal) => request("/bulk-efforts", signal, { ...fields, action }),
     valueOf,
     (error) => {
       const state = store.getSnapshot();
@@ -3827,13 +3546,24 @@ function directoryGroups(groups, hidden, byModel) {
   }
   return [...blocks.values()];
 }
+function groupVisibility(block, { activeFilters = false, byModel = false, allCount = block.rows.length } = {}) {
+  const matches2 = block.rows.length;
+  const enabled = block.shown.length;
+  const hidden = block.hidden.length;
+  const filtered = activeFilters || byModel;
+  const summary = byModel ? { key: "directory.family.count", values: { count: block.providers.size, enabled, total: matches2, hidden } } : filtered ? { key: "group.matchCount", values: { matches: matches2, total: allCount, enabled, hidden } } : { key: "group.count", values: { enabled, total: matches2, hidden } };
+  const actions = [];
+  if (hidden) actions.push({ key: filtered ? "group.showFiltered" : "group.showAll", visible: true, routes: block.hidden });
+  if (enabled) actions.push({ key: filtered ? "group.hideFiltered" : "group.hideAll", visible: false, routes: block.shown });
+  return { summary, actions };
+}
 
 // client-src/model-kinds.mjs
 var MODEL_KINDS = Object.freeze(["chat", "image", "video", "embedding", "rerank", "audio", "classifier", "translation", "decision"]);
 
 // client-src/override-editor.mjs
-var React3 = require("react");
-var h3 = React3.createElement;
+var React2 = require("react");
+var h2 = React2.createElement;
 function toggleItem(set, item) {
   const next = new Set(set);
   if (next.has(item)) next.delete(item);
@@ -3866,35 +3596,35 @@ function ModelOverrideEditor({
   referenceSource = "",
   referenceAlias = false
 }) {
-  const [kind, setKind] = React3.useState(entry.kind ?? "");
-  const [context, setContext] = React3.useState(entry.contextWindow === void 0 ? "" : String(entry.contextWindow));
-  const [input, setInput] = React3.useState(() => new Set(entry.input ?? []));
-  const [efforts, setEfforts] = React3.useState(() => new Set((entry.efforts ?? []).map((effort) => effort.id)));
-  const [noReasoning, setNoReasoning] = React3.useState(entry.reasoningSupported === false);
-  const [defaultEffort, setDefaultEffort] = React3.useState(entry.defaultEffort ?? "");
-  const [wireValues, setWireValues] = React3.useState({});
-  const [omitOff, setOmitOff] = React3.useState(false);
-  const [referenceApplied, setReferenceApplied] = React3.useState(entry.referencePrefill === true);
-  const [touched, setTouched] = React3.useState(false);
-  const [preview, setPreview] = React3.useState(false);
-  const [advanced, setAdvanced] = React3.useState(false);
-  const [busy, setBusy] = React3.useState(false);
-  const [error, setError] = React3.useState(null);
-  const saving = React3.useRef(false);
-  const title = React3.useRef(null);
-  const contextInput = React3.useRef(null);
-  const referenceButton = React3.useRef(null);
-  const previewHeading = React3.useRef(null);
-  const restoreReference = React3.useRef(false);
-  const titleId = React3.useId();
-  const previewId = React3.useId();
-  const advancedId = React3.useId();
-  const hintId = React3.useId();
-  const kindHintId = React3.useId();
-  React3.useEffect(() => {
+  const [kind, setKind] = React2.useState(entry.kind ?? "");
+  const [context, setContext] = React2.useState(entry.contextWindow === void 0 ? "" : String(entry.contextWindow));
+  const [input, setInput] = React2.useState(() => new Set(entry.input ?? []));
+  const [efforts, setEfforts] = React2.useState(() => new Set((entry.efforts ?? []).map((effort) => effort.id)));
+  const [noReasoning, setNoReasoning] = React2.useState(entry.reasoningSupported === false);
+  const [defaultEffort, setDefaultEffort] = React2.useState(entry.defaultEffort ?? "");
+  const [wireValues, setWireValues] = React2.useState({});
+  const [omitOff, setOmitOff] = React2.useState(false);
+  const [referenceApplied, setReferenceApplied] = React2.useState(entry.referencePrefill === true);
+  const [touched, setTouched] = React2.useState(false);
+  const [preview, setPreview] = React2.useState(false);
+  const [advanced, setAdvanced] = React2.useState(false);
+  const [busy, setBusy] = React2.useState(false);
+  const [error, setError] = React2.useState(null);
+  const saving = React2.useRef(false);
+  const title = React2.useRef(null);
+  const contextInput = React2.useRef(null);
+  const referenceButton = React2.useRef(null);
+  const previewHeading = React2.useRef(null);
+  const restoreReference = React2.useRef(false);
+  const titleId = React2.useId();
+  const previewId = React2.useId();
+  const advancedId = React2.useId();
+  const hintId = React2.useId();
+  const kindHintId = React2.useId();
+  React2.useEffect(() => {
     title.current?.focus();
   }, []);
-  React3.useEffect(() => {
+  React2.useEffect(() => {
     if (preview) previewHeading.current?.focus();
     else if (restoreReference.current) {
       restoreReference.current = false;
@@ -4017,7 +3747,7 @@ function ModelOverrideEditor({
     };
     void send();
   };
-  const chip = (id3, label2, pressed, disabled, action) => h3("button", {
+  const chip = (id3, label2, pressed, disabled, action) => h2("button", {
     key: id3,
     type: "button",
     className: "mvp_chip",
@@ -4028,8 +3758,8 @@ function ModelOverrideEditor({
       action();
     }
   }, label2);
-  const labelField = (label2, control) => h3("label", { className: "mvp_field" }, h3("span", { className: "mvp_fieldLabel" }, label2), control);
-  const select = (label2, value2, options, setter, description) => h3("select", {
+  const labelField = (label2, control) => h2("label", { className: "mvp_field" }, h2("span", { className: "mvp_fieldLabel" }, label2), control);
+  const select = (label2, value2, options, setter, description) => h2("select", {
     className: "mvp_select",
     "aria-label": t(label2),
     "aria-describedby": description,
@@ -4039,11 +3769,11 @@ function ModelOverrideEditor({
       dirty();
       setter(event.target.value);
     }
-  }, options.map(([id3, name2]) => h3("option", { key: id3, value: id3 }, name2)));
+  }, options.map(([id3, name2]) => h2("option", { key: id3, value: id3 }, name2)));
   const automatic = !entry.kind && routeKind ? t("override.kindAutoCurrent", { kind: kindLabel(routeKind, t) }) : t("override.kindAuto");
   const kinds = [["", automatic], ...MODEL_KINDS.map((id3) => [id3, kindLabel(id3, t)])];
   const defaults = [["", t("override.defaultEffortAuto")], ...[...standalone, ...selected].map((id3) => [id3, effortLabel(id3, t)])];
-  return h3(
+  return h2(
     "section",
     {
       id: id2,
@@ -4059,30 +3789,30 @@ function ModelOverrideEditor({
         }
       }
     },
-    h3(
+    h2(
       "div",
       { className: "mvp_editorHead" },
-      h3("h3", { className: "mvp_editorTitle", id: titleId, ref: title, tabIndex: -1 }, name && name !== entry.model ? t("override.title") + " · " + name : t("override.title")),
-      h3("span", { className: "mvp_rowMeta", title: entry.provider + " / " + entry.model }, entry.provider + " / " + entry.model)
+      h2("h3", { className: "mvp_editorTitle", id: titleId, ref: title, tabIndex: -1 }, name && name !== entry.model ? t("override.title") + " · " + name : t("override.title")),
+      h2("span", { className: "mvp_rowMeta", title: entry.provider + " / " + entry.model }, entry.provider + " / " + entry.model)
     ),
-    detached ? h3("p", { className: "mvp_editorNote" }, t("override.detached")) : null,
-    missing ? h3("p", { className: "mvp_editorError", role: "alert" }, t("override.missingRoute")) : null,
-    h3(
+    detached ? h2("p", { className: "mvp_editorNote" }, t("override.detached")) : null,
+    missing ? h2("p", { className: "mvp_editorError", role: "alert" }, t("override.missingRoute")) : null,
+    h2(
       "div",
       { className: "mvp_editorGrid" },
-      h3(
+      h2(
         "label",
         { className: "mvp_field" },
-        h3(
+        h2(
           "span",
           { className: "mvp_fieldLabel" },
           t("override.kind"),
           " · ",
-          h3("span", { id: kindHintId, className: "mvp_editorScope" }, t("override.kindScope"))
+          h2("span", { id: kindHintId, className: "mvp_editorScope" }, t("override.kindScope"))
         ),
         select("override.kind", kind, kinds, setKind, kindHintId)
       ),
-      labelField(t("override.context"), h3("input", {
+      labelField(t("override.context"), h2("input", {
         className: "mvp_number",
         type: "number",
         min: "1",
@@ -4097,17 +3827,17 @@ function ModelOverrideEditor({
           setContext(event.target.value);
         }
       })),
-      h3(
+      h2(
         "fieldset",
         { className: "mvp_field mvp_field--wide" },
-        h3("legend", { className: "mvp_fieldLabel" }, t("override.input")),
-        h3("div", { className: "mvp_chips" }, OVERRIDE_MODALITIES.map((id3) => chip(id3, modalityLabel(id3, t), input.has(id3), editingLocked, () => setInput(toggleItem(input, id3)))))
+        h2("legend", { className: "mvp_fieldLabel" }, t("override.input")),
+        h2("div", { className: "mvp_chips" }, OVERRIDE_MODALITIES.map((id3) => chip(id3, modalityLabel(id3, t), input.has(id3), editingLocked, () => setInput(toggleItem(input, id3)))))
       ),
-      h3(
+      h2(
         "fieldset",
         { className: "mvp_field mvp_field--wide" },
-        h3("legend", { className: "mvp_fieldLabel" }, t("override.efforts")),
-        h3(
+        h2("legend", { className: "mvp_fieldLabel" }, t("override.efforts")),
+        h2(
           "div",
           { className: "mvp_chips" },
           [.../* @__PURE__ */ new Set([...OVERRIDE_EFFORTS, ...selected])].map((id3) => chip(
@@ -4118,7 +3848,7 @@ function ModelOverrideEditor({
             () => setEfforts(toggleItem(efforts, id3))
           )),
           chip("no-reasoning", t("tag.noReasoning"), noReasoning, editingLocked, () => setNoReasoning(!noReasoning)),
-          suggested.length ? h3("button", {
+          suggested.length ? h2("button", {
             ref: referenceButton,
             type: "button",
             className: "mvp_button mvp_button--quiet",
@@ -4129,19 +3859,19 @@ function ModelOverrideEditor({
             onClick: () => togglePreview(true)
           }, t("override.useReference")) : null
         ),
-        h3("div", { id: previewId, hidden: !preview }, preview ? h3(
+        h2("div", { id: previewId, hidden: !preview }, preview ? h2(
           "div",
           { className: "mvp_preview", role: "group", "aria-label": t("override.referencePreview") },
-          h3("div", { className: "mvp_editorTitle", tabIndex: -1, ref: previewHeading }, t("override.referencePreview")),
-          h3("div", null, t("override.referenceSource", { source: sourceText })),
-          levels(suggested) !== levels(merged) ? h3("div", null, t("override.referenceLevels", { levels: levels(suggested) })) : null,
-          h3("div", null, t("override.referenceDraft", { levels: levels(merged) })),
-          skipped.length ? h3("div", null, t("override.referenceLimit", { levels: levels(skipped) })) : null,
-          h3(
+          h2("div", { className: "mvp_editorTitle", tabIndex: -1, ref: previewHeading }, t("override.referencePreview")),
+          h2("div", null, t("override.referenceSource", { source: sourceText })),
+          levels(suggested) !== levels(merged) ? h2("div", null, t("override.referenceLevels", { levels: levels(suggested) })) : null,
+          h2("div", null, t("override.referenceDraft", { levels: levels(merged) })),
+          skipped.length ? h2("div", null, t("override.referenceLimit", { levels: levels(skipped) })) : null,
+          h2(
             "div",
             { className: "mvp_editorActions" },
-            h3("button", { type: "button", className: "mvp_button", onClick: () => togglePreview(false) }, t("override.cancelReference")),
-            h3("button", {
+            h2("button", { type: "button", className: "mvp_button", onClick: () => togglePreview(false) }, t("override.cancelReference")),
+            h2("button", {
               type: "button",
               className: "mvp_button mvp_button--accent",
               disabled: locked || !suggested.some((id3) => merged.includes(id3)),
@@ -4149,24 +3879,24 @@ function ModelOverrideEditor({
             }, t("override.confirmReference"))
           )
         ) : null),
-        referenceApplied && !preview ? h3("span", { className: "mvp_editorNote", role: "status" }, t("override.referenceApplied")) : null
+        referenceApplied && !preview ? h2("span", { className: "mvp_editorNote", role: "status" }, t("override.referenceApplied")) : null
       ),
       !noReasoning && (selected.length || defaultEffort) ? labelField(t("override.defaultEffort"), select("override.defaultEffort", selectedDefault, defaults, setDefaultEffort)) : null
     ),
-    h3(
+    h2(
       "div",
       { className: "mvp_editorExtras" },
-      h3(
+      h2(
         "details",
         { className: "mvp_details" },
-        h3("summary", null, t("override.referenceSafeguards")),
-        h3("p", null, t("override.hint")),
-        h3("p", null, t("override.inputHelp")),
-        h3("p", null, t("override.effortHint")),
-        h3("p", null, t("override.referencePreservation")),
-        h3("p", null, t("override.referenceRevert"))
+        h2("summary", null, t("override.referenceSafeguards")),
+        h2("p", null, t("override.hint")),
+        h2("p", null, t("override.inputHelp")),
+        h2("p", null, t("override.effortHint")),
+        h2("p", null, t("override.referencePreservation")),
+        h2("p", null, t("override.referenceRevert"))
       ),
-      mappable.length ? h3("button", {
+      mappable.length ? h2("button", {
         type: "button",
         className: "mvp_button mvp_button--quiet",
         "aria-expanded": advanced,
@@ -4174,21 +3904,21 @@ function ModelOverrideEditor({
         onClick: () => setAdvanced(!advanced)
       }, t("override.writeDetails") + (hasMappings ? " · " + t("override.hasMapping") : "")) : null
     ),
-    h3("div", { id: advancedId, hidden: !advanced || !mappable.length }, advanced && mappable.length ? h3(
+    h2("div", { id: advancedId, hidden: !advanced || !mappable.length }, advanced && mappable.length ? h2(
       "div",
       { className: "mvp_editorNote mvp_preview" },
-      h3(
+      h2(
         "fieldset",
         { className: "mvp_field" },
-        h3("legend", { className: "mvp_fieldLabel" }, t("override.wireTitle")),
-        h3("p", null, t("override.wireHint")),
-        h3("div", { className: "mvp_chips" }, mappable.map((id3) => {
+        h2("legend", { className: "mvp_fieldLabel" }, t("override.wireTitle")),
+        h2("p", null, t("override.wireHint")),
+        h2("div", { className: "mvp_chips" }, mappable.map((id3) => {
           const label2 = t("override.wireValue", { level: effortLabel(id3, t) });
-          return h3(
+          return h2(
             "label",
             { className: "mvp_field", key: id3 },
             label2,
-            h3("input", {
+            h2("input", {
               type: "text",
               className: "mvp_number",
               "aria-label": label2,
@@ -4204,10 +3934,10 @@ function ModelOverrideEditor({
             })
           );
         })),
-        efforts.has("off") ? h3(
+        efforts.has("off") ? h2(
           "label",
           { className: "mvp_check" },
-          h3("input", {
+          h2("input", {
             type: "checkbox",
             checked: omitOff,
             disabled: editingLocked,
@@ -4220,41 +3950,41 @@ function ModelOverrideEditor({
         ) : null
       )
     ) : null),
-    stale || error ? h3("div", { className: "mvp_editorError", role: "alert" }, stale ? t("override.conflict") : error) : null,
-    h3(
+    stale || error ? h2("div", { className: "mvp_editorError", role: "alert" }, stale ? t("override.conflict") : error) : null,
+    h2(
       "div",
       { className: "mvp_editorFooter" },
-      onlyKind || preview || directAllowed && !canWriteProvider ? null : h3(
+      onlyKind || preview || directAllowed && !canWriteProvider ? null : h2(
         "div",
         { id: hintId, className: "mvp_editorNote" },
         !directAllowed ? t("override.directOldHost") : directReference ? t("override.directReference", { levels: levels(merged) }) : t("override.directScope"),
-        hasMappings ? h3("div", null, t("override.mappingScope")) : null
+        hasMappings ? h2("div", null, t("override.mappingScope")) : null
       ),
-      h3(
+      h2(
         "div",
         { className: "mvp_editorActions" },
-        hasOverride ? h3("button", {
+        hasOverride ? h2("button", {
           type: "button",
           className: "mvp_button mvp_button--quiet",
           title: t("override.resetTitle"),
           disabled: editingLocked,
           onClick: () => submit("reset")
         }, t("override.reset")) : null,
-        h3("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: busy || preview, onClick: onClose }, t("override.cancel")),
-        h3("button", {
+        h2("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: busy || preview, onClick: onClose }, t("override.cancel")),
+        h2("button", {
           type: "button",
           className: onlyKind ? "mvp_button mvp_button--accent" : "mvp_button",
           disabled: editingLocked || !hasFields && !hasOverride,
           onClick: () => submit("local")
         }, t("override.saveLocal")),
-        h3("button", {
+        h2("button", {
           type: "button",
           className: onlyKind ? "mvp_button" : "mvp_button mvp_button--accent",
           "aria-describedby": onlyKind ? kindHintId : !preview && (!directAllowed || canWriteProvider) ? hintId : void 0,
           disabled: editingLocked || !canWriteProvider,
           onClick: () => submit("provider")
         }, t("override.saveProvider")),
-        busy ? h3("span", { className: "mvp_editorNote", role: "status" }, t("override.saving")) : null
+        busy ? h2("span", { className: "mvp_editorNote", role: "status" }, t("override.saving")) : null
       )
     )
   );
@@ -4276,12 +4006,12 @@ function providerWriteNote(result, t, action = {}, receipt = {}) {
   const localFields = new Set(strings(result?.localOnly));
   for (const field of strings(action.fields)) if (!writtenFields.includes(field)) localFields.add(field);
   const messages = [];
-  const reason2 = typeof result?.reason === "string" ? result.reason : "";
+  const reason = typeof result?.reason === "string" ? result.reason : "";
   const reused = strings(result?.reusedEfforts);
-  const alreadyMapped = result?.written === false && reason2 === "already-mapped";
+  const alreadyMapped = result?.written === false && reason === "already-mapped";
   const someExisting = !writtenFields.includes("reasoningEfforts") && (alreadyMapped || reused.length > 0);
   if (someExisting) localFields.delete("reasoningEfforts");
-  if (!writtenFields.length && ["override-changed", "overrides-unavailable"].includes(reason2)) return t("override.recheckLocal", { reason: t("override.reason." + reason2) });
+  if (!writtenFields.length && ["override-changed", "overrides-unavailable"].includes(reason)) return t("override.recheckLocal", { reason: t("override.reason." + reason) });
   if (writtenFields.length) {
     const partial = writtenFields.filter((field) => localFields.has(field));
     const fullyWritten = writtenFields.filter((field) => !localFields.has(field));
@@ -4292,16 +4022,16 @@ function providerWriteNote(result, t, action = {}, receipt = {}) {
     for (const field of partial) localFields.delete(field);
   } else if (alreadyMapped) {
     messages.push(t("override.reason.already-mapped"));
-  } else if (!result || result.written !== false || !reason2 || ["settings-unverified", "settings-failed", "write-pending"].includes(reason2)) {
+  } else if (!result || result.written !== false || !reason || ["settings-unverified", "settings-failed", "write-pending"].includes(reason)) {
     messages.push(t("override.providerUnconfirmed"));
-    if (reason2 === "write-pending") messages.push(t("override.reason.write-pending"));
+    if (reason === "write-pending") messages.push(t("override.reason.write-pending"));
   } else {
-    const key = "override.reason." + reason2;
+    const key = "override.reason." + reason;
     const label2 = t(key);
-    messages.push(t("override.providerSkipped", { reason: label2 === key ? reason2 : label2 }));
+    messages.push(t("override.providerSkipped", { reason: label2 === key ? reason : label2 }));
   }
   if (localFields.size > 0 && !localWarning) {
-    messages.push(t(!writtenFields.length && (!reason2 || ["settings-unverified", "settings-failed", "write-pending"].includes(reason2) || result?.written !== false) ? "override.localRetained" : "override.localOnly", { fields: labels2([...localFields]) }));
+    messages.push(t(!writtenFields.length && (!reason || ["settings-unverified", "settings-failed", "write-pending"].includes(reason) || result?.written !== false) ? "override.localRetained" : "override.localOnly", { fields: labels2([...localFields]) }));
   }
   if (reused.length) messages.push(t("override.reusedEfforts", { levels: reused.map((id2) => effortLabel(id2, t)).join(" / ") }));
   if (someExisting && !alreadyMapped && strings(result?.localOnly).includes("reasoningEfforts")) messages.push(t("override.ladderRetained"));
@@ -4318,7 +4048,7 @@ function providerWriteNote(result, t, action = {}, receipt = {}) {
     "expression-backed": "override.reason.expression-backed",
     "config-provenance-unavailable": "override.reason.config-provenance-unavailable"
   }[result?.reasoningConflict];
-  if (typeof conflict === "string" && (writtenFields.length || reason2 !== result.reasoningConflict)) messages.push(t(conflict));
+  if (typeof conflict === "string" && (writtenFields.length || reason !== result.reasoningConflict)) messages.push(t(conflict));
   const kept = strings(result?.protectedEfforts);
   if (kept.length) messages.push(t("override.referencePreservedEfforts", { levels: kept.map((id2) => effortLabel(id2, t)).join(" / ") }));
   return join(...messages);
@@ -4595,9 +4325,9 @@ function familyCursor(rows, key, query) {
   const index = key ? rows.findIndex((row) => row.key === key) : query.trim() ? 0 : rows.findIndex((row) => row.selected);
   return Math.max(index, 0);
 }
-function component(React16, form) {
-  const h15 = React16.createElement;
-  const glyph = (path, size = 14) => h15("svg", {
+function component(React15, form) {
+  const h14 = React15.createElement;
+  const glyph = (path, size = 14) => h14("svg", {
     width: size,
     height: size,
     viewBox: "0 0 16 16",
@@ -4608,33 +4338,33 @@ function component(React16, form) {
     strokeLinejoin: "round",
     "aria-hidden": true,
     focusable: false
-  }, h15("path", { d: path }));
+  }, h14("path", { d: path }));
   function Choices({ picker, locked, reportFailure, dismiss, t, preferences: preferences2 }) {
     const directory = picker.directory;
-    const snapshot = React16.useSyncExternalStore((fn) => directory.store.subscribe(fn), () => directory.store.getSnapshot());
-    const [open, expand] = React16.useState(false);
-    const [query, setQuery] = React16.useState("");
-    const [highlight, setHighlight] = React16.useState(null);
-    const toggle = React16.useRef(null), search = React16.useRef(null), list = React16.useRef(null);
-    const inFlight = React16.useRef(false), mounted = React16.useRef(false), returning = React16.useRef(false);
-    const scrollToActive = React16.useRef(true);
-    const id2 = React16.useId();
+    const snapshot = React15.useSyncExternalStore((fn) => directory.store.subscribe(fn), () => directory.store.getSnapshot());
+    const [open, expand] = React15.useState(false);
+    const [query, setQuery] = React15.useState("");
+    const [highlight, setHighlight] = React15.useState(null);
+    const toggle = React15.useRef(null), search = React15.useRef(null), list = React15.useRef(null);
+    const inFlight = React15.useRef(false), mounted = React15.useRef(false), returning = React15.useRef(false);
+    const scrollToActive = React15.useRef(true);
+    const id2 = React15.useId();
     const disabled = locked || Boolean(snapshot.pending) || snapshot.status === "selecting";
     const current = snapshot.current;
     const currentName = snapshot.groups.find((g) => g.id === current?.provider)?.models.find((m) => m.id === current?.model)?.name;
     const label2 = (family) => family === OTHER_FAMILY ? t("other") : family;
     const account = t("account");
-    const families2 = React16.useMemo(() => open ? familyChoices(snapshot, preferences2, account) : [], [open, snapshot, preferences2, account]);
-    const { groups, rows } = React16.useMemo(() => familySearch(families2, query), [families2, query]);
+    const families2 = React15.useMemo(() => open ? familyChoices(snapshot, preferences2, account) : [], [open, snapshot, preferences2, account]);
+    const { groups, rows } = React15.useMemo(() => familySearch(families2, query), [families2, query]);
     const cursor = familyCursor(rows, highlight, query);
     const active2 = rows[cursor];
-    React16.useEffect(() => {
+    React15.useEffect(() => {
       mounted.current = true;
       return () => {
         mounted.current = false;
       };
     }, []);
-    React16.useLayoutEffect(() => {
+    React15.useLayoutEffect(() => {
       if (open) {
         const coarse = globalThis.matchMedia?.("(pointer: coarse)")?.matches;
         const target = coarse ? list.current : search.current;
@@ -4644,7 +4374,7 @@ function component(React16, form) {
         toggle.current?.focus({ preventScroll: true });
       }
     }, [open]);
-    React16.useLayoutEffect(() => {
+    React15.useLayoutEffect(() => {
       if (!open || cursor < 0 || !scrollToActive.current) return;
       list.current?.querySelector("[data-highlighted]")?.scrollIntoView({ block: "nearest" });
     }, [open, cursor, query, active2?.key]);
@@ -4704,11 +4434,11 @@ function component(React16, form) {
       }
     };
     const root = { className: "mvp_family", "data-pane": open ? "list" : "root", onKeyDown, "aria-busy": Boolean(snapshot.pending) };
-    if (!open) return h15(
+    if (!open) return h14(
       "div",
       root,
-      h15("style", null, CSS2),
-      h15(
+      h14("style", null, CSS2),
+      h14(
         "button",
         {
           type: "button",
@@ -4726,20 +4456,20 @@ function component(React16, form) {
             }
           }
         },
-        h15("span", null, t("title")),
-        h15("span", { className: "mvp_familyValue" }, current ? label2(modelFamily(current.model, currentName)) : ""),
+        h14("span", null, t("title")),
+        h14("span", { className: "mvp_familyValue" }, current ? label2(modelFamily(current.model, currentName)) : ""),
         glyph("M6 3.5 10.5 8 6 12.5", 12)
       )
     );
-    return h15(
+    return h14(
       "div",
       root,
-      h15("style", null, CSS2),
-      h15(
+      h14("style", null, CSS2),
+      h14(
         "div",
         { className: "mvp_familySearch" },
-        h15("button", { type: "button", "aria-label": t("back"), title: t("back"), onClick: back }, glyph("M10 3.5 5.5 8 10 12.5")),
-        h15("input", {
+        h14("button", { type: "button", "aria-label": t("back"), title: t("back"), onClick: back }, glyph("M10 3.5 5.5 8 10 12.5")),
+        h14("input", {
           type: "text",
           role: "searchbox",
           ref: search,
@@ -4753,21 +4483,21 @@ function component(React16, form) {
           value: query,
           onChange: (e) => changeQuery(e.currentTarget.value)
         }),
-        query ? h15("button", { type: "button", "aria-label": t("clear"), onClick: () => {
+        query ? h14("button", { type: "button", "aria-label": t("clear"), onClick: () => {
           changeQuery("");
           search.current?.focus();
         } }, glyph("M4 4 12 12 M12 4 4 12")) : null
       ),
-      h15(
+      h14(
         "div",
         { ref: list, id: id2, className: "mvp_familyList scrollable", role: "menu", tabIndex: -1, "aria-label": t("title") },
-        groups.length ? groups.map(({ family, rows: choices2, start }) => h15(
+        groups.length ? groups.map(({ family, rows: choices2, start }) => h14(
           "div",
           { className: "mvp_familyGroup", key: family, role: "group", "aria-label": label2(family) },
-          h15("div", { className: "mvp_familyHeading", "aria-hidden": true }, label2(family)),
+          h14("div", { className: "mvp_familyHeading", "aria-hidden": true }, label2(family)),
           choices2.map((row, i) => {
             const title = `${row.label} (${row.provider} / ${row.id})`;
-            return h15("button", {
+            return h14("button", {
               key: row.key,
               id: id2 + "-" + (start + i),
               type: "button",
@@ -4788,15 +4518,15 @@ function component(React16, form) {
               onClick: () => {
                 void choose(row);
               }
-            }, h15("span", null, row.label), row.selected ? glyph("M2.5 8 6.2 11.7 13.5 4.3") : null);
+            }, h14("span", null, row.label), row.selected ? glyph("M2.5 8 6.2 11.7 13.5 4.3") : null);
           })
-        )) : h15("div", { role: "status", className: "mvp_familyEmpty" }, t(snapshot.status === "loading" ? "loading" : query.trim() ? "empty" : "unavailable"))
+        )) : h14("div", { role: "status", className: "mvp_familyEmpty" }, t(snapshot.status === "loading" ? "loading" : query.trim() ? "empty" : "unavailable"))
       )
     );
   }
   return function FamilyPicker(props) {
-    const preferences2 = React16.useSyncExternalStore((fn) => form.subscribe(fn), () => form.getSnapshot()?.value?.preferences);
-    return props.picker ? h15(Choices, { ...props, preferences: preferences2 }) : null;
+    const preferences2 = React15.useSyncExternalStore((fn) => form.subscribe(fn), () => form.getSnapshot()?.value?.preferences);
+    return props.picker ? h14(Choices, { ...props, preferences: preferences2 }) : null;
   };
 }
 function installFamilyPicker(scope, form) {
@@ -5202,8 +4932,8 @@ function tagClassOf(tag2) {
 }
 
 // client-src/settings-rows.mjs
-var React4 = require("react");
-var h4 = React4.createElement;
+var React3 = require("react");
+var h3 = React3.createElement;
 function evidenceUrls(fact) {
   const urls = /* @__PURE__ */ new Set();
   for (const text of Array.isArray(fact?.urls) ? fact.urls.slice(0, 4) : []) {
@@ -5218,20 +4948,20 @@ function evidenceUrls(fact) {
 }
 function ModelRowsFacts({ model, t, onClose }) {
   const tags = capabilityTags(model, t);
-  return h4(
+  return h3(
     "div",
     { className: "mvp_facts" },
-    h4("ul", null, tags.map((tag2) => {
+    h3("ul", null, tags.map((tag2) => {
       const urls = evidenceUrls(model.fieldEvidence?.[tag2.evidenceField]);
-      return h4(
+      return h3(
         "li",
         { key: tag2.key },
-        h4("strong", null, tag2.label),
+        h3("strong", null, tag2.label),
         tag2.title ? " — " + tag2.title : "",
-        urls.length ? h4("div", { className: "mvp_sourcesLinks" }, urls.map((url) => h4("a", { key: url, href: url, target: "_blank", rel: "noopener noreferrer", referrerPolicy: "no-referrer" }, url))) : null
+        urls.length ? h3("div", { className: "mvp_sourcesLinks" }, urls.map((url) => h3("a", { key: url, href: url, target: "_blank", rel: "noopener noreferrer", referrerPolicy: "no-referrer" }, url))) : null
       );
     })),
-    h4("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: onClose }, t("row.closeFacts"))
+    h3("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: onClose }, t("row.closeFacts"))
   );
 }
 function modelRow({ order, model, group, provider, folded = false, onFold, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t }) {
@@ -5241,19 +4971,19 @@ function modelRow({ order, model, group, provider, folded = false, onFold, rowId
   const tags = folded ? [] : capabilityTags(model, t);
   const kind = kindOf(model);
   const tinted = ["image", "video", "embedding", "rerank", "audio", "classifier", "translation", "decision"].includes(kind);
-  return h4(
+  return h3(
     "div",
     { key: "row:" + rowId, className: "mvp_modelBlock" },
-    h4(
+    h3(
       "div",
       { ...order?.props, className: "mvp_row" + (isGenerationKind(kind) ? " mvp_row--gen" : "") + (shown ? "" : " mvp_row--off") + (tinted ? " mvp_row--kind-" + kind : "") },
-      h4(
+      h3(
         "div",
         { className: "mvp_rowText" },
-        h4(
+        h3(
           "div",
           { className: "mvp_rowHead" },
-          provider ? h4(
+          provider ? h3(
             "button",
             {
               type: "button",
@@ -5263,17 +4993,17 @@ function modelRow({ order, model, group, provider, folded = false, onFold, rowId
               "aria-label": t(folded ? "group.expandNamed" : "group.collapseNamed", { name: accessibleName }),
               "aria-expanded": !folded
             },
-            h4("span", { className: "mvp_chevron", "aria-hidden": true }),
-            h4("span", { className: folded ? "mvp_groupCount" : "mvp_rowTitle" }, provider)
-          ) : h4("span", { className: "mvp_rowTitle", title: label2 }, label2),
-          meta ? h4("span", { className: "mvp_rowMeta", title: meta }, meta) : null,
-          !folded && !shown ? h4("span", { className: "mvp_visibilityLabel" }, t("page.visibility.disabled")) : null
+            h3("span", { className: "mvp_chevron", "aria-hidden": true }),
+            h3("span", { className: folded ? "mvp_groupCount" : "mvp_rowTitle" }, provider)
+          ) : h3("span", { className: "mvp_rowTitle", title: label2 }, label2),
+          meta ? h3("span", { className: "mvp_rowMeta", title: meta }, meta) : null,
+          !shown ? h3("span", { className: "mvp_visibilityLabel" }, t("page.visibility.disabled")) : null
         ),
-        !folded && h4(
+        !folded && h3(
           "div",
           { className: "mvp_tags" },
-          tags.map((tag2) => h4("span", { key: tag2.key, className: tagClassOf(tag2), title: tag2.title || void 0 }, tag2.label)),
-          h4("button", {
+          tags.map((tag2) => h3("span", { key: tag2.key, className: tagClassOf(tag2), title: tag2.title || void 0 }, tag2.label)),
+          h3("button", {
             type: "button",
             className: "mvp_factsButton",
             "aria-label": t("row.factsNamed", { name: accessibleName }),
@@ -5282,11 +5012,11 @@ function modelRow({ order, model, group, provider, folded = false, onFold, rowId
           }, t("row.facts"))
         )
       ),
-      !folded && h4(
+      !folded && h3(
         "div",
         { className: "mvp_rowActions" },
         order?.controls,
-        exposeEditor ? h4("button", {
+        exposeEditor ? h3("button", {
           type: "button",
           className: "mvp_button mvp_editButton",
           ref: isEditing ? editRef : void 0,
@@ -5297,7 +5027,7 @@ function modelRow({ order, model, group, provider, folded = false, onFold, rowId
           disabled: editDisabled || !canOpenEditor && !isEditing,
           onClick: edit
         }, t("row.edit")) : null,
-        h4("button", {
+        h3("button", {
           type: "button",
           role: "switch",
           className: "mvp_switch",
@@ -5305,22 +5035,22 @@ function modelRow({ order, model, group, provider, folded = false, onFold, rowId
           disabled,
           "aria-label": t("row.visibilityNamed", { provider: provider || group.name || group.id, name: provider ? model.id : label2 }),
           onClick: toggle
-        }, h4("span", { className: "mvp_thumb" }))
+        }, h3("span", { className: "mvp_thumb" }))
       )
     ),
-    facts ? h4(ModelRowsFacts, { model, t, onClose: () => showFacts(false) }) : null
+    facts ? h3(ModelRowsFacts, { model, t, onClose: () => showFacts(false) }) : null
   );
 }
 
 // client-src/settings-confirm.mjs
-var React5 = require("react");
-var h5 = React5.createElement;
-function SettingsConfirm({ title, description, changed, confirmLabel, cancelLabel, onCancel, onConfirm, targets, targetLabel, disabled }) {
-  const dialog = React5.useRef(null);
-  const cancel = React5.useRef(null);
-  const headingId = React5.useId();
-  const descId = React5.useId();
-  React5.useEffect(() => {
+var React4 = require("react");
+var h4 = React4.createElement;
+function SettingsConfirm({ title, description, changed, confirmLabel, cancelLabel, onCancel, onConfirm, targets, targetLabel, disabled, children }) {
+  const dialog = React4.useRef(null);
+  const cancel = React4.useRef(null);
+  const headingId = React4.useId();
+  const descId = React4.useId();
+  React4.useEffect(() => {
     const node = dialog.current;
     if (!node) return;
     if (!node.open) node.showModal();
@@ -5329,7 +5059,7 @@ function SettingsConfirm({ title, description, changed, confirmLabel, cancelLabe
       if (node.open) node.close();
     };
   }, []);
-  return h5(
+  return h4(
     "dialog",
     {
       className: "mvp_dialog",
@@ -5341,26 +5071,27 @@ function SettingsConfirm({ title, description, changed, confirmLabel, cancelLabe
         onCancel();
       }
     },
-    h5("h3", { className: "mvp_dialogTitle", id: headingId }, title),
-    h5("p", { id: descId }, description),
-    targets?.length > 0 ? h5(
+    h4("h3", { className: "mvp_dialogTitle", id: headingId }, title),
+    h4("p", { id: descId }, description),
+    children,
+    targets?.length > 0 ? h4(
       "details",
       { className: "mvp_details" },
-      h5("summary", null, targetLabel),
-      h5("ul", { className: "mvp_targetList" }, targets.map(({ provider, model }) => h5("li", { key: JSON.stringify([provider, model]) }, provider + " / " + model)))
+      h4("summary", null, targetLabel),
+      h4("ul", { className: "mvp_targetList" }, targets.map(({ provider, model }) => h4("li", { key: JSON.stringify([provider, model]) }, provider + " / " + model)))
     ) : null,
-    changed ? h5("p", { className: "mvp_editorError", role: "alert" }, changed) : null,
-    h5(
+    changed ? h4("p", { className: "mvp_editorError", role: "alert" }, changed) : null,
+    h4(
       "div",
       { className: "mvp_editorActions" },
-      h5("button", { type: "button", className: "mvp_button", ref: cancel, onClick: onCancel }, cancelLabel),
-      h5("button", { type: "button", className: "mvp_button mvp_button--accent", disabled: disabled || Boolean(changed), onClick: onConfirm }, confirmLabel)
+      h4("button", { type: "button", className: "mvp_button", ref: cancel, onClick: onCancel }, cancelLabel),
+      h4("button", { type: "button", className: "mvp_button mvp_button--accent", disabled: disabled || Boolean(changed), onClick: onConfirm }, confirmLabel)
     )
   );
 }
 
 // client-src/hooks.mjs
-var React6 = require("react");
+var React5 = require("react");
 function subscribeOf(source) {
   return (fn) => source.subscribe(fn);
 }
@@ -5368,19 +5099,161 @@ function snapshotOf2(source) {
   return () => source.getSnapshot();
 }
 function useSource(source) {
-  const subscribe = React6.useCallback(subscribeOf(source), [source]);
-  const getSnapshot = React6.useCallback(snapshotOf2(source), [source]);
-  return React6.useSyncExternalStore(subscribe, getSnapshot);
+  const subscribe = React5.useCallback(subscribeOf(source), [source]);
+  const getSnapshot = React5.useCallback(snapshotOf2(source), [source]);
+  return React5.useSyncExternalStore(subscribe, getSnapshot);
 }
 function useHidden(form) {
   const snapshot = useSource(form);
-  const hidden = React6.useMemo(() => hiddenSetOf(snapshot), [snapshot]);
+  const hidden = React5.useMemo(() => hiddenSetOf(snapshot), [snapshot]);
   return { hidden, snapshot };
 }
 
+// client-src/provider-toolbar.mjs
+function providerChoices(providers) {
+  const byId = /* @__PURE__ */ new Map(), names = /* @__PURE__ */ new Set(), duplicates = /* @__PURE__ */ new Set();
+  for (const row of Array.isArray(providers) ? providers : []) {
+    if (typeof row?.id !== "string" || !row.id.trim() || byId.has(row.id)) continue;
+    const name = typeof row.name === "string" && row.name.trim() || row.id;
+    if (names.has(name)) duplicates.add(name);
+    names.add(name);
+    byId.set(row.id, name);
+  }
+  return Array.from(byId, ([id2, name]) => ({ id: id2, name: duplicates.has(name) ? `${name} (${id2})` : name }));
+}
+async function syncSelection(catalog, epoch, choices2, selected, signal, onProgress) {
+  const targets = choices2.filter((item) => !selected || item.id === selected);
+  const current = () => !signal.aborted && catalog.getSnapshot().epoch === epoch;
+  const result = { total: targets.length, added: 0, removed: 0, failed: [] };
+  if (!targets.length) return null;
+  for (const [done, target] of targets.entries()) {
+    if (!current()) return null;
+    onProgress({ done, total: targets.length, name: target.name });
+    try {
+      const update = await catalog.syncProvider(target.id, signal);
+      if (![update?.added, update?.removed].every((count) => Number.isSafeInteger(count) && count >= 0)) throw new Error("Invalid sync result");
+      result.added += update.added;
+      result.removed += update.removed;
+    } catch {
+      result.failed.push(target.name);
+    }
+  }
+  if (!current()) return null;
+  onProgress({ done: targets.length, total: targets.length });
+  try {
+    await catalog.afterChange({ fresh: false });
+  } catch {
+    result.refreshFailed = true;
+  }
+  return current() ? result : null;
+}
+function ProviderToolbar({ React: React15, SettingsConfirm: SettingsConfirm2, t, catalog, state, active: active2, blocked, draft, onBusy }) {
+  const h14 = React15.createElement;
+  const [selected, select] = React15.useState("");
+  const [batch, setBatch] = React15.useState(null);
+  const [progress, setProgress] = React15.useState(null);
+  const [result, setResult] = React15.useState(null);
+  const job = React15.useRef(null);
+  const hintId = React15.useId();
+  React15.useEffect(() => () => {
+    job.current?.abort();
+  }, []);
+  const choices2 = React15.useMemo(() => providerChoices(state.syncProviders), [state.syncProviders]);
+  const missing = selected !== "" && !choices2.some((item) => item.id === selected);
+  const changed = batch && (batch.length !== choices2.length || batch.some(({ id: id2, name }, i) => id2 !== choices2[i].id || name !== choices2[i].name));
+  const unavailable = state.status !== "ready" || state.source !== "host" || !Array.isArray(state.syncProviders);
+  const disabled = !!(blocked || draft || progress || unavailable || state.pending || !choices2.length || missing);
+  const start = async () => {
+    if (!active2 || disabled || changed || job.current) return;
+    if (!selected && !batch) {
+      setBatch(choices2);
+      return;
+    }
+    setBatch(null);
+    const controller = new AbortController();
+    job.current = controller;
+    onBusy(true);
+    setResult(null);
+    try {
+      const report = await syncSelection(catalog, state.epoch, batch ?? choices2, selected, controller.signal, setProgress);
+      if (report) setResult(report);
+    } finally {
+      if (!controller.signal.aborted) {
+        job.current = null;
+        onBusy(false);
+        setProgress(null);
+      }
+    }
+  };
+  const label2 = selected ? "sync.one" : "sync.all";
+  const failed = result?.failed.length;
+  const hint = state.status === "loading" || state.status === "idle" ? "page.loading" : unavailable ? "sync.unavailable" : missing ? "sync.missing" : !choices2.length ? "sync.empty" : draft ? "sync.draft" : !progress && (blocked || state.pending) ? "sync.wait" : "sync.hint";
+  return h14(
+    "div",
+    { className: "mvp_providerToolbar", role: "group", "aria-label": t("sync.scope") },
+    active2 && batch && h14(SettingsConfirm2, {
+      title: t("sync.confirmTitle", { count: batch.length }),
+      description: t("sync.confirmBody"),
+      confirmLabel: t("sync.confirmAction"),
+      cancelLabel: t("page.cancel"),
+      disabled,
+      changed: changed ? t("sync.changed") : null,
+      onCancel: () => setBatch(null),
+      onConfirm: start
+    }, h14("ul", { className: "mvp_targetList" }, batch.map((item) => h14("li", { key: item.id }, item.name)))),
+    h14(
+      "div",
+      { className: "mvp_syncControls" },
+      h14(
+        "label",
+        null,
+        t("sync.provider"),
+        h14(
+          "select",
+          {
+            className: "mvp_contextSelect",
+            value: selected,
+            disabled: !!batch || !!progress || !choices2.length,
+            "aria-label": t("sync.scope"),
+            onChange: (event) => {
+              select(event.target.value);
+              setResult(null);
+            }
+          },
+          h14("option", { value: "" }, t("sync.every", { count: choices2.length })),
+          missing && h14("option", { value: selected, disabled: true }, t("sync.missing")),
+          choices2.map(({ id: id2, name }) => h14("option", { key: id2, value: id2 }, name))
+        )
+      ),
+      h14("button", {
+        type: "button",
+        className: "mvp_button mvp_button--accent",
+        "aria-describedby": hintId,
+        disabled,
+        onClick: start
+      }, t(progress ? "sync.busy" : label2)),
+      h14("span", { id: hintId, className: "mvp_syncHint" }, t(hint))
+    ),
+    progress && h14(
+      "div",
+      { className: "mvp_syncFeedback", role: "status" },
+      h14("progress", { max: progress.total, value: progress.total > 1 && progress.name ? progress.done : void 0, "aria-label": t("sync.busy") }),
+      progress.name ? t("sync.progress", { ...progress, index: progress.done + 1 }) : t("page.refreshing")
+    ),
+    result && h14(
+      "div",
+      { className: "mvp_syncFeedback", role: failed || result.refreshFailed ? "alert" : "status" },
+      t("sync.done", { success: result.total - failed, total: result.total, added: result.added, removed: result.removed }),
+      failed ? t("sync.failed", { names: result.failed.join(" · ") }) : null,
+      result.refreshFailed && t("sync.refreshFailed"),
+      h14("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: () => setResult(null) }, t("page.dismissReceipt"))
+    )
+  );
+}
+
 // client-src/model-export.mjs
-var React7 = require("react");
-var h6 = React7.createElement;
+var React6 = require("react");
+var h5 = React6.createElement;
 async function download(signal, save) {
   const response = await fetch(API + "/export?type=models", {
     headers: { accept: "text/csv" },
@@ -5421,11 +5294,11 @@ async function boundedDownload(controller, save) {
   }
 }
 function ModelCsvExport({ catalog, epoch, t }) {
-  const [pending, setPending] = React7.useState(false);
-  const [error, setError] = React7.useState(null);
-  const active2 = React7.useRef(null);
-  const link = React7.useRef(null);
-  React7.useEffect(() => () => {
+  const [pending, setPending] = React6.useState(false);
+  const [error, setError] = React6.useState(null);
+  const active2 = React6.useRef(null);
+  const link = React6.useRef(null);
+  React6.useEffect(() => () => {
     active2.current?.cancel();
   }, []);
   const start = () => {
@@ -5469,34 +5342,34 @@ function ModelCsvExport({ catalog, epoch, t }) {
       setPending(false);
     });
   };
-  return h6(
-    React7.Fragment,
+  return h5(
+    React6.Fragment,
     null,
-    h6("a", { hidden: true, ref: link, rel: "noopener" }),
-    h6("button", {
+    h5("a", { hidden: true, ref: link, rel: "noopener" }),
+    h5("button", {
       type: "button",
       className: "mvp_button",
       disabled: pending,
       title: t("export.modelsTitle"),
       onClick: start
     }, t("export.models")),
-    h6("span", { className: "mvp_exportStatus", role: "status" }, pending ? t("export.preparing") : ""),
-    error ? h6("span", { className: "mvp_exportStatus", role: "alert" }, t("export.failed", { message: error })) : null
+    h5("span", { className: "mvp_exportStatus", role: "status" }, pending ? t("export.preparing") : ""),
+    error ? h5("span", { className: "mvp_exportStatus", role: "alert" }, t("export.failed", { message: error })) : null
   );
 }
 
 // client-src/checker-preview.mjs
-var React8 = require("react");
-var h7 = React8.createElement;
+var React7 = require("react");
+var h6 = React7.createElement;
 var PAGE = 20;
 var positive = (value) => Number.isSafeInteger(value) && value > 0;
 var choices = (values) => Array.isArray(values) ? [...new Set(values.filter((id2) => typeof id2 === "string" && id2))] : [];
 function useBulkDialog(visible) {
-  const dialog = React8.useRef(null);
-  const heading = React8.useRef(null);
-  const titleId = React8.useId();
-  const descriptionId = React8.useId();
-  React8.useEffect(() => {
+  const dialog = React7.useRef(null);
+  const heading = React7.useRef(null);
+  const titleId = React7.useId();
+  const descriptionId = React7.useId();
+  React7.useEffect(() => {
     const node = dialog.current;
     if (!visible || !node) return;
     const previous = node.ownerDocument.activeElement;
@@ -5547,27 +5420,27 @@ function selection(items) {
   });
 }
 function BulkPreview({ t, rows, overwrite, visible, pending, onApply, onCancel, onLater }) {
-  const [items, setItems] = React8.useState(() => editableRows(rows));
-  const [limit2, setLimit] = React8.useState(PAGE);
+  const [items, setItems] = React7.useState(() => editableRows(rows));
+  const [limit, setLimit] = React7.useState(PAGE);
   const { dialog, heading, titleId, descriptionId } = useBulkDialog(visible);
   if (!visible) return null;
   const selected = selection(items);
   const invalid = items.some(invalidContext);
   const disabled = pending || !selected.length || invalid;
   const selectAll = (selected2) => setItems((previous) => previous.map((item) => ({ ...item, selected: selected2 })));
-  const check = (label2, checked, change, locked = false) => h7(
+  const check = (label2, checked, change, locked = false) => h6(
     "label",
     { className: "mvp_check" },
-    h7("input", { type: "checkbox", checked, disabled: pending || locked, onChange: (event) => change(event.target.checked) }),
+    h6("input", { type: "checkbox", checked, disabled: pending || locked, onChange: (event) => change(event.target.checked) }),
     label2
   );
   const entry = (item, index) => {
     const { row, selected: selected2 } = item;
     const change = (patch) => setItems((previous) => previous.map((old, i) => i === index ? { ...old, ...patch } : old));
-    const chips = (field, label2) => h7("div", { className: "mvp_chips" }, choices(row[field]).map((id2) => {
+    const chips = (field, label2) => h6("div", { className: "mvp_chips" }, choices(row[field]).map((id2) => {
       const pressed = item[field].includes(id2);
       const required = field === "input" ? id2 === "text" : id2 === row.requiredEffort;
-      return h7("button", {
+      return h6("button", {
         type: "button",
         key: id2,
         className: "mvp_chip",
@@ -5580,37 +5453,37 @@ function BulkPreview({ t, rows, overwrite, visible, pending, onApply, onCancel, 
       }, label2(id2, t));
     }));
     const info = [row.alias && row.matchedId ? t("bulk.aliasMatch", { id: row.matchedId }) : null, row.source].filter(Boolean);
-    return h7(
+    return h6(
       "li",
       { key: JSON.stringify([row.provider, row.model]), className: "mvp_planItem" },
-      h7(
+      h6(
         "div",
         { className: "mvp_planTitle" },
         check(`${row.provider} / ${row.model}`, selected2, (value) => change({ selected: value })),
-        info.length ? h7("span", { className: "mvp_bulkMeta" }, info.join(" · ")) : null
+        info.length ? h6("span", { className: "mvp_bulkMeta" }, info.join(" · ")) : null
       ),
-      selected2 ? h7(
+      selected2 ? h6(
         "fieldset",
         { className: "mvp_planFields", disabled: pending, "aria-label": `${row.provider} / ${row.model}` },
-        item.input.includes("text") ? h7(
+        item.input.includes("text") ? h6(
           "div",
           { className: "mvp_planField" },
           check(t("override.input"), item.useInput, (useInput) => change({ useInput })),
           chips("input", modalityLabel)
         ) : null,
-        row.additions?.length ? h7(
+        row.additions?.length ? h6(
           "div",
           { className: "mvp_planField" },
           check(t("override.efforts"), item.additions.length > 0, (on) => change({ additions: on ? choices(row.additions) : [] })),
           chips("additions", effortLabel),
-          row.requiredEffort ? h7("span", { className: "mvp_bulkMeta" }, t("bulk.defaultRequired")) : null
+          row.requiredEffort ? h6("span", { className: "mvp_bulkMeta" }, t("bulk.defaultRequired")) : null
         ) : null,
         row.disableReasoning === true ? check(t("bulk.disableReasoning"), item.disableReasoning, (disableReasoning) => change({ disableReasoning })) : null,
-        positive(row.contextWindow) ? h7(
+        positive(row.contextWindow) ? h6(
           "div",
           { className: "mvp_planField" },
           check(t("override.context"), item.useContext, (useContext) => change({ useContext })),
-          h7("input", {
+          h6("input", {
             type: "number",
             className: "mvp_number",
             value: item.context,
@@ -5622,12 +5495,12 @@ function BulkPreview({ t, rows, overwrite, visible, pending, onApply, onCancel, 
             placeholder: String(row.contextWindow),
             onChange: (event) => change({ context: event.target.value })
           }),
-          invalidContext(item) ? h7("span", { className: "mvp_editorError" }, t("override.contextInvalid")) : null
+          invalidContext(item) ? h6("span", { className: "mvp_editorError" }, t("override.contextInvalid")) : null
         ) : null
       ) : null
     );
   };
-  return h7(
+  return h6(
     "dialog",
     {
       ref: dialog,
@@ -5639,32 +5512,32 @@ function BulkPreview({ t, rows, overwrite, visible, pending, onApply, onCancel, 
         if (!pending) onLater();
       }
     },
-    h7("h3", { className: "mvp_dialogTitle", id: titleId, tabIndex: -1, ref: heading }, t("bulk.reviewTitle")),
-    h7("p", { id: descriptionId }, t(overwrite ? "bulk.reviewReplace" : "bulk.reviewHint")),
-    h7(
+    h6("h3", { className: "mvp_dialogTitle", id: titleId, tabIndex: -1, ref: heading }, t("bulk.reviewTitle")),
+    h6("p", { id: descriptionId }, t(overwrite ? "bulk.reviewReplace" : "bulk.reviewHint")),
+    h6(
       "div",
       { className: "mvp_planBar" },
-      h7("span", { role: "status" }, t("bulk.selected", { selected: selected.length, total: items.length })),
-      h7("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: pending, onClick: () => selectAll(true) }, t("bulk.selectAll")),
-      h7("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: pending, onClick: () => selectAll(false) }, t("bulk.clearAll"))
+      h6("span", { role: "status" }, t("bulk.selected", { selected: selected.length, total: items.length })),
+      h6("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: pending, onClick: () => selectAll(true) }, t("bulk.selectAll")),
+      h6("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: pending, onClick: () => selectAll(false) }, t("bulk.clearAll"))
     ),
-    items.length > limit2 ? h7("small", { role: "status", className: "mvp_checkerNote" }, t("bulk.reviewRange", { shown: limit2, total: items.length })) : null,
-    h7(
+    items.length > limit ? h6("small", { role: "status", className: "mvp_checkerNote" }, t("bulk.reviewRange", { shown: limit, total: items.length })) : null,
+    h6(
       "ol",
       { className: "mvp_planList", tabIndex: 0, "aria-label": t("bulk.reviewTitle") },
-      items.slice(0, limit2).map(entry),
-      limit2 < items.length ? h7("li", null, h7("button", {
+      items.slice(0, limit).map(entry),
+      limit < items.length ? h6("li", null, h6("button", {
         type: "button",
         className: "mvp_button",
-        onClick: () => setLimit(limit2 + PAGE)
-      }, t("bulk.listMore", { count: Math.min(PAGE, items.length - limit2) }))) : null
+        onClick: () => setLimit(limit + PAGE)
+      }, t("bulk.listMore", { count: Math.min(PAGE, items.length - limit) }))) : null
     ),
-    h7(
+    h6(
       "div",
       { className: "mvp_editorActions" },
-      h7("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: pending, onClick: onLater }, t("bulk.reviewLater")),
-      h7("button", { type: "button", className: "mvp_button", disabled: pending, onClick: onCancel }, t("bulk.discard")),
-      h7("button", {
+      h6("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: pending, onClick: onLater }, t("bulk.reviewLater")),
+      h6("button", { type: "button", className: "mvp_button", disabled: pending, onClick: onCancel }, t("bulk.discard")),
+      h6("button", {
         type: "button",
         className: "mvp_button mvp_button--accent",
         disabled,
@@ -5677,8 +5550,8 @@ function BulkPreview({ t, rows, overwrite, visible, pending, onApply, onCancel, 
 }
 
 // client-src/checker-bulk.mjs
-var React9 = require("react");
-var h8 = React9.createElement;
+var React8 = require("react");
+var h7 = React8.createElement;
 var outcomes = ["pending", "written", "skipped", "failed"];
 var PAGE2 = 40;
 var failText = (e) => String(e?.message ?? e);
@@ -5702,19 +5575,19 @@ function labels(values, key, param, t, prefix) {
   return names.length ? t(key, { [param]: names.join(" / ") }) : null;
 }
 function BulkRows({ rows, t }) {
-  const [limit2, setLimit] = React9.useState(PAGE2);
-  const [open, setOpen] = React9.useState(false);
+  const [limit, setLimit] = React8.useState(PAGE2);
+  const [open, setOpen] = React8.useState(false);
   if (!Array.isArray(rows) || !rows.length) return null;
   const label2 = t("bulk.receiptList", { count: rows.length });
-  return h8(
+  return h7(
     "details",
     {
       className: "mvp_checkerDetails mvp_bulkItems",
       open,
       onToggle: (event) => setOpen(event.currentTarget.open)
     },
-    h8("summary", null, label2),
-    open ? h8("ol", { tabIndex: 0, "aria-label": label2 }, rows.slice(0, limit2).map((row) => {
+    h7("summary", null, label2),
+    open ? h7("ol", { tabIndex: 0, "aria-label": label2 }, rows.slice(0, limit).map((row) => {
       const unknown = unverifiedWrite(row);
       const written = row.status === "written", pending = row.status === "pending";
       const detail = [
@@ -5737,22 +5610,22 @@ function BulkRows({ rows, t }) {
         typeof row.source === "string" && row.source ? t("bulk.source", { source: row.source }) : null,
         row.alias === true && typeof row.matchedId === "string" && row.matchedId ? t("bulk.aliasMatch", { id: row.matchedId }) : null
       ];
-      return h8(
+      return h7(
         "li",
         { key: JSON.stringify([row.provider, row.model]) },
-        h8("div", { className: "mvp_bulkKey" }, t("bulk.provider", { id: row.provider }), " · ", t("bulk.model", { id: row.model })),
-        h8("div", { className: "mvp_bulkMeta" }, detail.filter(Boolean).join(" · "))
+        h7("div", { className: "mvp_bulkKey" }, t("bulk.provider", { id: row.provider }), " · ", t("bulk.model", { id: row.model })),
+        h7("div", { className: "mvp_bulkMeta" }, detail.filter(Boolean).join(" · "))
       );
     })) : null,
-    open && limit2 < rows.length ? h8(
+    open && limit < rows.length ? h7(
       "div",
       null,
-      h8("span", null, t("bulk.listPosition", { shown: limit2, total: rows.length })),
+      h7("span", null, t("bulk.listPosition", { shown: limit, total: rows.length })),
       " ",
-      h8(
+      h7(
         "button",
-        { type: "button", className: "mvp_button", onClick: () => setLimit(limit2 + PAGE2) },
-        t("bulk.listMore", { count: Math.min(PAGE2, rows.length - limit2) })
+        { type: "button", className: "mvp_button", onClick: () => setLimit(limit + PAGE2) },
+        t("bulk.listMore", { count: Math.min(PAGE2, rows.length - limit) })
       )
     ) : null
   );
@@ -5771,17 +5644,17 @@ function bulkPolicy(state, advertised) {
 }
 function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false, active: active2 = true }) {
   const state = useSource(api);
-  const [error, setError] = React9.useState(null);
-  const [submitting, setSubmitting] = React9.useState(null);
-  const [confirm, setConfirm] = React9.useState(null);
-  const [later, setLater] = React9.useState(null);
-  const [options, setOptions] = React9.useState(null);
-  const action = React9.useRef(null);
-  const hint = React9.useId();
-  const modeHint = React9.useId();
+  const [error, setError] = React8.useState(null);
+  const [submitting, setSubmitting] = React8.useState(null);
+  const [confirm, setConfirm] = React8.useState(null);
+  const [later, setLater] = React8.useState(null);
+  const [options, setOptions] = React8.useState(null);
+  const action = React8.useRef(null);
+  const hint = React8.useId();
+  const modeHint = React8.useId();
   const value = state.snapshot, enabled = value?.enabled === true;
   const mayBeEnabled = state.mayBeEnabled === true && !enabled;
-  React9.useEffect(() => () => {
+  React8.useEffect(() => () => {
     action.current = null;
   }, [api]);
   const epoch = state.epoch;
@@ -5791,13 +5664,13 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
   const draft = options?.epoch === epoch ? options : null;
   const preview = modern && (enabled ? value.preview : draft?.preview ?? value.preview);
   const overwrite = modern && (enabled ? value.overwrite : fullScan && draft?.overwrite === true);
-  React9.useEffect(() => {
+  React8.useEffect(() => {
     if (!fullScan || enabled) setOptions((old) => old?.overwrite ? { ...old, overwrite: false } : old);
   }, [fullScan, enabled]);
   const pending = Boolean(submitting && submitting.epoch === epoch || state.pending);
   const locked = pending || !value || !enabled && (!canEnable || busy || mayBeEnabled || value.running || state.status !== "ready");
   const confirming = Boolean(active2 && confirm && confirm.epoch === epoch && !locked && !enabled && !previewId && confirm.preview === preview && confirm.overwrite === overwrite && confirm.modern === modern);
-  React9.useEffect(() => {
+  React8.useEffect(() => {
     if (confirm && !confirming) setConfirm(null);
   }, [confirm, confirming]);
   const { dialog, heading, titleId, descriptionId } = useBulkDialog(confirming);
@@ -5837,45 +5710,45 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
   const ownError = error?.epoch === epoch ? error.message : null;
   const counts = value?.counts;
   const unverified = value?.rows?.filter(unverifiedWrite).length ?? 0;
-  const toggle = (key, checked, disabled, describe2, click) => h8(
+  const toggle = (key, checked, disabled, describe, click) => h7(
     "button",
     {
       type: "button",
       role: "switch",
       className: "mvp_bulkToggle",
       "aria-checked": checked,
-      "aria-describedby": describe2,
+      "aria-describedby": describe,
       "aria-disabled": disabled,
       onClick: () => {
         if (!disabled && active2 && api.getSnapshot().epoch === epoch) click();
       }
     },
-    h8("span", { className: "mvp_switch", "aria-hidden": true, "aria-checked": checked }, h8("span", { className: "mvp_thumb" })),
-    h8("span", { className: "mvp_applyTitle" }, t(key))
+    h7("span", { className: "mvp_switch", "aria-hidden": true, "aria-checked": checked }, h7("span", { className: "mvp_thumb" })),
+    h7("span", { className: "mvp_applyTitle" }, t(key))
   );
   const canReview = state.status === "ready" && enabled && !value.running;
   const change = (patch) => setOptions({ epoch, preview, overwrite, ...patch });
   const reviewOpen = Boolean(active2 && ticket && later !== ticket && canReview);
-  return h8(
+  return h7(
     "section",
     { className: "mvp_bulkSection", "aria-label": t("bulk.title") },
-    h8(
+    h7(
       "div",
       { className: "mvp_applyRow" },
       value && !mayBeEnabled ? toggle("bulk.title", enabled, locked, hint, () => {
         if (enabled) void send("disable");
         else setConfirm({ epoch, preview, overwrite, modern });
-      }) : h8("span", { className: "mvp_applyTitle" }, t("bulk.title")),
+      }) : h7("span", { className: "mvp_applyTitle" }, t("bulk.title")),
       modern && !mayBeEnabled ? toggle("bulk.preview", preview, locked || enabled, modeHint, () => change({ preview: !preview })) : null,
       modern && !mayBeEnabled ? toggle("bulk.overwrite", overwrite, locked || enabled || !fullScan, modeHint, () => change({ overwrite: !overwrite })) : null
     ),
-    h8("div", { id: hint, className: "mvp_applyHint", role: "status" }, t(pending ? "bulk.submitting" : state.error || mayBeEnabled ? "bulk.unconfirmed" : !value ? "bulk.unknown" : enabled ? overwrite ? "bulk.waitFull" : preview ? "bulk.reviewOn" : "bulk.onHint" : value.running ? "bulk.draining" : !canEnable ? "bulk.unavailable" : busy ? "bulk.busy" : "bulk.offHint")),
-    modern && !mayBeEnabled ? h8(
+    h7("div", { id: hint, className: "mvp_applyHint", role: "status" }, t(pending ? "bulk.submitting" : state.error || mayBeEnabled ? "bulk.unconfirmed" : !value ? "bulk.unknown" : enabled ? overwrite ? "bulk.waitFull" : preview ? "bulk.reviewOn" : "bulk.onHint" : value.running ? "bulk.draining" : !canEnable ? "bulk.unavailable" : busy ? "bulk.busy" : "bulk.offHint")),
+    modern && !mayBeEnabled ? h7(
       "div",
       { className: "mvp_applyHint", id: modeHint },
       t(enabled ? "bulk.modeLocked" : !fullScan ? "bulk.fullRequired" : overwrite ? "bulk.replaceHint" : "bulk.modeHint")
     ) : null,
-    confirming ? h8(
+    confirming ? h7(
       "dialog",
       {
         ref: dialog,
@@ -5887,24 +5760,24 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
           setConfirm(null);
         }
       },
-      h8("h3", { className: "mvp_dialogTitle", id: titleId, tabIndex: -1, ref: heading }, t("bulk.confirmTitle")),
-      h8(
+      h7("h3", { className: "mvp_dialogTitle", id: titleId, tabIndex: -1, ref: heading }, t("bulk.confirmTitle")),
+      h7(
         "div",
         { id: descriptionId },
-        h8("p", null, t("bulk.disclaimer")),
-        h8("p", null, t(modern ? "bulk.scope" : "bulk.legacyScope")),
-        h8("p", null, t("bulk.safeguards")),
-        overwrite ? h8("p", { className: "mvp_banner mvp_banner--warn" }, t("bulk.replaceWarning")) : null,
-        h8("p", { className: "mvp_bulkSummary" }, t(overwrite ? preview ? "bulk.confirmReplacePreview" : "bulk.confirmReplaceAuto" : preview ? "bulk.confirmPreview" : "bulk.confirmAuto"))
+        h7("p", null, t("bulk.disclaimer")),
+        h7("p", null, t(modern ? "bulk.scope" : "bulk.legacyScope")),
+        h7("p", null, t("bulk.safeguards")),
+        overwrite ? h7("p", { className: "mvp_banner mvp_banner--warn" }, t("bulk.replaceWarning")) : null,
+        h7("p", { className: "mvp_bulkSummary" }, t(overwrite ? preview ? "bulk.confirmReplacePreview" : "bulk.confirmReplaceAuto" : preview ? "bulk.confirmPreview" : "bulk.confirmAuto"))
       ),
-      h8(
+      h7(
         "div",
         { className: "mvp_editorActions" },
-        h8("button", { type: "button", className: "mvp_button", onClick: () => setConfirm(null) }, t("override.cancel")),
-        h8("button", { type: "button", className: "mvp_button mvp_button--accent", onClick: () => void send("enable") }, t("bulk.confirmEnable"))
+        h7("button", { type: "button", className: "mvp_button", onClick: () => setConfirm(null) }, t("override.cancel")),
+        h7("button", { type: "button", className: "mvp_button mvp_button--accent", onClick: () => void send("enable") }, t("bulk.confirmEnable"))
       )
     ) : null,
-    ticket ? h8(BulkPreview, {
+    ticket ? h7(BulkPreview, {
       key: ticket,
       t,
       rows: value.rows,
@@ -5915,26 +5788,26 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
       onLater: () => setLater(ticket),
       onApply: (rows) => void send("apply", rows)
     }) : null,
-    ticket && !reviewOpen ? h8("button", {
+    ticket && !reviewOpen ? h7("button", {
       type: "button",
       className: "mvp_button mvp_button--accent",
       disabled: pending || !canReview,
       onClick: () => setLater(null)
     }, t("bulk.reviewTitle")) : null,
-    mayBeEnabled ? h8("button", { type: "button", className: "mvp_button", disabled: pending, onClick: () => void send("disable") }, t("bulk.stop")) : null,
-    state.lostReply ? h8(
+    mayBeEnabled ? h7("button", { type: "button", className: "mvp_button", disabled: pending, onClick: () => void send("disable") }, t("bulk.stop")) : null,
+    state.lostReply ? h7(
       "div",
       { className: "mvp_banner mvp_banner--warn", role: "alert" },
       t("bulk.previousHost"),
       " ",
-      h8("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: api.clearLostReply }, t("bulk.dismiss"))
+      h7("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: api.clearLostReply }, t("bulk.dismiss"))
     ) : null,
-    ownError || state.error ? h8(
+    ownError || state.error ? h7(
       "div",
       { className: "mvp_checkerNote mvp_checkerNote--warn", role: "alert" },
       ownError ?? t("bulk.readError", { message: state.error }),
       " ",
-      h8("button", {
+      h7("button", {
         className: "mvp_button mvp_button--quiet",
         type: "button",
         disabled: pending || state.refreshing,
@@ -5944,23 +5817,23 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
         }
       }, t("bulk.retry"))
     ) : null,
-    enabled && value.running ? h8("div", { className: "mvp_checkerNote", role: "status" }, t("bulk.running")) : null,
-    counts && (value.rows?.length || outcomes.some((k) => counts[k] > 0)) ? h8(
+    enabled && value.running ? h7("div", { className: "mvp_checkerNote", role: "status" }, t("bulk.running")) : null,
+    counts && (value.rows?.length || outcomes.some((k) => counts[k] > 0)) ? h7(
       "div",
       null,
-      h8("div", { className: "mvp_checkerProgressText", role: "status" }, unverified ? t(
+      h7("div", { className: "mvp_checkerProgressText", role: "status" }, unverified ? t(
         "bulk.receiptUnverified",
         { ...counts, failed: counts.failed - unverified, unverified }
       ) : t("bulk.receipt", counts)),
-      unverified ? h8("div", { className: "mvp_checkerOptionNote", role: "status" }, t("bulk.verifyManually")) : null,
-      h8(BulkRows, { key: state.epoch, rows: value.rows, t })
+      unverified ? h7("div", { className: "mvp_checkerOptionNote", role: "status" }, t("bulk.verifyManually")) : null,
+      h7(BulkRows, { key: state.epoch, rows: value.rows, t })
     ) : null
   );
 }
 
 // client-src/checker-view.mjs
-var React10 = require("react");
-var h9 = React10.createElement;
+var React9 = require("react");
+var h8 = React9.createElement;
 var PICK_KEY = "dsh-the-model-list:checker-pick:v1";
 var SOURCE_MODES = ["public", "supplement", "checker"];
 var MAX_ACTIVE_BATCH_LINES = 3;
@@ -6001,28 +5874,28 @@ function shortError(message) {
 }
 function errorsView(errors, t, alert) {
   function errorList(entries, shorten) {
-    return h9("ul", { className: "mvp_errorList" }, entries.map((entry, index) => h9("li", { key: index }, shorten ? shortError(entry) : String(entry))));
+    return h8("ul", { className: "mvp_errorList" }, entries.map((entry, index) => h8("li", { key: index }, shorten ? shortError(entry) : String(entry))));
   }
   const visible = errors.slice(0, MAX_ERROR_LINES);
   const hasDetails = errors.length > visible.length || visible.some((entry) => shortError(entry) !== String(entry));
-  return h9(
+  return h8(
     "div",
     { className: "mvp_checkerErrors" },
-    h9(
+    h8(
       "div",
       { role: alert ? "alert" : void 0 },
-      h9("div", { className: "mvp_checkerErrorsTitle" }, t("checker.errorTitle")),
+      h8("div", { className: "mvp_checkerErrorsTitle" }, t("checker.errorTitle")),
       errorList(visible, true)
     ),
-    hasDetails ? h9(
+    hasDetails ? h8(
       "details",
       { className: "mvp_checkerDetails" },
-      h9("summary", null, t("checker.errorDetails", { count: errors.length })),
+      h8("summary", null, t("checker.errorDetails", { count: errors.length })),
       errorList(errors, false)
     ) : null
   );
 }
-function routeLabel2(checker) {
+function routeLabel(checker) {
   return checker?.provider && checker?.model ? `${checker.provider}/${checker.model}` : null;
 }
 var noSubscription = () => () => {
@@ -6031,14 +5904,14 @@ var noBulk = () => null;
 function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, observeVerify = true, canFullScan = false, canSetMode = false, canSetSourceMode = false, onFinished }) {
   const cachedVerify = verify.getSnapshot();
   const keepVerify = cachedVerify.pending || cachedVerify.snapshot?.state?.running || cachedVerify.snapshot?.state?.pendingWrite;
-  const state = React10.useSyncExternalStore(observeVerify || keepVerify ? verify.subscribe : noSubscription, verify.getSnapshot);
-  const [pick, setPick] = React10.useState(readPick);
-  const [open, setOpen] = React10.useState(false);
-  const [message, setMessage] = React10.useState(null);
-  const [fullScan, setFullScan] = React10.useState(false);
-  const modeGroup = React10.useId();
-  const modeHint = React10.useId();
-  const panelId = React10.useId();
+  const state = React9.useSyncExternalStore(observeVerify || keepVerify ? verify.subscribe : noSubscription, verify.getSnapshot);
+  const [pick, setPick] = React9.useState(readPick);
+  const [open, setOpen] = React9.useState(false);
+  const [message, setMessage] = React9.useState(null);
+  const [fullScan, setFullScan] = React9.useState(false);
+  const modeGroup = React9.useId();
+  const modeHint = React9.useId();
+  const panelId = React9.useId();
   const hasFeatureList = catalog?.source === "host" && Array.isArray(catalog.learned?.features);
   const enabled = (id2) => catalog?.features?.find?.((item) => item.id === id2)?.enabled;
   const hasAuxiliary = enabled("official-auxiliary-model") === true;
@@ -6048,9 +5921,9 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
   const bulk = verify.bulk;
   const cachedBulk = bulk?.getSnapshot();
   const keepBulk = (next) => Boolean(next?.snapshot?.enabled || next?.snapshot?.previewId || next?.snapshot?.running || next?.mayBeEnabled || next?.pending || next?.lostReply || next?.snapshot?.rows?.length);
-  const bulkState = React10.useSyncExternalStore(bulk && (readBulk || keepBulk(cachedBulk)) ? bulk.subscribe : noSubscription, bulk?.getSnapshot ?? noBulk);
+  const bulkState = React9.useSyncExternalStore(bulk && (readBulk || keepBulk(cachedBulk)) ? bulk.subscribe : noSubscription, bulk?.getSnapshot ?? noBulk);
   const showBulk = bulkEnabled && bulk && (keepBulk(bulkState) || readBulk && (canEnableBulk || bulkState?.available !== false));
-  const scopeHint = React10.useId();
+  const scopeHint = React9.useId();
   const policy = bulkPolicy(bulkState, canEnableBulk);
   const progress = state.snapshot?.state;
   const running = progress?.running === true;
@@ -6071,10 +5944,10 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
   const needsFull = policy.overwrite && !selectedFull;
   const writeBack = usesChecker && !policy.protectedMode && pick.writeBack;
   const groups = catalog?.groups;
-  const routeOptions = React10.useMemo(() => checkerRoutesOf(groups), [groups]);
+  const routeOptions = React9.useMemo(() => checkerRoutesOf(groups), [groups]);
   const selectedRoute = running && progress?.checker ? progress.checker : pick;
   const route = routeOptions.find((entry) => entry.id === selectedRoute.provider) ?? null;
-  const models = React10.useMemo(
+  const models = React9.useMemo(
     () => checkerModelsOf((groups ?? []).find((group) => group.id === selectedRoute.provider)),
     [groups, selectedRoute.provider]
   );
@@ -6082,34 +5955,34 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
   const auxiliary = usesChecker && hasAuxiliary && pick.auxiliary && !running;
   const missingChecker = usesChecker && !auxiliary && (route === null || !validModel);
   const excludedId = usesChecker && !auxiliary && validModel ? selectedRoute.model : void 0;
-  const scope = React10.useMemo(() => checkerScopeOf(groups, excludedId), [groups, excludedId]);
+  const scope = React9.useMemo(() => checkerScopeOf(groups, excludedId), [groups, excludedId]);
   const runId = typeof progress?.runId === "string" && progress.runId.trim() ? progress.runId : void 0;
   const cancelLocked = pending || stopping || !runId;
   const startLocked = !canUse || locked || missingChecker || policy.blocked || needsFull || Boolean(pendingWrite);
   const showWriteWarning = running ? progress?.writeBack === true : writeBack;
   const showFullWarning = running ? progress?.fullScan === true : selectedFull;
-  React10.useEffect(() => {
+  React9.useEffect(() => {
     if (running || !canFullScan || autoFullScan) setFullScan(false);
   }, [running, canFullScan, autoFullScan]);
-  const lastFinished = React10.useRef(progress?.finishedAt);
-  React10.useEffect(() => {
+  const lastFinished = React9.useRef(progress?.finishedAt);
+  React9.useEffect(() => {
     if (running || progress?.finishedAt === void 0 || lastFinished.current === progress.finishedAt) return;
     lastFinished.current = progress.finishedAt;
     if (bulk?.getSnapshot().snapshot?.enabled) void bulk.load?.({ supersede: true });
     onFinished?.();
   }, [running, progress?.finishedAt, onFinished, bulk]);
-  const lastWrite = React10.useRef(latestWrite?.finishedAt);
-  React10.useEffect(() => {
+  const lastWrite = React9.useRef(latestWrite?.finishedAt);
+  React9.useEffect(() => {
     if (latestWrite?.finishedAt === void 0 || lastWrite.current === latestWrite.finishedAt) return;
     lastWrite.current = latestWrite.finishedAt;
     if (latestWrite.written === true && !running) onFinished?.();
   }, [latestWrite?.finishedAt, running, onFinished]);
   if (!observeVerify && !running && !pending && !pendingWrite && !canEnableBulk && !showBulk) {
-    return h9(
+    return h8(
       "div",
       { className: "mvp_card mvp_checker mvp_checker--unavailable" },
-      h9("strong", { className: "mvp_cardTitle" }, t("checker.title")),
-      h9("p", { className: "mvp_cardNote" }, t("checker.hostStale"))
+      h8("strong", { className: "mvp_cardTitle" }, t("checker.title")),
+      h8("p", { className: "mvp_cardNote" }, t("checker.hostStale"))
     );
   }
   const commit = (next) => {
@@ -6178,8 +6051,8 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
     routing.push(t("checker.reliable", { count: progress.publicReliable }));
   }
   if (Number.isFinite(progress?.checkerTargets)) routing.push(t("checker.checkerTargets", { count: progress.checkerTargets }));
-  if (routeLabel2(progress?.checker) !== null && runMode !== "public") {
-    routing.push(t("checker.usedRoute", { target: routeLabel2(progress.checker) }));
+  if (routeLabel(progress?.checker) !== null && runMode !== "public") {
+    routing.push(t("checker.usedRoute", { target: routeLabel(progress.checker) }));
   }
   const searchBackends = ["dsh-free-search", "host-web"].flatMap((backend) => {
     const count = progress?.searchBackends?.[backend];
@@ -6191,10 +6064,10 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
   const sources = Array.isArray(progress?.sources) ? progress.sources : [];
   const sourceFailures = progress?.sourceFailures ?? sources.filter((s) => ["http", "failed", "too-large", "bad-json"].includes(s.status)).length;
   const showWebUsage = runMode !== "public" && progress?.useChecker !== false && (counts.searchCalls > 0 || counts.fetchCalls > 0 || counts.tokens !== "0" || counts.total > 0 && progress?.checkerTargets !== 0);
-  const checkbox = (key, checked, change, disabled = false) => h9(
+  const checkbox = (key, checked, change, disabled = false) => h8(
     "label",
     { className: "mvp_check", title: t(key + "Title") },
-    h9("input", {
+    h8("input", {
       type: "checkbox",
       checked,
       disabled: locked || disabled,
@@ -6203,13 +6076,13 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
         if (!locked && !disabled) change(event.target.checked);
       }
     }),
-    h9("span", null, t(key))
+    h8("span", null, t(key))
   );
-  const select = (key, value, options, change, { placeholder, disabled, title } = {}) => h9(
+  const select = (key, value, options, change, { placeholder, disabled, title } = {}) => h8(
     "label",
     { className: "mvp_field", title },
-    h9("span", { className: "mvp_fieldLabel" }, t(key)),
-    h9(
+    h8("span", { className: "mvp_fieldLabel" }, t(key)),
+    h8(
       "select",
       {
         className: "mvp_select",
@@ -6218,25 +6091,25 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
         "aria-label": t(key),
         onChange: (event) => change(event.target.value)
       },
-      placeholder ? h9("option", { value: "" }, t(placeholder)) : null,
-      options.map(([id2, name]) => h9("option", { key: id2, value: id2 }, name))
+      placeholder ? h8("option", { value: "" }, t(placeholder)) : null,
+      options.map(([id2, name]) => h8("option", { key: id2, value: id2 }, name))
     )
   );
-  return h9(
+  return h8(
     "div",
     { className: "mvp_card mvp_checker" },
-    h9(
+    h8(
       "div",
       { className: "mvp_checkerBar" },
-      h9(
+      h8(
         "button",
         { type: "button", className: "mvp_checkerHead", "aria-expanded": open, "aria-controls": open ? panelId : void 0, onClick: () => setOpen((previous) => !previous) },
-        h9("span", { className: "mvp_chevron", "aria-hidden": true }),
-        h9("span", { className: "mvp_checkerTitle" }, t("checker.title")),
-        h9("span", { className: "mvp_checkerSummary", "aria-live": "polite", "aria-atomic": true }, summary),
-        errors.length > 0 ? h9("span", { className: "mvp_badge" }, t("checker.errorBadge", { count: errors.length })) : null
+        h8("span", { className: "mvp_chevron", "aria-hidden": true }),
+        h8("span", { className: "mvp_checkerTitle" }, t("checker.title")),
+        h8("span", { className: "mvp_checkerSummary", "aria-live": "polite", "aria-atomic": true }, summary),
+        errors.length > 0 ? h8("span", { className: "mvp_badge" }, t("checker.errorBadge", { count: errors.length })) : null
       ),
-      running ? h9("button", {
+      running ? h8("button", {
         type: "button",
         className: "mvp_button",
         disabled: cancelLocked,
@@ -6244,8 +6117,8 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
         onClick: cancel
       }, t(stopping ? "checker.stopping" : "checker.cancel")) : null
     ),
-    running && !runId ? h9("div", { className: "mvp_checkerNote mvp_checkerNotice", role: "status" }, t("checker.stopNoId")) : null,
-    showBulk ? h9(BulkEffortsControl, {
+    running && !runId ? h8("div", { className: "mvp_checkerNote mvp_checkerNotice", role: "status" }, t("checker.stopNoId")) : null,
+    showBulk ? h8(BulkEffortsControl, {
       api: bulk,
       t,
       active: active2,
@@ -6253,23 +6126,23 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
       busy: locked || Boolean(pendingWrite),
       fullScan: !locked && canUse && selectedFull
     }) : null,
-    pendingWrite?.waitEnded != null ? h9(
+    pendingWrite?.waitEnded != null ? h8(
       "div",
       { className: "mvp_checkerNote mvp_checkerNote--warn mvp_checkerNotice", role: "status" },
-      t("checker.pendingWrite", { target: routeLabel2(pendingWrite) })
+      t("checker.pendingWrite", { target: routeLabel(pendingWrite) })
     ) : null,
-    open ? h9(
+    open ? h8(
       "div",
       { id: panelId, className: "mvp_checkerBody" },
-      !canUse ? h9("p", { className: "mvp_checkerHint" }, t("checker.catalogNeeded")) : null,
-      canSetSourceMode ? h9(
+      !canUse ? h8("p", { className: "mvp_checkerHint" }, t("checker.catalogNeeded")) : null,
+      canSetSourceMode ? h8(
         "fieldset",
         { className: "mvp_checkerModes", disabled: locked, "aria-describedby": modeHint },
-        h9("legend", { className: "mvp_fieldLabel" }, t("checker.sourceMode")),
-        SOURCE_MODES.map((mode) => h9(
+        h8("legend", { className: "mvp_fieldLabel" }, t("checker.sourceMode")),
+        SOURCE_MODES.map((mode) => h8(
           "label",
           { key: mode, className: "mvp_checkerMode" },
-          h9("input", {
+          h8("input", {
             type: "radio",
             name: modeGroup,
             value: mode,
@@ -6280,11 +6153,11 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
               commit({ ...pick, mode });
             }
           }),
-          h9("span", null, t("checker.mode." + mode))
+          h8("span", null, t("checker.mode." + mode))
         ))
       ) : null,
-      h9("p", { id: modeHint, className: "mvp_checkerHint" }, t(canSetSourceMode ? "checker.hint." + shownMode : usesChecker ? "checker.description" : "checker.publicDescription")),
-      usesChecker || !canSetSourceMode && canSetMode ? h9(
+      h8("p", { id: modeHint, className: "mvp_checkerHint" }, t(canSetSourceMode ? "checker.hint." + shownMode : usesChecker ? "checker.description" : "checker.publicDescription")),
+      usesChecker || !canSetSourceMode && canSetMode ? h8(
         "div",
         { className: "mvp_checkerForm" },
         !canSetSourceMode && canSetMode ? checkbox("checker.useChecker", usesChecker, (useChecker) => commit({ ...pick, useChecker })) : null,
@@ -6304,16 +6177,16 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
           { placeholder: "checker.chooseModel", disabled: route === null }
         ) : null
       ) : null,
-      !locked && canUse && missingChecker && routeOptions.length === 0 ? h9(
+      !locked && canUse && missingChecker && routeOptions.length === 0 ? h8(
         "p",
         { className: "mvp_checkerHint mvp_checkerNotice" },
         t(canSetMode || canSetSourceMode ? "checker.noRoute" : "checker.noLegacyRoute")
       ) : null,
-      usesChecker || canSetMode || canSetSourceMode ? h9(
+      usesChecker || canSetMode || canSetSourceMode ? h8(
         "details",
         { className: "mvp_checkerDetails" },
-        h9("summary", null, t("checker.advanced")),
-        h9(
+        h8("summary", null, t("checker.advanced")),
+        h8(
           "div",
           { className: "mvp_checkerAdvanced" },
           usesCatalog && (canSetSourceMode || canSetMode) ? checkbox(
@@ -6340,31 +6213,31 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
             { title: t("checker.concurrencyTitle") }
           ) : null
         ),
-        usesChecker ? h9("div", { className: "mvp_checkerNote" }, t("checker.resultsScope")) : null,
-        usesChecker && policy.protectedMode ? h9("div", { className: "mvp_checkerNote" }, t("checker.bulkOnly")) : null,
-        usesChecker && (running ? progress?.writeBack === true : writeBack) && !autoFullScan && !(running ? progress?.fullScan : fullScan) ? h9("div", { className: "mvp_checkerNote" }, t("checker.writeBackScope")) : null
+        usesChecker ? h8("div", { className: "mvp_checkerNote" }, t("checker.resultsScope")) : null,
+        usesChecker && policy.protectedMode ? h8("div", { className: "mvp_checkerNote" }, t("checker.bulkOnly")) : null,
+        usesChecker && (running ? progress?.writeBack === true : writeBack) && !autoFullScan && !(running ? progress?.fullScan : fullScan) ? h8("div", { className: "mvp_checkerNote" }, t("checker.writeBackScope")) : null
       ) : null,
-      !running ? h9(
+      !running ? h8(
         "div",
         { className: "mvp_checkerLaunch" },
         canFullScan && !autoFullScan ? checkbox("checker.fullScan", fullScan, setFullScan) : null,
-        h9(
+        h8(
           "div",
           { className: "mvp_checkerNotice", id: scopeHint },
-          h9("div", { className: "mvp_checkerProgressText" }, t("checker.scopeNow", scope)),
-          showWriteWarning ? h9("div", { className: "mvp_checkerOptionNote" }, t("checker.writeWarning")) : null,
-          showFullWarning && !autoFullScan ? h9("div", { className: "mvp_checkerOptionNote" }, t("checker.fullWarning")) : null,
-          policy.overwrite ? h9(
+          h8("div", { className: "mvp_checkerProgressText" }, t("checker.scopeNow", scope)),
+          showWriteWarning ? h8("div", { className: "mvp_checkerOptionNote" }, t("checker.writeWarning")) : null,
+          showFullWarning && !autoFullScan ? h8("div", { className: "mvp_checkerOptionNote" }, t("checker.fullWarning")) : null,
+          policy.overwrite ? h8(
             "div",
             { className: "mvp_banner mvp_banner--warn", role: "status" },
-            h9("strong", null, t("bulk.overwrite")),
+            h8("strong", null, t("bulk.overwrite")),
             " · ",
             t("bulk.replaceWarning"),
-            needsFull ? h9("div", null, t("checker.requiresFull")) : null
+            needsFull ? h8("div", null, t("checker.requiresFull")) : null
           ) : null,
-          policy.blocked ? h9("div", { className: "mvp_checkerOptionNote" }, t(policy.review ? "checker.reviewFirst" : "checker.waitBulk")) : null
+          policy.blocked ? h8("div", { className: "mvp_checkerOptionNote" }, t(policy.review ? "checker.reviewFirst" : "checker.waitBulk")) : null
         ),
-        h9(
+        h8(
           "button",
           {
             type: "button",
@@ -6377,28 +6250,28 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
           t(usesChecker ? "checker.start" : "checker.startPublic")
         )
       ) : canFullScan && !autoFullScan ? checkbox("checker.fullScan", showFullWarning, setFullScan) : null,
-      (running || finished) && counts.total > 0 ? h9(
+      (running || finished) && counts.total > 0 ? h8(
         "div",
         { className: "mvp_checkerProgress" },
-        running ? h9("div", {
+        running ? h8("div", {
           className: "mvp_progressBar",
           role: "progressbar",
           "aria-label": t("checker.progressLabel"),
           "aria-valuemin": 0,
           "aria-valuemax": counts.total,
           "aria-valuenow": counts.processed
-        }, h9("span", {
+        }, h8("span", {
           className: "mvp_progressFill",
           style: { width: Math.min(100, Math.round(counts.processed / counts.total * 100)) + "%" }
         })) : null,
-        h9("span", { className: "mvp_checkerProgressText" }, t("checker.outcomes", counts))
+        h8("span", { className: "mvp_checkerProgressText" }, t("checker.outcomes", counts))
       ) : null,
-      routing.length || (running || finished) && showWebUsage || progress?.publicOnly > 0 || progress?.aliasMatches > 0 ? h9(
+      routing.length || (running || finished) && showWebUsage || progress?.publicOnly > 0 || progress?.aliasMatches > 0 ? h8(
         "details",
         { className: "mvp_checkerDetails" },
-        h9("summary", null, t("checker.runDetails")),
-        routing.length > 0 ? h9("div", { className: "mvp_checkerProgressText mvp_checkerNotice" }, routing.join(" · ")) : null,
-        (running || finished) && showWebUsage ? h9(
+        h8("summary", null, t("checker.runDetails")),
+        routing.length > 0 ? h8("div", { className: "mvp_checkerProgressText mvp_checkerNotice" }, routing.join(" · ")) : null,
+        (running || finished) && showWebUsage ? h8(
           "div",
           { className: "mvp_checkerProgressText mvp_checkerNotice" },
           t("checker.webCalls", counts),
@@ -6406,57 +6279,57 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
           t("checker.tokens", counts),
           searchBackends.length > 0 ? " · " + t("checker.searchBreakdown", { breakdown: searchBackends.join(" · ") }) : null
         ) : null,
-        !Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0 || (progress?.aliasMatches ?? 0) > 0 ? h9("div", { className: "mvp_checkerProgressText mvp_checkerNotice" }, [
+        !Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0 || (progress?.aliasMatches ?? 0) > 0 ? h8("div", { className: "mvp_checkerProgressText mvp_checkerNotice" }, [
           !Number.isFinite(progress?.publicReliable) && progress?.publicOnly > 0 ? t("checker.catalogResults", { count: progress.publicOnly }) : null,
           progress?.aliasMatches > 0 ? t("checker.aliasMatches", { count: progress.aliasMatches }) : null
         ].filter(Boolean).join(" · ")) : null
       ) : null,
-      sourceFailures > 0 ? h9(
+      sourceFailures > 0 ? h8(
         "div",
         { className: "mvp_checkerNote mvp_checkerNotice mvp_checkerOptionNote" },
         t("checker.sourceFailures", { count: sourceFailures })
       ) : null,
-      latestWrite?.finishedAt != null ? h9("div", {
+      latestWrite?.finishedAt != null ? h8("div", {
         className: "mvp_checkerNote mvp_checkerNotice",
         title: latestWrite.message || latestWrite.reason
-      }, t(latestWrite.written === true ? "checker.lateWriteApplied" : "checker.lateWriteNotApplied", { target: routeLabel2(latestWrite) })) : null,
-      writeBackSkipped ? h9(
+      }, t(latestWrite.written === true ? "checker.lateWriteApplied" : "checker.lateWriteNotApplied", { target: routeLabel(latestWrite) })) : null,
+      writeBackSkipped ? h8(
         "div",
         { className: "mvp_checkerNote mvp_checkerNotice" },
         t("checker.writeBackSkipped", { count: counts.skippedKnown })
       ) : null,
       errors.length > 0 ? errorsView(errors, t, notices.length > 0) : null,
-      activeBatches.length > 0 ? h9(
+      activeBatches.length > 0 ? h8(
         "div",
         { className: "mvp_sources", "aria-label": t("checker.activeBatches") },
-        h9("div", { className: "mvp_sourcesTitle" }, t("checker.activeBatches")),
-        h9("ul", { className: "mvp_sourceList" }, activeBatches.slice(0, MAX_ACTIVE_BATCH_LINES).map((batch, index) => h9(
+        h8("div", { className: "mvp_sourcesTitle" }, t("checker.activeBatches")),
+        h8("ul", { className: "mvp_sourceList" }, activeBatches.slice(0, MAX_ACTIVE_BATCH_LINES).map((batch, index) => h8(
           "li",
           { key: index },
-          h9("span", { className: "mvp_sourceState" }, BATCH_STAGES.includes(batch.stage) ? t("checker.stage." + batch.stage) : String(batch.stage ?? t("checker.stage.checker"))),
-          h9("span", { className: "mvp_sourceName" }, Array.isArray(batch.ids) ? batch.ids.map(String).join(", ") : "")
+          h8("span", { className: "mvp_sourceState" }, BATCH_STAGES.includes(batch.stage) ? t("checker.stage." + batch.stage) : String(batch.stage ?? t("checker.stage.checker"))),
+          h8("span", { className: "mvp_sourceName" }, Array.isArray(batch.ids) ? batch.ids.map(String).join(", ") : "")
         ))),
-        activeBatches.length > MAX_ACTIVE_BATCH_LINES ? h9(
+        activeBatches.length > MAX_ACTIVE_BATCH_LINES ? h8(
           "div",
           { className: "mvp_checkerNote" },
           t("checker.activeMore", { count: activeBatches.length - MAX_ACTIVE_BATCH_LINES })
         ) : null
       ) : null,
-      sources.length > 0 ? h9(
+      sources.length > 0 ? h8(
         "details",
         { className: "mvp_checkerDetails" },
-        h9("summary", null, t("checker.sourcesTitle"), " · ", t("checker.sourceSummary", {
+        h8("summary", null, t("checker.sourcesTitle"), " · ", t("checker.sourceSummary", {
           complete: sources.filter((source) => ["ok", "empty"].includes(source.status)).length,
           total: sources.length
         })),
-        h9("ul", { className: "mvp_sourceList" }, sources.map((source, index) => h9(
+        h8("ul", { className: "mvp_sourceList" }, sources.map((source, index) => h8(
           "li",
           { key: index, className: ["ok", "empty"].includes(source.status) ? "mvp_source--ok" : "mvp_source--bad" },
-          h9("span", { className: "mvp_sourceName" }, String(source.name)),
-          h9("span", { className: "mvp_sourceState" }, t("checker.source." + String(source.status))),
-          source.attempts > 1 ? h9("span", { className: "mvp_sourceCount" }, t("checker.sourceAttempts", { count: source.attempts })) : null,
-          source.models > 0 ? h9("span", { className: "mvp_sourceCount" }, t("checker.sourceModels", { count: source.models })) : null,
-          source.message ? h9("span", { className: "mvp_sourceMsg", title: String(source.message) }, shortError(source.message)) : null
+          h8("span", { className: "mvp_sourceName" }, String(source.name)),
+          h8("span", { className: "mvp_sourceState" }, t("checker.source." + String(source.status))),
+          source.attempts > 1 ? h8("span", { className: "mvp_sourceCount" }, t("checker.sourceAttempts", { count: source.attempts })) : null,
+          source.models > 0 ? h8("span", { className: "mvp_sourceCount" }, t("checker.sourceModels", { count: source.models })) : null,
+          source.message ? h8("span", { className: "mvp_sourceMsg", title: String(source.message) }, shortError(source.message)) : null
         )))
       ) : null
     ) : null
@@ -6464,23 +6337,23 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
 }
 
 // client-src/support-panels.mjs
-var React11 = require("react");
-var h10 = React11.createElement;
+var React10 = require("react");
+var h9 = React10.createElement;
 var PROJECT_URL = "https://github.com/TZYCeng/DSH-The-Model-List";
 var has = (features, flag) => Array.isArray(features) && features.includes(flag);
-var externalLink = (href, label2) => h10(
+var externalLink = (href, label2) => h9(
   "a",
   { href, target: "_blank", rel: "noopener noreferrer" },
   label2,
-  h10("span", { "aria-hidden": true }, " ↗")
+  h9("span", { "aria-hidden": true }, " ↗")
 );
-var button = (label2, click, disabled = false) => h10("button", { className: "mvp_button mvp_button--quiet", type: "button", onClick: click, disabled }, label2);
+var button = (label2, click, disabled = false) => h9("button", { className: "mvp_button mvp_button--quiet", type: "button", onClick: click, disabled }, label2);
 var supportCss = `.mvp_support{margin:6px 0;color:var(--dsw-alias-label-primary);font-size:12px}.mvp_supportLine{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.mvp_supportResult{margin-top:6px;overflow-wrap:anywhere}`;
 var debugCss = `${supportCss}.mvp_support .mvp_supportHint{font-size:11px;color:var(--dsw-alias-label-secondary)}.mvp_support input{cursor:pointer}.mvp_support .mvp_supportList{max-height:13rem;overflow:auto;display:grid;gap:2px;padding:4px;background:var(--dsw-alias-bg-layer-1);border-radius:5px}.mvp_supportList code{overflow-wrap:anywhere;font:11px/1.4 ui-monospace,monospace}`;
 var aboutCss = `${supportCss}.mvp_supportAbout{margin-top:12px;border-top:1px solid var(--dsw-alias-border-l2);padding-top:9px}.mvp_supportAbout summary{cursor:pointer;font-weight:500}.mvp_supportAbout a{color:var(--dsw-alias-label-primary);text-decoration:underline;text-underline-offset:2px}`;
-async function supportRequest(endpoint2, signal, body) {
-  const fetcher = endpoint2.startsWith("diagnostics") ? fetch : tracedFetch;
-  const response = await fetcher(API + "/" + endpoint2, {
+async function supportRequest(endpoint, signal, body) {
+  const fetcher = endpoint.startsWith("diagnostics") ? fetch : tracedFetch;
+  const response = await fetcher(API + "/" + endpoint, {
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
@@ -6495,9 +6368,9 @@ async function supportRequest(endpoint2, signal, body) {
   return reply.value;
 }
 function useSupportRequest(enabled, receive) {
-  const [state, update] = React11.useState({ data: null, busy: false, error: false });
-  const ref = React11.useRef({ previous: null, active: true });
-  React11.useEffect(() => {
+  const [state, update] = React10.useState({ data: null, busy: false, error: false });
+  const ref = React10.useRef({ previous: null, active: true });
+  React10.useEffect(() => {
     ref.current.active = true;
     return () => {
       ref.current.active = false;
@@ -6534,14 +6407,14 @@ function useSupportRequest(enabled, receive) {
 }
 function DebugPanel({ t, features }) {
   const supported = has(features, "diagnostics");
-  const [open, setOpen] = React11.useState(false);
-  const [copied, setCopied] = React11.useState(null);
+  const [open, setOpen] = React10.useState(false);
+  const [copied, setCopied] = React10.useState(null);
   const s = useSupportRequest(supported, (data2) => setClientTraceSession(data2.enabled ? data2.epoch : null));
   const load = () => s.call("diagnostics" + (open ? "?detail=1" : ""));
-  React11.useEffect(() => {
+  React10.useEffect(() => {
     if (supported) void load();
   }, [open, supported]);
-  React11.useEffect(() => {
+  React10.useEffect(() => {
     if (!supported || !open || !s.data?.enabled) return;
     const timer2 = setInterval(() => {
       if (s.idle()) void s.call("diagnostics?detail=1", void 0, { silent: true });
@@ -6562,42 +6435,42 @@ function DebugPanel({ t, features }) {
       setCopied("support.error");
     }
   };
-  return h10(
+  return h9(
     "div",
     { className: "mvp_support" },
-    h10("style", null, debugCss),
-    h10(
+    h9("style", null, debugCss),
+    h9(
       "div",
       { className: "mvp_supportLine" },
-      h10(
+      h9(
         "label",
         { className: "mvp_supportLine" },
-        h10("input", { type: "checkbox", role: "switch", checked: enabled, "aria-checked": enabled, disabled: !data || s.busy, "aria-label": t("support.debugSwitch"), onChange: toggle }),
+        h9("input", { type: "checkbox", role: "switch", checked: enabled, "aria-checked": enabled, disabled: !data || s.busy, "aria-label": t("support.debugSwitch"), onChange: toggle }),
         t("support.debug")
       ),
-      enabled ? h10("small", { role: "status" }, t("support.traceOn")) : null,
-      h10("button", { className: "mvp_button mvp_button--quiet", type: "button", "aria-expanded": open, disabled: s.busy, onClick: () => {
+      enabled ? h9("small", { role: "status" }, t("support.traceOn")) : null,
+      h9("button", { className: "mvp_button mvp_button--quiet", type: "button", "aria-expanded": open, disabled: s.busy, onClick: () => {
         setCopied(null);
         setOpen(!open);
       } }, t(open ? "support.hide" : "support.view")),
-      s.error ? h10("span", { role: "alert" }, t("support.error"), button(t("support.refresh"), load, s.busy)) : null
+      s.error ? h9("span", { role: "alert" }, t("support.error"), button(t("support.refresh"), load, s.busy)) : null
     ),
-    open ? h10(
+    open ? h9(
       "div",
       { className: "mvp_supportResult" },
-      h10("p", { className: "mvp_supportHint" }, t("support.debugHint")),
-      data?.file ? h10("p", { className: "mvp_supportHint" }, t("support.file", { path: data.file })) : null,
-      data?.diskError ? h10("p", { role: "alert" }, t("support.diskError")) : null,
-      data?.dropped ? h10("span", { className: "mvp_supportHint" }, t("support.dropped", { count: data.dropped })) : null,
-      entries.length ? h10("div", { className: "mvp_supportList", tabIndex: 0, "aria-label": t("support.debug") }, entries.slice().reverse().map((e) => h10(
+      h9("p", { className: "mvp_supportHint" }, t("support.debugHint")),
+      data?.file ? h9("p", { className: "mvp_supportHint" }, t("support.file", { path: data.file })) : null,
+      data?.diskError ? h9("p", { role: "alert" }, t("support.diskError")) : null,
+      data?.dropped ? h9("span", { className: "mvp_supportHint" }, t("support.dropped", { count: data.dropped })) : null,
+      entries.length ? h9("div", { className: "mvp_supportList", tabIndex: 0, "aria-label": t("support.debug") }, entries.slice().reverse().map((e) => h9(
         "code",
         { key: e.seq },
         new Date(e.at).toLocaleTimeString() + "  " + e.origin + " · " + e.module + " / " + e.step + "  " + JSON.stringify(e.data)
-      ))) : h10("p", { className: "mvp_supportHint" }, t("support.empty")),
-      h10("div", { className: "mvp_supportLine" }, button(t("support.copy"), copy, !entries.length), button(t("support.clear"), () => {
+      ))) : h9("p", { className: "mvp_supportHint" }, t("support.empty")),
+      h9("div", { className: "mvp_supportLine" }, button(t("support.copy"), copy, !entries.length), button(t("support.clear"), () => {
         setCopied(null);
         void s.call("diagnostics", { action: "clear" });
-      }, !entries.length || s.busy), copied ? h10("span", { role: "status" }, t(copied)) : null)
+      }, !entries.length || s.busy), copied ? h9("span", { role: "status" }, t(copied)) : null)
     ) : null
   );
 }
@@ -6616,57 +6489,57 @@ function versionCheckLabel(state, t) {
 function AboutPanel({ t, features, active: active2 = true }) {
   const supported = has(features, "versionInfo");
   const canCheck = supported && has(features, "versionCheck");
-  const [open, setOpen] = React11.useState(false);
+  const [open, setOpen] = React10.useState(false);
   const s = useSupportRequest(supported);
   const check = useSupportRequest(canCheck);
-  React11.useEffect(() => {
+  React10.useEffect(() => {
     if (active2 && open && supported) void s.call("version");
   }, [active2, open, supported]);
   const current = s.data?.current ?? check.data?.current;
   const updateAvailable = !check.busy && !check.error && check.data?.comparison === "update-available";
-  return h10(
+  return h9(
     "details",
     { className: "mvp_support mvp_supportAbout", open, onToggle: (e) => setOpen(e.currentTarget.open) },
-    h10("summary", null, t("support.about")),
-    h10("style", null, aboutCss),
-    open ? h10(
+    h9("summary", null, t("support.about")),
+    h9("style", null, aboutCss),
+    open ? h9(
       "div",
       { className: "mvp_supportResult" },
-      supported ? h10(
+      supported ? h9(
         "div",
         { className: "mvp_supportLine" },
-        h10("span", null, t("support.current") + ": " + (typeof current === "string" ? current : "—")),
+        h9("span", null, t("support.current") + ": " + (typeof current === "string" ? current : "—")),
         canCheck ? button(t("support.check"), () => {
           if (check.idle()) void check.call("version?check=1");
         }, check.busy) : null,
-        s.error && typeof current !== "string" ? h10("small", { role: "alert" }, t("support.error")) : null
-      ) : h10("p", null, t("support.old")),
-      canCheck ? h10(
+        s.error && typeof current !== "string" ? h9("small", { role: "alert" }, t("support.error")) : null
+      ) : h9("p", null, t("support.old")),
+      canCheck ? h9(
         "div",
         { className: "mvp_supportLine" },
-        h10("span", { role: "status" }, versionCheckLabel(check, t)),
+        h9("span", { role: "status" }, versionCheckLabel(check, t)),
         updateAvailable ? externalLink(PROJECT_URL + "/releases", t("support.releases")) : null
       ) : null,
-      h10(
+      h9(
         "div",
         { className: "mvp_supportLine" },
         externalLink(PROJECT_URL, t("support.successor")),
         externalLink(PROJECT_URL, t("support.star")),
         externalLink(PROJECT_URL + "/issues", t("support.issues"))
       ),
-      active2 && has(features, "diagnostics") ? h10(
+      active2 && has(features, "diagnostics") ? h9(
         "section",
         { className: "mvp_diagnosticsCard", "aria-label": t("page.diagnosticsTitle") },
-        h10("strong", { className: "mvp_cardTitle" }, t("page.diagnosticsTitle")),
-        h10(DebugPanel, { t, features })
+        h9("strong", { className: "mvp_cardTitle" }, t("page.diagnosticsTitle")),
+        h9(DebugPanel, { t, features })
       ) : null
     ) : null
   );
 }
 
 // client-src/subagent-view.mjs
-var React12 = require("react");
-var h11 = React12.createElement;
+var React11 = require("react");
+var h10 = React11.createElement;
 var DESCRIPTION_LIMIT = 160;
 var keyOf3 = (row) => overrideIdentity(row.provider, row.model);
 var routeOf = ({ provider, model }) => ({ provider, model });
@@ -6814,13 +6687,13 @@ function availableModels(groups, selected, query) {
 function SubagentDescriptions({ api, catalog, t }) {
   const state = useSource(api);
   const { snapshot } = state;
-  const [open, setOpen] = React12.useState(false);
-  const [expanded, setExpanded] = React12.useState(false);
-  const [search, setSearch] = React12.useState(null);
-  const [local, setLocal] = React12.useState(null);
-  const [feedback, setFeedback] = React12.useState(null);
-  const shareId = React12.useId(), promptId = React12.useId(), listId = React12.useId(), pickerId = React12.useId();
-  const addButton = React12.useRef(null);
+  const [open, setOpen] = React11.useState(false);
+  const [expanded, setExpanded] = React11.useState(false);
+  const [search, setSearch] = React11.useState(null);
+  const [local, setLocal] = React11.useState(null);
+  const [feedback, setFeedback] = React11.useState(null);
+  const shareId = React11.useId(), promptId = React11.useId(), listId = React11.useId(), pickerId = React11.useId();
+  const addButton = React11.useRef(null);
   const identity = { epoch: state.epoch, instance: snapshot?.instance };
   const draft = belongs(local, state) ? local : null;
   const { selected, retained, conflicts, patch } = project(snapshot, draft);
@@ -6894,12 +6767,12 @@ function SubagentDescriptions({ api, catalog, t }) {
   const deliverySwitch = (id2, label2, help, field) => {
     const checked = patch[field] ?? snapshot[field];
     const disabled = locked || conflicts.has(field) || !checked && !snapshot.nativeAvailable;
-    return h11(
+    return h10(
       "div",
       { className: "mvp_sad_share" },
-      h11("span", { id: id2, title: t(help) }, t(label2)),
-      h11("span", { id: id2 + "-help", hidden: true }, t(help)),
-      h11("button", {
+      h10("span", { id: id2, title: t(help) }, t(label2)),
+      h10("span", { id: id2 + "-help", hidden: true }, t(help)),
+      h10("button", {
         type: "button",
         role: "switch",
         className: "mvp_switch",
@@ -6913,7 +6786,7 @@ function SubagentDescriptions({ api, catalog, t }) {
             else next.switches[field] = !checked;
           });
         }
-      }, h11("span", { className: "mvp_thumb" }))
+      }, h10("span", { className: "mvp_thumb" }))
     );
   };
   const closeSearch = () => {
@@ -6922,7 +6795,7 @@ function SubagentDescriptions({ api, catalog, t }) {
   };
   const picker = () => {
     const options = availableModels(catalog.groups, selected, search.query);
-    return h11(
+    return h10(
       "div",
       { id: pickerId, className: "mvp_sad_picker", onKeyDown: (event) => {
         if (event.key === "Escape") {
@@ -6931,7 +6804,7 @@ function SubagentDescriptions({ api, catalog, t }) {
           closeSearch();
         }
       } },
-      h11("input", {
+      h10("input", {
         type: "search",
         className: "mvp_sad_input mvp_sad_search",
         autoFocus: true,
@@ -6940,7 +6813,7 @@ function SubagentDescriptions({ api, catalog, t }) {
         "aria-label": t("subagent.search"),
         onChange: (event) => setSearch({ ...identity, query: event.currentTarget.value })
       }),
-      options.size ? h11("div", { className: "mvp_sad_candidates" }, [...options].map(([key, route]) => h11("button", {
+      options.size ? h10("div", { className: "mvp_sad_candidates" }, [...options].map(([key, route]) => h10("button", {
         key,
         type: "button",
         className: "mvp_button mvp_button--quiet",
@@ -6951,21 +6824,21 @@ function SubagentDescriptions({ api, catalog, t }) {
           setExpanded(true);
           closeSearch();
         }
-      }, h11("span", null, route.model), h11("small", null, route.provider)))) : h11("p", { className: "mvp_sad_status", role: "status" }, t("subagent.noMatches"))
+      }, h10("span", null, route.model), h10("small", null, route.provider)))) : h10("p", { className: "mvp_sad_status", role: "status" }, t("subagent.noMatches"))
     );
   };
-  const modelList = () => h11(
+  const modelList = () => h10(
     "div",
     { id: listId, hidden: !expanded },
-    selected.size ? h11("div", { className: "mvp_sad_models" }, [...selected].map(([key, row]) => {
+    selected.size ? h10("div", { className: "mvp_sad_models" }, [...selected].map(([key, row]) => {
       const { provider, model, description } = row;
       const conflicted = conflicts.has(key);
       const removeLabel = t("subagent.removeModel", { provider, model });
-      return h11(
+      return h10(
         "div",
         { key, className: "mvp_sad_row mvp_sad_choice" },
-        h11("span", { className: "mvp_sad_model" }, h11("strong", null, model), h11("small", null, provider)),
-        h11("input", {
+        h10("span", { className: "mvp_sad_model" }, h10("strong", null, model), h10("small", null, provider)),
+        h10("input", {
           type: "text",
           className: "mvp_sad_input",
           "aria-label": t("subagent.description", { provider, model }),
@@ -6976,7 +6849,7 @@ function SubagentDescriptions({ api, catalog, t }) {
           value: description,
           onChange: (event) => edit(row, true, event.currentTarget.value)
         }),
-        snapshot.nativeWritable ? h11("button", {
+        snapshot.nativeWritable ? h10("button", {
           type: "button",
           className: "mvp_button mvp_button--quiet mvp_sad_remove",
           title: removeLabel,
@@ -6985,40 +6858,40 @@ function SubagentDescriptions({ api, catalog, t }) {
           onClick: () => edit(row, false)
         }, "×") : null
       );
-    })) : canAdd ? h11("p", { className: "mvp_sad_status" }, t("subagent.empty")) : null
+    })) : canAdd ? h10("p", { className: "mvp_sad_status" }, t("subagent.empty")) : null
   );
-  return h11(
+  return h10(
     "details",
     { className: "mvp_card", open, onToggle: (event) => setOpen(event.currentTarget.open) },
-    h11(
+    h10(
       "summary",
       { className: "mvp_sad_head" },
-      h11("strong", null, t("subagent.title")),
-      flags.length ? h11("span", { className: "mvp_sad_status" }, flags.join(" · ")) : null
+      h10("strong", null, t("subagent.title")),
+      flags.length ? h10("span", { className: "mvp_sad_status" }, flags.join(" · ")) : null
     ),
-    open ? h11(
+    open ? h10(
       "div",
       { className: "mvp_sad_body" },
-      !snapshot && state.status !== "error" ? h11("p", { className: "mvp_sad_status", role: "status" }, t("subagent.loading")) : null,
+      !snapshot && state.status !== "error" ? h10("p", { className: "mvp_sad_status", role: "status" }, t("subagent.loading")) : null,
       snapshot ? deliverySwitch(shareId, "subagent.sharing", "subagent.shareHelp", "enabled") : null,
       typeof snapshot?.injectIntoPrompt === "boolean" ? deliverySwitch(promptId, "subagent.promptInjection", "subagent.promptHelp", "injectIntoPrompt") : null,
-      snapshot ? h11(
+      snapshot ? h10(
         "p",
         { className: "mvp_sad_status" },
         t(!snapshot.nativeAvailable ? snapshot.enabled || snapshot.injectIntoPrompt ? "subagent.deliveryPaused" : "subagent.nativeUnavailable" : !snapshot.nativeEnabled ? "subagent.nativeSetup" : selected.size ? "subagent.sessionScope" : "subagent.clearLast")
       ) : null,
-      snapshot && !snapshot.writable ? h11("p", { className: "mvp_sad_status" }, t("subagent.readOnly")) : null,
-      snapshot?.nativeAvailable ? h11(
+      snapshot && !snapshot.writable ? h10("p", { className: "mvp_sad_status" }, t("subagent.readOnly")) : null,
+      snapshot?.nativeAvailable ? h10(
         "div",
         { className: "mvp_sad_select" },
-        h11("button", {
+        h10("button", {
           type: "button",
           className: "mvp_button mvp_button--quiet",
           "aria-expanded": expanded,
           "aria-controls": listId,
           onClick: () => setExpanded(!expanded)
         }, t("subagent.models", { count: selected.size })),
-        snapshot.nativeWritable ? h11("button", {
+        snapshot.nativeWritable ? h10("button", {
           type: "button",
           className: "mvp_button",
           disabled: !canAdd,
@@ -7032,15 +6905,15 @@ function SubagentDescriptions({ api, catalog, t }) {
       ) : null,
       picking ? picker() : null,
       snapshot?.nativeAvailable ? modelList() : null,
-      retained.size ? h11(
+      retained.size ? h10(
         "details",
         { className: "mvp_details" },
-        h11("summary", null, t("subagent.retained", { count: retained.size })),
-        h11("div", { className: "mvp_sad_models" }, [...retained].map(([key, row]) => h11(
+        h10("summary", null, t("subagent.retained", { count: retained.size })),
+        h10("div", { className: "mvp_sad_models" }, [...retained].map(([key, row]) => h10(
           "div",
           { className: "mvp_sad_row", key },
-          h11("span", { className: "mvp_sad_model" }, h11("strong", null, row.model), h11("small", null, row.provider), h11("span", null, row.description)),
-          h11("div", { className: "mvp_sad_actions" }, h11("button", {
+          h10("span", { className: "mvp_sad_model" }, h10("strong", null, row.model), h10("small", null, row.provider), h10("span", null, row.description)),
+          h10("div", { className: "mvp_sad_actions" }, h10("button", {
             type: "button",
             className: "mvp_button",
             "aria-label": t("subagent.removeNamed", routeOf(row)),
@@ -7049,35 +6922,35 @@ function SubagentDescriptions({ api, catalog, t }) {
           }, t("subagent.remove")))
         )))
       ) : null,
-      conflicts.size ? h11(
+      conflicts.size ? h10(
         "div",
         { className: "mvp_sad_actions" },
-        h11("span", { role: "alert" }, t("subagent.draftStale", { count: conflicts.size })),
-        h11("button", {
+        h10("span", { role: "alert" }, t("subagent.draftStale", { count: conflicts.size })),
+        h10("button", {
           type: "button",
           className: "mvp_button",
           disabled: locked,
           onClick: () => forget(conflicts)
         }, t("subagent.discardStale"))
       ) : null,
-      state.status === "error" ? h11(
+      state.status === "error" ? h10(
         "div",
         { className: "mvp_sad_actions", role: "alert" },
         t("subagent.loadFailed"),
-        h11("button", { type: "button", className: "mvp_button", onClick: reload }, t("subagent.retry"))
+        h10("button", { type: "button", className: "mvp_button", onClick: reload }, t("subagent.retry"))
       ) : null,
-      state.lostReply ? h11(
+      state.lostReply ? h10(
         "div",
         { className: "mvp_sad_actions", role: "alert" },
         t("subagent.previousHost"),
-        h11("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: api.clearLostReply }, t("page.dismissReceipt"))
+        h10("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: api.clearLostReply }, t("page.dismissReceipt"))
       ) : null,
-      both ? h11("p", { className: "mvp_sad_status" }, t("subagent.separate")) : null,
-      snapshot ? h11(
+      both ? h10("p", { className: "mvp_sad_status" }, t("subagent.separate")) : null,
+      snapshot ? h10(
         "div",
         { className: "mvp_sad_actions" },
-        h11("button", { type: "button", className: "mvp_button mvp_button--accent", disabled: locked || !dirty, onClick: save }, t("subagent.save")),
-        draft ? h11("button", {
+        h10("button", { type: "button", className: "mvp_button mvp_button--accent", disabled: locked || !dirty, onClick: save }, t("subagent.save")),
+        draft ? h10("button", {
           type: "button",
           className: "mvp_button mvp_button--quiet",
           disabled: state.pending,
@@ -7087,7 +6960,7 @@ function SubagentDescriptions({ api, catalog, t }) {
             setSearch(null);
           }
         }, t("subagent.discard")) : null,
-        state.pending || notice ? h11(
+        state.pending || notice ? h10(
           "span",
           { className: "mvp_sad_status", role: notice && notice !== "subagent.saved" ? "alert" : "status" },
           t(state.pending ? "subagent.saving" : notice)
@@ -7098,14 +6971,14 @@ function SubagentDescriptions({ api, catalog, t }) {
 }
 
 // client-src/command-mode-view.mjs
-var React13 = require("react");
-var h12 = React13.createElement;
+var React12 = require("react");
+var h11 = React12.createElement;
 function CommandModeSettings({ api, t }) {
   const state = useSource(api);
   const { snapshot, pending, refreshing, lostReply } = state;
-  const [saveUnconfirmed, setSaveUnconfirmed] = React13.useState(false);
-  const titleId = React13.useId();
-  const helpId = React13.useId();
+  const [saveUnconfirmed, setSaveUnconfirmed] = React12.useState(false);
+  const titleId = React12.useId();
+  const helpId = React12.useId();
   const disabled = state.status !== "ready" || pending || refreshing || !snapshot?.writable;
   const loadFailed = state.status === "error";
   const failed = lostReply || saveUnconfirmed || loadFailed;
@@ -7122,14 +6995,14 @@ function CommandModeSettings({ api, t }) {
     if (!saved) setSaveUnconfirmed(true);
   };
   const status = pending ? "commandMode.saving" : refreshing || state.status === "idle" ? "commandMode.loading" : snapshot ? snapshot.enabled ? "commandMode.enabled" : "commandMode.disabled" : null;
-  return h12(
+  return h11(
     "section",
     { className: "mvp_card", "aria-labelledby": titleId },
-    h12(
+    h11(
       "div",
       { className: "mvp_commandModeRow" },
-      h12("strong", { className: "mvp_cardTitle", id: titleId, title: t("commandMode.help") }, t("commandMode.title")),
-      h12(
+      h11("strong", { className: "mvp_cardTitle", id: titleId, title: t("commandMode.help") }, t("commandMode.title")),
+      h11(
         "button",
         {
           type: "button",
@@ -7141,17 +7014,17 @@ function CommandModeSettings({ api, t }) {
           disabled,
           onClick: toggle
         },
-        h12("span", { className: "mvp_thumb" })
+        h11("span", { className: "mvp_thumb" })
       )
     ),
-    h12("span", { id: helpId, hidden: true }, t("commandMode.help")),
-    status ? h12("p", { className: "mvp_cardNote", role: "status" }, t(status)) : null,
-    snapshot && !snapshot.writable ? h12("p", { className: "mvp_cardNote" }, t("commandMode.readOnly")) : null,
-    failed ? h12(
+    h11("span", { id: helpId, hidden: true }, t("commandMode.help")),
+    status ? h11("p", { className: "mvp_cardNote", role: "status" }, t(status)) : null,
+    snapshot && !snapshot.writable ? h11("p", { className: "mvp_cardNote" }, t("commandMode.readOnly")) : null,
+    failed ? h11(
       "div",
       { className: "mvp_commandModeActions", role: "alert" },
-      h12("span", { className: "mvp_cardNote" }, t(lostReply ? "commandMode.unconfirmed" : saveUnconfirmed ? "commandMode.saveFailed" : "commandMode.loadFailed")),
-      h12("button", { type: "button", className: "mvp_button", disabled: pending || refreshing, onClick: readAgain }, t("commandMode.retry"))
+      h11("span", { className: "mvp_cardNote" }, t(lostReply ? "commandMode.unconfirmed" : saveUnconfirmed ? "commandMode.saveFailed" : "commandMode.loadFailed")),
+      h11("button", { type: "button", className: "mvp_button", disabled: pending || refreshing, onClick: readAgain }, t("commandMode.retry"))
     ) : null
   );
 }
@@ -7164,41 +7037,40 @@ var knownNames = /* @__PURE__ */ new Set([
   "capability-verifier",
   "bulk-efforts",
   "subagent-descriptions",
-  "command-mode",
-  "backup"
+  "command-mode"
 ]);
-function FeatureOverview({ h: h15, t, features, React: React16, request: request3 }) {
+function FeatureOverview({ h: h14, t, features, React: React15, request: request2 }) {
   const label2 = (key) => t("features." + key);
-  const [state, setState] = React16.useState(null);
-  const [busy, setBusy] = React16.useState("");
-  const [error, setError] = React16.useState(null);
-  const [notice, setNotice] = React16.useState("");
-  const current = React16.useRef(null);
-  const hintId = React16.useId();
-  React16.useEffect(() => {
+  const [state, setState] = React15.useState(null);
+  const [busy, setBusy] = React15.useState("");
+  const [error, setError] = React15.useState(null);
+  const [notice, setNotice] = React15.useState("");
+  const current = React15.useRef(null);
+  const hintId = React15.useId();
+  React15.useEffect(() => {
     void run("manage");
     return () => {
       current.current?.abort();
       current.current = null;
     };
   }, []);
-  async function run(action, payload2) {
+  async function run(action, payload) {
     if (current.current) return;
     const controller = new AbortController();
     current.current = controller;
     setError(null);
     setNotice("");
-    setBusy(action === "install" ? "downloading" : payload2 ? "saving" : "loading");
+    setBusy(action === "install" ? "downloading" : payload ? "saving" : "loading");
     try {
-      const next = await request3("/features/" + action, controller.signal, payload2);
+      const next = await request2("/features/" + action, controller.signal, payload);
       if (controller.signal.aborted) return;
       if (!Array.isArray(next?.features)) throw new Error("invalid feature manifest");
       setState(next);
-      if (payload2) setNotice(action === "install" ? "installed" : payload2.id === "verification-guide" ? "removed" : "saved");
+      if (payload) setNotice(action === "install" ? "installed" : payload.id === "verification-guide" ? "removed" : "saved");
     } catch {
       if (!controller.signal.aborted) setError({
-        id: payload2?.id,
-        message: action === "install" ? "downloadError" : payload2 ? "saveError" : "loadError"
+        id: payload?.id,
+        message: action === "install" ? "downloadError" : payload ? "saveError" : "loadError"
       });
     } finally {
       if (current.current === controller) current.current = null;
@@ -7207,109 +7079,103 @@ function FeatureOverview({ h: h15, t, features, React: React16, request: request
   }
   const groups = groupFeatures(state?.features ?? features);
   const running = new Map(normalizeFeatureManifest(features).map((item) => [item.id, item.enabled]));
-  const rowError = (id2) => error?.id === id2 && h15("div", { role: "alert", className: "mvp_editorError" }, label2(error.message));
-  const verification = groups.get("verification");
-  const enabled = (id2) => verification.some((item) => item.id === id2 && item.enabled);
+  const enabled = (id2) => groups.get("models").some((item) => item.id === id2 && item.enabled);
   const disabled = Boolean(busy) || !state?.writable;
-  const note = (text, id2) => h15("p", { className: "mvp_cardNote", id: id2 }, text);
-  const button2 = (key, title, click, describedBy) => h15("button", {
-    type: "button",
-    className: "mvp_button",
-    disabled,
-    onClick: click,
-    "aria-describedby": describedBy,
-    "aria-label": `${label2(key)} · ${title}`
-  }, label2(key));
+  const name = (item) => knownNames.has(item.id) ? label2("name." + item.id) : item.id;
+  const note = (text, id2) => h14("p", { className: "mvp_cardNote", id: id2 }, text);
+  const rowError = (id2) => error?.id === id2 && h14("div", { role: "alert", className: "mvp_editorError" }, label2(error.message));
   function row(item) {
-    const title = knownNames.has(item.id) ? label2("name." + item.id) : item.id;
-    const source = ["bundled", "official", "github"].includes(item.source) ? item.source : "other";
-    const fixed = item.id === "response-compat" ? "independent" : "required";
+    const title = name(item);
     const pending = state?.pending && running.has(item.id) && running.get(item.id) !== item.enabled;
-    const status = pending ? item.enabled ? "pendingEnable" : "pendingDisable" : item.enabled ? "enabled" : "disabled";
-    const hint = item.id === "capability-verifier" && enabled("bulk-efforts") ? "cascade" : item.id === "bulk-efforts" && !enabled("capability-verifier") ? "requires" : null;
-    return h15(
+    const dependency = item.id === "capability-verifier" && enabled("bulk-efforts") ? "cascade" : item.id === "bulk-efforts" && !enabled("capability-verifier") ? "requires" : null;
+    const hint = [pending && label2(item.enabled ? "pendingEnable" : "pendingDisable"), dependency && label2(dependency)].filter(Boolean).join(" · ");
+    const descriptionId = hint ? `${hintId}-${item.id}` : void 0;
+    return h14(
       "li",
       { key: item.id, className: "mvp_featureRow" },
-      h15(
-        "div",
-        null,
-        h15("span", null, title),
-        note([label2("source." + source), label2(item.removable ? status : fixed)].join(" · ")),
-        hint && note(label2(hint), `${hintId}-${item.id}`),
-        rowError(item.id)
-      ),
-      item.removable && button2(
-        item.enabled ? "disable" : "enable",
-        title,
-        () => run("change", { id: item.id, enabled: !item.enabled }),
-        hint ? `${hintId}-${item.id}` : void 0
-      )
+      h14("div", null, title, hint && note(hint, descriptionId), rowError(item.id)),
+      h14("button", {
+        type: "button",
+        className: "mvp_switch",
+        role: "switch",
+        disabled,
+        "aria-label": title,
+        "aria-checked": item.enabled,
+        "aria-describedby": descriptionId,
+        onClick: () => run("change", { id: item.id, enabled: !item.enabled })
+      }, h14("span", { className: "mvp_thumb", "aria-hidden": true }))
     );
   }
-  const locale = label2("guide.locale") === "zh" ? "zh" : "en";
-  const payload = { id: "verification-guide" };
-  const guide = state && h15(
-    "section",
-    { className: "mvp_featureGroup" },
-    h15("h4", { className: "mvp_cardTitle" }, label2("source.github")),
-    h15(
+  function guide() {
+    const locale = label2("guide.locale") === "zh" ? "zh" : "en";
+    const payload = { id: "verification-guide" };
+    const action = label2(state.guide ? "uninstall" : "install");
+    return h14(
       "div",
-      { className: "mvp_featureRow" },
-      h15("div", null, label2("guide"), note(label2(state.guide ? "installed" : "guide.note")), rowError(payload.id)),
-      state.guide ? button2("uninstall", label2("guide"), () => run("change", { ...payload, enabled: false })) : button2("install", label2("guide"), () => run("install", payload))
-    ),
-    state.guide?.map((entry) => h15(
-      "details",
-      { className: "mvp_details", key: entry.key },
-      h15("summary", null, entry[locale].title),
-      note(entry[locale].text)
-    ))
-  );
-  return h15(
+      null,
+      h14(
+        "div",
+        { className: "mvp_featureRow" },
+        h14("div", null, label2("guide"), !state.guide && note(label2("guide.note"), `${hintId}-guide`), rowError(payload.id)),
+        h14("button", {
+          type: "button",
+          className: "mvp_button",
+          disabled,
+          "aria-label": `${action} · ${label2("guide")}`,
+          "aria-describedby": state.guide ? void 0 : `${hintId}-guide`,
+          onClick: () => state.guide ? run("change", { ...payload, enabled: false }) : run("install", payload)
+        }, action)
+      ),
+      state.guide?.map((entry) => h14(
+        "details",
+        { className: "mvp_details", key: entry.key },
+        h14("summary", null, entry[locale].title),
+        note(entry[locale].text)
+      ))
+    );
+  }
+  const fixed = [...groups.values()].flat().filter((item) => !item.removable);
+  const feedback = [notice && label2(notice), state?.pending && label2("pending")].filter(Boolean).join(" ");
+  return h14(
     "div",
     { className: "mvp_card mvp_features" },
-    h15(
+    h14(
       "div",
       { className: "mvp_featureHeading" },
-      h15("h3", { className: "mvp_cardTitle" }, label2("title")),
-      state?.pending && h15("span", { className: "mvp_badge" }, label2("restart"))
+      h14("h3", { className: "mvp_cardTitle" }, label2("title")),
+      h14("span", { role: "status", className: "mvp_summary" }, busy ? label2(busy) : feedback)
     ),
-    note(label2("intro")),
-    busy && h15(
-      "div",
-      { role: "status", className: "mvp_cardNote" },
-      label2(busy),
-      h15("progress", { "aria-label": label2(busy) })
-    ),
-    error && !state && h15(
+    busy && h14("progress", { "aria-label": label2(busy) }),
+    error && !state && h14(
       "div",
       { role: "alert", className: "mvp_featureRow" },
       label2(error.message),
-      h15("button", { type: "button", className: "mvp_button", onClick: () => run("manage") }, label2("retry"))
+      h14("button", { type: "button", className: "mvp_button", onClick: () => run("manage") }, label2("retry"))
     ),
     state && !state.writable && note(label2("readOnly")),
-    h15(
-      "div",
-      { role: "status", className: "mvp_cardNote" },
-      [notice && label2(notice), state?.pending && label2("pending")].filter(Boolean).join(" ")
-    ),
-    guide,
-    h15(
+    h14(
       "div",
       { className: "mvp_featureGroups", "aria-busy": Boolean(busy) },
-      [...groups].map(([id2, items]) => items.length ? h15(
-        "section",
-        { key: id2, className: "mvp_featureGroup" },
-        h15("h4", { className: "mvp_cardTitle" }, label2("group." + id2)),
-        h15("ul", null, items.map(row))
-      ) : null)
-    )
+      [...groups].map(([id2, items]) => {
+        const switches = items.filter((item) => item.removable);
+        const showGuide = id2 === "models" && state;
+        if (!switches.length && !showGuide) return null;
+        return h14(
+          "section",
+          { key: id2, className: "mvp_featureGroup" },
+          h14("h4", { className: "mvp_cardTitle" }, label2("group." + id2)),
+          switches.length > 0 && h14("ul", null, switches.map(row)),
+          showGuide && guide()
+        );
+      })
+    ),
+    fixed.length > 0 && note(fixed.map((item) => `${name(item)} (${label2(item.id === "response-compat" ? "independent" : "required")})`).join(" · "))
   );
 }
 
 // client-src/settings-section.mjs
-var React14 = require("react");
-var h13 = React14.createElement;
+var React13 = require("react");
+var h12 = React13.createElement;
 var featureEnabled = (state, id2) => state?.features?.find?.((item) => item.id === id2)?.enabled !== false;
 var EMPTY2 = [];
 function focusFirstAvailable(...targets) {
@@ -7320,64 +7186,65 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
   function ModelDirectory({ t, state, features, active: active2, directoryId }) {
     const { hidden, snapshot } = useHidden(visibilityStore);
     const overrideState = useSource(overrides);
-    const [operation, setOperation] = React14.useState(null);
-    const [writeError, setError] = React14.useState(null);
+    const [operation, setOperation] = React13.useState(null);
+    const [writeError, setError] = React13.useState(null);
     const writeEpoch = snapshot.epoch;
-    const busy = operation?.epoch === writeEpoch;
+    const [syncing, setSyncing] = React13.useState(false);
+    const busy = syncing || operation?.epoch === writeEpoch;
     const error = writeError?.epoch === writeEpoch ? writeError.message : null;
-    const [refreshing, setRefreshing] = React14.useState(false);
-    const [reloading, setReloading] = React14.useState(false);
-    const [collapsed, setCollapsed] = React14.useState(readCollapsedGroups);
-    const [matchFold, setMatchFold] = React14.useState(null);
-    const [editing, setEditing] = React14.useState(null);
-    const [receipt, setReceipt] = React14.useState(null);
-    const [confirm, setConfirm] = React14.useState(null);
-    const [facts, setFacts] = React14.useState(null);
-    const [filter, setFilter] = React14.useState("all");
-    const [visibility, setVisibility] = React14.useState("all");
-    const [query, setQuery] = React14.useState("");
-    const [multimodalOnly, setMultimodalOnly] = React14.useState(false);
-    const [reasoningOnly, setReasoningOnly] = React14.useState(false);
-    const [contextRange, setContextRange] = React14.useState("any");
-    const [family, setFamily] = React14.useState("");
-    const editTrigger = React14.useRef(null);
-    const editGroupTrigger = React14.useRef(null);
-    const editorRoot = React14.useRef(null);
-    const pendingFocus = React14.useRef(null);
-    const searchInput = React14.useRef(null);
-    const writeLock = React14.useRef(false);
-    const editorId = React14.useId();
-    const groupId = React14.useId();
-    React14.useEffect(() => {
+    const [refreshing, setRefreshing] = React13.useState(false);
+    const [reloading, setReloading] = React13.useState(false);
+    const [collapsed, setCollapsed] = React13.useState(readCollapsedGroups);
+    const [matchFold, setMatchFold] = React13.useState(null);
+    const [editing, setEditing] = React13.useState(null);
+    const [receipt, setReceipt] = React13.useState(null);
+    const [confirm, setConfirm] = React13.useState(null);
+    const [facts, setFacts] = React13.useState(null);
+    const [filter, setFilter] = React13.useState("all");
+    const [visibility, setVisibility] = React13.useState("all");
+    const [query, setQuery] = React13.useState("");
+    const [multimodalOnly, setMultimodalOnly] = React13.useState(false);
+    const [reasoningOnly, setReasoningOnly] = React13.useState(false);
+    const [contextRange, setContextRange] = React13.useState("any");
+    const [family, setFamily] = React13.useState("");
+    const editTrigger = React13.useRef(null);
+    const editGroupTrigger = React13.useRef(null);
+    const editorRoot = React13.useRef(null);
+    const pendingFocus = React13.useRef(null);
+    const searchInput = React13.useRef(null);
+    const writeLock = React13.useRef(false);
+    const editorId = React13.useId();
+    const groupId = React13.useId();
+    React13.useEffect(() => {
       if (!confirm && pendingFocus.current) {
         const targets = pendingFocus.current;
         pendingFocus.current = null;
         focusFirstAvailable(...targets, searchInput.current);
       }
     }, [confirm, editing?.id]);
-    const prefs = React14.useMemo(() => readPreferences(snapshot.value?.preferences), [snapshot.value]);
-    const [onlyFavorites, setOnlyFavorites] = React14.useState(false);
-    const drag = React14.useRef(null);
-    React14.useEffect(() => () => finishRowDrag(drag), [active2, state.epoch, snapshot.revision, state.groups, filter, visibility, family, contextRange, query, onlyFavorites, multimodalOnly, reasoningOnly]);
-    const [rankHint, announce] = React14.useState("");
-    const groups = React14.useMemo(() => !active2 ? EMPTY2 : state.groups.map((group) => ({
+    const prefs = React13.useMemo(() => readPreferences(snapshot.value?.preferences), [snapshot.value]);
+    const [onlyFavorites, setOnlyFavorites] = React13.useState(false);
+    const drag = React13.useRef(null);
+    React13.useEffect(() => () => finishRowDrag(drag), [active2, state.epoch, snapshot.revision, state.groups, filter, visibility, family, contextRange, query, onlyFavorites, multimodalOnly, reasoningOnly]);
+    const [rankHint, announce] = React13.useState("");
+    const groups = React13.useMemo(() => !active2 ? EMPTY2 : state.groups.map((group) => ({
       ...group,
       models: rankModels(group.models ?? [], group.id, prefs)
     })), [active2, state.groups, prefs]);
     const supportsOverrides = features.includes("overrides");
     const overridesReady = overrideState.status === "ready" && overrideState.available === true;
-    const canOpenEditor = state.status === "ready" && supportsOverrides && overridesReady && !overrideState.pending && !overrideState.refreshing;
-    const entryById = React14.useMemo(() => new Map(overrideState.entries.map((entry) => [overrideIdentity(entry.provider, entry.model), entry])), [overrideState.entries]);
-    const catalogById = React14.useMemo(() => new Map(groups.map((group) => [group.id, group])), [groups]);
+    const canOpenEditor = !syncing && state.status === "ready" && supportsOverrides && overridesReady && !overrideState.pending && !overrideState.refreshing;
+    const entryById = React13.useMemo(() => new Map(overrideState.entries.map((entry) => [overrideIdentity(entry.provider, entry.model), entry])), [overrideState.entries]);
+    const catalogById = React13.useMemo(() => new Map(groups.map((group) => [group.id, group])), [groups]);
     const total = countModels(groups);
-    const { kinds, families: families2 } = React14.useMemo(() => {
+    const { kinds, families: families2 } = React13.useMemo(() => {
       const models = groups.flatMap((group) => group.models ?? []);
       return { kinds: countKinds(models), families: directoryFamilies(models) };
     }, [groups]);
     const normalized = query.trim().toLowerCase();
     const byModel = Boolean(family);
     const activeFilters = Boolean(onlyFavorites || filter !== "all" || visibility !== "all" || normalized || multimodalOnly || reasoningOnly || contextRange !== "any" || family);
-    const blocks = React14.useMemo(() => {
+    const blocks = React13.useMemo(() => {
       const matches2 = activeFilters ? computeFilteredGroups(groups, { filter, visibility, query: normalized, multimodalOnly, reasoningOnly, contextRange, family, hidden }) : groups;
       if (!onlyFavorites) return directoryGroups(matches2, hidden, byModel);
       const stars = new Set(prefs.favorites);
@@ -7385,17 +7252,12 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       return directoryGroups(chosen, hidden, byModel);
     }, [groups, prefs, onlyFavorites, activeFilters, filter, visibility, normalized, multimodalOnly, reasoningOnly, contextRange, family, hidden, byModel]);
     const matchCount = blocks.reduce((sum, block) => sum + block.rows.length, 0);
-    const duplicateProviders = React14.useMemo(() => {
-      const seen = /* @__PURE__ */ new Set(), duplicates = /* @__PURE__ */ new Set();
-      if (byModel) for (const group of groups) {
-        const name = providerLabel(group, t) || group.id;
-        if (seen.has(name)) duplicates.add(name);
-        seen.add(name);
-      }
-      return duplicates;
-    }, [groups, byModel, t]);
-    const hiddenMatches = React14.useMemo(() => blocks.flatMap((block) => block.hidden), [blocks]);
-    const hiddenCount = React14.useMemo(() => {
+    const providerNames = React13.useMemo(() => {
+      const providers = groups.map((group) => ({ id: group.id, name: providerLabel(group, t) }));
+      return new Map(providerChoices(providers).map((item) => [item.id, item.name]));
+    }, [groups, t]);
+    const hiddenMatches = React13.useMemo(() => blocks.flatMap((block) => block.hidden), [blocks]);
+    const hiddenCount = React13.useMemo(() => {
       if (!activeFilters) return hiddenMatches.length;
       let count = 0;
       for (const group of groups) for (const model of group.models ?? []) if (modelIsHidden(hidden, group, model)) count++;
@@ -7519,7 +7381,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const proof = reference ? evidence?.referenceReasoning : evidence?.reasoningEfforts ?? evidence?.reasoning;
     const referenceSource = proof?.catalog || (reference ? editorModel.referenceReasoningSource : editorModel?.reasoningCatalog) || proof?.source || sourceOf(editorModel, "reasoning");
     const referenceLabel = ["unknown", "config", "provider", "adapter", "manual", "inferred", "official", "public", "snapshot", "catalog"].includes(referenceSource) ? sourceLabel(referenceSource, t) : referenceSource;
-    const editor = editing ? h13(ModelOverrideEditor, {
+    const editor = editing ? h12(ModelOverrideEditor, {
       // Never nest this element inside a group or a row: React tracks this key among the SAME siblings,
       // even when the row is filtered out, folded, removed or re-ordered by a background catalog read.
       key: "draft:" + editing.id,
@@ -7554,32 +7416,30 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         void catalog.afterChange({ fresh: false });
       }
     }) : null;
-    const note = receipt && receipt.epoch === state.epoch ? h13(
+    const note = receipt && receipt.epoch === state.epoch ? h12(
       "div",
       { key: "write-receipt", className: "mvp_receipt", role: "status" },
-      h13("strong", null, receipt.name),
+      h12("strong", null, receipt.name),
       " · ",
       receipt.message,
-      h13("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: () => setReceipt(null) }, t("page.dismissReceipt"))
+      h12("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: () => setReceipt(null) }, t("page.dismissReceipt"))
     ) : null;
     let placedReceipt = false;
     const rows = [];
     if (editor && !editorGroup) rows.push(editor);
     for (const [index, block] of blocks.entries()) {
       const { key, rows: matches2 } = block;
-      const allCount = catalogById.get(key)?.models?.length ?? matches2.length;
-      const name = byModel ? key : providerLabel(matches2[0].group, t) || key;
+      const allCount = byModel ? matches2.length : catalogById.get(key)?.models?.length ?? matches2.length;
+      const name = byModel ? key : providerNames.get(key) || key;
       const folded = byModel ? matchFold?.get("model:" + key) ?? matches2.every((row) => collapsed.has(row.group.id)) : isFolded(matches2[0]);
       const countId = groupId + "-" + index;
       const ownsEditor = editorGroup === block;
       const draftHintId = ownsEditor && editorFolded && editing.dirty ? countId + "-draft" : void 0;
-      const visible = block.hidden.length > 0;
-      const routes = visible ? block.hidden : block.shown;
-      const actionKey = visible ? activeFilters ? "group.showFiltered" : "group.showAll" : activeFilters ? "group.hideFiltered" : "group.hideAll";
-      rows.push(h13(
+      const { summary, actions } = groupVisibility(block, { activeFilters, byModel, allCount });
+      rows.push(h12(
         "div",
         { key: (byModel ? "model:" : "head:") + key, className: "mvp_groupHead" },
-        h13(
+        h12(
           "button",
           {
             type: "button",
@@ -7590,27 +7450,32 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
             "aria-label": t(folded ? "group.expandNamed" : "group.collapseNamed", { name }),
             onClick: () => fold([block], !folded)
           },
-          h13("span", { className: "mvp_chevron", "aria-hidden": true }),
-          h13("span", { className: "mvp_groupName", title: name }, name),
-          h13("span", { className: "mvp_groupCount", id: countId }, byModel ? t("directory.family.count", { count: block.providers.size, enabled: block.shown.length, total: matches2.length }) : activeFilters ? t("group.matchCount", { matches: matches2.length, total: allCount, enabled: block.shown.length }) : t("group.count", { enabled: block.shown.length, total: allCount })),
-          draftHintId ? h13("span", { className: "mvp_groupCount", id: draftHintId }, t("group.draftPending")) : null
+          h12("span", { className: "mvp_chevron", "aria-hidden": true }),
+          h12("span", { className: "mvp_groupName", title: name }, name),
+          h12("span", { className: "mvp_groupCount", id: countId }, t(summary.key, summary.values)),
+          draftHintId ? h12("span", { className: "mvp_groupCount", id: draftHintId }, t("group.draftPending")) : null
         ),
-        h13("button", {
-          type: "button",
-          className: "mvp_button mvp_button--quiet",
-          disabled: disabled || !routes.length,
-          onClick: (event) => startConfirm({ kind: "visibility", routes, visible, group: key, byModel, scope: name }, event)
-        }, t(actionKey, { count: routes.length }))
+        h12(
+          "div",
+          { className: "mvp_groupActions", role: "group", "aria-label": name },
+          actions.map(({ key: actionKey, visible, routes }) => h12("button", {
+            key: actionKey,
+            type: "button",
+            className: "mvp_button mvp_button--quiet",
+            disabled,
+            "aria-describedby": countId,
+            onClick: (event) => startConfirm({ kind: "visibility", routes, visible, group: key, byModel, scope: name }, event)
+          }, t(actionKey, { count: routes.length })))
+        )
       ));
       if (ownsEditor && !editedShown) rows.push(editor);
       const keys2 = matches2.map((row) => row.id);
       const fullKeys = !folded && !byModel && matches2.length !== allCount ? catalogById.get(key).models.map((model) => overrideIdentity(key, model.id)) : keys2;
       if (!folded) for (const [rowIndex, row] of matches2.entries()) {
         const { group, model, id: id2, shown, route } = row;
-        const label2 = byModel ? providerLabel(group, t) || group.id : null;
-        const provider = duplicateProviders.has(label2) ? `${label2} (${group.id})` : label2;
+        const provider = byModel ? providerNames.get(group.id) || group.id : null;
         if (isFolded(row)) {
-          rows.push(modelRow({ group, model, provider, rowId: id2, t, folded: true, onFold: () => fold([{ rows: [row] }], false) }));
+          rows.push(modelRow({ group, model, provider, rowId: id2, t, shown, folded: true, onFold: () => fold([{ rows: [row] }], false) }));
           continue;
         }
         const order = rowOrder({
@@ -7661,7 +7526,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const loading = state.status === "loading" || state.status === "idle";
     const options = [["all", total], ...Object.entries(kinds).filter(([key, count]) => key !== "other" && (count || filter === key))];
     const failed = (state.providers ?? []).filter((provider) => provider && (provider.status === "failed" || provider.status === "unauthorized"));
-    const filterButton = (key, label2, pressed, action, tooltip) => h13("button", {
+    const filterButton = (key, label2, pressed, action, tooltip) => h12("button", {
       key,
       type: "button",
       className: "mvp_filter",
@@ -7673,8 +7538,8 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         clientTrace("filters", "change", { status: key });
       }
     }, label2);
-    const actionButton = (label2, title, action, off) => h13("button", { type: "button", className: "mvp_button", disabled: off, title: t(title), onClick: action }, t(label2));
-    const banner = (text, warn = false) => h13("div", { className: "mvp_banner" + (warn ? " mvp_banner--warn" : ""), role: warn ? "alert" : "status" }, text);
+    const actionButton = (label2, title, action, off) => h12("button", { type: "button", className: "mvp_button", disabled: off, title: t(title), onClick: action }, t(label2));
+    const banner = (text, warn = false) => h12("div", { className: "mvp_banner" + (warn ? " mvp_banner--warn" : ""), role: warn ? "alert" : "status" }, text);
     let confirmation = null;
     if (confirm?.kind === "visibility") {
       const block = confirm.byModel === byModel && blocks.find((item) => item.key === confirm.group);
@@ -7682,7 +7547,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       const currentIds = new Set(current.map((r) => overrideIdentity(r.provider, r.model)));
       const changed = confirm.epoch !== state.epoch || confirm.visibilityInstance !== snapshot.instance || confirm.visibilityRevision !== snapshot.revision || currentIds.size !== confirm.routes.length || confirm.routes.some((r) => !currentIds.has(overrideIdentity(r.provider, r.model)));
       const count = confirm.routes.length;
-      confirmation = h13(SettingsConfirm, {
+      confirmation = h12(SettingsConfirm, {
         title: t(confirm.visible ? "page.confirmEnable" : "page.confirmDisable", { count }),
         description: t("page.confirmScope", { scope: confirm.scope, count }),
         targets: confirm.routes,
@@ -7699,7 +7564,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         }
       });
     } else if (confirm?.kind === "discard") {
-      confirmation = h13(SettingsConfirm, {
+      confirmation = h12(SettingsConfirm, {
         title: t("override.discardTitle"),
         description: t("override.discardDescription", { name: editing?.entry.model ?? "" }),
         confirmLabel: t("override.discard"),
@@ -7714,7 +7579,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         }
       });
     }
-    return h13(
+    return h12(
       "section",
       {
         className: "mvp_card mvp_directory",
@@ -7722,36 +7587,42 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         "aria-label": t("page.title"),
         hidden: !active2
       },
-      h13(
+      h12(
         "div",
         { className: "mvp_head" },
-        h13(
+        h12(
           "div",
           { className: "mvp_headMain" },
-          h13("h2", { className: "mvp_title" }, t("page.title")),
-          h13("span", { className: "mvp_summary", role: loading ? "status" : void 0 }, total ? t("page.summary", { visible: total - hiddenCount, total }) : t(loading ? "page.loading" : "page.empty"))
+          h12("h2", { className: "mvp_title" }, t("page.title")),
+          h12("span", { className: "mvp_summary", role: loading ? "status" : void 0 }, total ? t("page.summary", { visible: total - hiddenCount, total }) : t(loading ? "page.loading" : "page.empty"))
         ),
-        h13(
+        h12(
           "div",
           { className: "mvp_headActions" },
-          h13(ModelCsvExport, { catalog, epoch: state.epoch, t }),
+          h12(ModelCsvExport, { catalog, epoch: state.epoch, t }),
           actionButton(refreshing ? "page.refreshing" : "page.refresh", "page.refreshTitle", () => runCatalogAction(false), busy || refreshing || reloading),
           actionButton(reloading ? "page.reloading" : "page.reload", features.includes("reload") ? "page.reloadTitle" : "page.reloadUnavailable", () => runCatalogAction(true), busy || reloading || !features.includes("reload"))
         )
       ),
-      rankHint ? h13("div", { role: "status", className: "mvp_cardNote" }, rankHint) : null,
-      featureEnabled(state, "backup") && h13(BackupPanel, { key: "backups:" + state.epoch, t, active: active2, onRestored: () => Promise.all([
-        visibilityStore.load({ supersede: true }),
-        overrides.load({ supersede: true }),
-        catalog.afterChange({ fresh: false })
-      ]) }),
-      h13(
+      rankHint ? h12("div", { role: "status", className: "mvp_cardNote" }, rankHint) : null,
+      h12(
         "div",
         { className: "mvp_filters" },
-        h13(
+        h12(ProviderToolbar, {
+          React: React13,
+          t,
+          catalog,
+          state,
+          active: active2,
+          SettingsConfirm,
+          onBusy: setSyncing,
+          draft: editing?.dirty,
+          blocked: busy || !!confirm || refreshing || reloading || overrideState.pending || snapshot.pending
+        }),
+        h12(
           "div",
           { className: "mvp_filterFields" },
-          h13("input", {
+          h12("input", {
             className: "mvp_searchInput",
             type: "search",
             value: query,
@@ -7760,25 +7631,25 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
             "aria-label": t("page.searchPlaceholder"),
             onInput: (event) => changeFilter(setQuery, event.target.value)
           }),
-          h13(
+          h12(
             "select",
             { className: "mvp_contextSelect", value: family, "aria-label": t("directory.family"), onChange: (event) => changeFilter(setFamily, event.target.value) },
-            h13("option", { value: "" }, t("directory.family.all")),
-            (family && !families2.includes(family) ? [...families2, family] : families2).map((name) => h13("option", { key: name, value: name }, name === OTHER_FAMILY ? t("directory.family.other") : name))
+            h12("option", { value: "" }, t("directory.family.all")),
+            (family && !families2.includes(family) ? [...families2, family] : families2).map((name) => h12("option", { key: name, value: name }, name === OTHER_FAMILY ? t("directory.family.other") : name))
           ),
-          h13(
+          h12(
             "select",
             { className: "mvp_contextSelect", value: contextRange, "aria-label": t("directory.context"), title: t("directory.rangeHint"), onChange: (event) => changeFilter(setContextRange, event.target.value) },
-            CONTEXT_RANGES.map((key) => h13("option", { key, value: key }, t("directory.context." + key)))
+            CONTEXT_RANGES.map((key) => h12("option", { key, value: key }, t("directory.context." + key)))
           ),
-          h13(
+          h12(
             "select",
             { className: "mvp_contextSelect", value: visibility, "aria-label": t("page.visibility.label"), onChange: (event) => changeFilter(setVisibility, event.target.value) },
-            ["all", "enabled", "disabled"].map((key) => h13("option", { key, value: key }, t("page.visibility." + key)))
+            ["all", "enabled", "disabled"].map((key) => h12("option", { key, value: key }, t("page.visibility." + key)))
           )
         ),
-        h13("div", { className: "mvp_filterGroup", role: "group", "aria-label": t("override.kind") }, options.map(([key, count]) => filterButton(key, t("page.filter." + key) + " " + count, filter === key, () => setFilter(key)))),
-        h13(
+        h12("div", { className: "mvp_filterGroup", role: "group", "aria-label": t("override.kind") }, options.map(([key, count]) => filterButton(key, t("page.filter." + key) + " " + count, filter === key, () => setFilter(key)))),
+        h12(
           "div",
           { className: "mvp_filterGroup" },
           filterButton("favorites", t("order.only"), onlyFavorites, () => setOnlyFavorites(!onlyFavorites), t("order.rankHint")),
@@ -7786,12 +7657,12 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           filterButton("reasoning", t("page.capability.reasoning"), reasoningOnly, () => setReasoningOnly(!reasoningOnly), t("page.capability.reasoningTitle"))
         )
       ),
-      h13(
+      h12(
         "div",
         { className: "mvp_listTools" },
-        activeFilters ? h13("span", { className: "mvp_summary", role: "status" }, t("page.matchCount", { count: matchCount })) : null,
-        activeFilters ? h13("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: resetFilters }, t("page.clearFilters")) : null,
-        h13(
+        activeFilters ? h12("span", { className: "mvp_summary", role: "status" }, t("page.matchCount", { count: matchCount })) : null,
+        activeFilters ? h12("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: resetFilters }, t("page.clearFilters")) : null,
+        h12(
           "button",
           {
             type: "button",
@@ -7801,99 +7672,107 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           },
           t(activeFilters ? "page.showMatches" : "page.showAll", { count: hiddenMatches.length })
         ),
-        h13(
+        h12(
           "button",
           { type: "button", className: "mvp_button mvp_button--quiet", disabled: !blocks.length, onClick: () => fold(blocks, !anyCollapsed) },
           t(activeFilters ? anyCollapsed ? "page.expandMatches" : "page.collapseMatches" : anyCollapsed ? "page.expandGroups" : "page.collapseGroups")
         ),
-        h13("details", { className: "mvp_details" }, h13("summary", null, t("page.listHelp")), h13("p", null, t("page.listHint")), h13("p", null, t("directory.filterHint")), h13("p", null, t("directory.rangeHint")))
+        h12("details", { className: "mvp_details" }, h12("summary", null, t("page.listHelp")), h12("p", null, t("page.listHint")), h12("p", null, t("directory.filterHint")), h12("p", null, t("directory.rangeHint")))
       ),
       !hiddenWritable && !snapshot.refreshing && !snapshot.pending && snapshot.status !== "loading" && snapshot.status !== "idle" ? banner(t("page.visibilityReadOnly")) : null,
       failed.length ? banner(t("page.probeFailures", { names: failed.map((entry) => entry.name || entry.id).join(" · ") }), true) : null,
       state.source === "catalog" && state.detailsError ? banner(t("page.metaFallback")) : null,
       state.failures.length ? banner(t("page.providerFailures", { names: state.failures.map((entry) => entry.name || entry.id).join(" · ") }), true) : null,
       supportsOverrides && overrideState.available === false ? banner(t("override.unavailable")) : null,
-      supportsOverrides && overrideState.status === "error" ? banner(h13(
-        React14.Fragment,
+      supportsOverrides && overrideState.status === "error" ? banner(h12(
+        React13.Fragment,
         null,
         t("override.listFailed", { message: overrideState.error }),
         " ",
-        h13("button", { type: "button", className: "mvp_button", onClick: () => {
+        h12("button", { type: "button", className: "mvp_button", onClick: () => {
           void overrides.load();
         } }, t("override.retryList"))
       ), true) : null,
       error ? banner(error, true) : null,
       state.error ? banner(t("page.error", { message: state.error }), true) : null,
-      h13("div", { className: "mvp_groups" }, rows),
-      !matchCount && !loading && !state.error ? h13("p", { className: "mvp_note" }, t(total && activeFilters ? "page.filterEmpty" : "page.empty")) : null,
+      h12("div", { className: "mvp_groups" }, rows),
+      !matchCount && !loading && !state.error ? h12("p", { className: "mvp_note" }, t(total && activeFilters ? "page.filterEmpty" : "page.empty")) : null,
       active2 ? confirmation : null
     );
   }
   function ModelVisibilitySection({ t, state }) {
-    const [view, setView] = React14.useState({ active: "providers", catalog: false, tools: false, toolPage: "tools", modules: false });
-    const directoryId = React14.useId();
-    const toolsId = React14.useId();
-    const modulesId = React14.useId();
+    const [view, setView] = React13.useState({ active: "providers", catalog: false, tools: false, modules: false });
+    const directoryId = React13.useId();
+    const toolsId = React13.useId();
+    const modulesId = React13.useId();
     const featuresKnown = state.source === "host" && Array.isArray(state.learned?.features);
     const features = featuresKnown ? state.learned.features : EMPTY2;
     const canSetSourceMode = features.includes("verifySourceModes");
     const supportsVerify = canSetSourceMode || features.includes("verifyWeb");
     const observeVerify = !featuresKnown || features.includes("verify") || supportsVerify;
-    const inTools = view.active === "tools";
-    const activeTools = inTools && view.toolPage === "tools";
-    const activeModules = inTools && view.toolPage === "modules";
+    const activeTools = view.active === "tools";
     const vis = useSource(visibilityStore);
-    const [pickerError, setPickerError] = React14.useState(false);
+    const [pickerError, setPickerError] = React13.useState(false);
     const canReadNotes = featureEnabled(state, "subagent-descriptions") && (!featuresKnown || features.includes("subagentDescriptions"));
     const keepNotes = canReadNotes || Boolean(subagentDescriptions?.getSnapshot().snapshot);
-    const tools = h13("section", {
+    const showCommand = featureEnabled(state, "command-mode") && commandMode && (!featuresKnown || features.includes("commandMode"));
+    const tools = h12("section", {
       className: "mvp_modelTools",
       id: toolsId,
       "aria-label": t("page.tools"),
       hidden: !activeTools
     }, view.tools ? [
-      h13(SelectionOptions, {
-        key: "selection",
-        prefs: readPreferences(vis.value?.preferences),
-        t,
-        disabled: !vis.writable || vis.status !== "ready" || vis.refreshing || vis.pending,
-        save: async (prefs) => {
-          setPickerError(false);
-          try {
-            if (!await visibilityStore.savePreferences(prefs, vis)) setPickerError(true);
-          } catch {
-            setPickerError(true);
+      h12(
+        "section",
+        { key: "models", className: "mvp_toolGroup" },
+        h12("h3", { className: "mvp_toolHeading" }, t("features.group.models")),
+        h12(SelectionOptions, {
+          key: "selection",
+          prefs: readPreferences(vis.value?.preferences),
+          t,
+          disabled: !vis.writable || vis.status !== "ready" || vis.refreshing || vis.pending,
+          save: async (prefs) => {
+            setPickerError(false);
+            try {
+              if (!await visibilityStore.savePreferences(prefs, vis)) setPickerError(true);
+            } catch {
+              setPickerError(true);
+            }
           }
-        }
-      }),
-      pickerError ? h13("p", { key: "picker-error", role: "alert", className: "mvp_cardNote" }, t("page.visibilityFailed")) : null,
-      inTools && featureEnabled(state, "command-mode") && commandMode && (!featuresKnown || features.includes("commandMode")) ? h13(CommandModeSettings, { key: "command", api: commandMode, t }) : null,
-      subagentDescriptions && keepNotes ? h13("div", { key: "notes", hidden: !canReadNotes }, h13(SubagentDescriptions, { api: subagentDescriptions, catalog: state, t })) : null,
-      !canReadNotes && keepNotes ? h13("p", { key: "notes-paused", className: "mvp_cardNote", role: "status" }, t("directory.notesUnavailable")) : null,
-      featureEnabled(state, "capability-verifier") && h13(VerifyPanel, {
-        key: "verify",
-        active: activeTools,
-        verify,
-        catalog: state,
-        t,
-        observeVerify,
-        canUse: featuresKnown && state.status === "ready" && supportsVerify,
-        onFinished: catalog.afterChange,
-        canFullScan: supportsVerify && features.includes("verifyFullScan"),
-        canSetMode: features.includes("verifyModes"),
-        canSetSourceMode
-      }),
-      h13(AboutPanel, { key: "about:" + state.epoch, t, features, active: activeTools })
+        }),
+        pickerError ? h12("p", { key: "picker-error", role: "alert", className: "mvp_cardNote" }, t("page.visibilityFailed")) : null,
+        featureEnabled(state, "capability-verifier") && h12(VerifyPanel, {
+          key: "verify",
+          active: activeTools,
+          verify,
+          catalog: state,
+          t,
+          observeVerify,
+          canUse: featuresKnown && state.status === "ready" && supportsVerify,
+          onFinished: catalog.afterChange,
+          canFullScan: supportsVerify && features.includes("verifyFullScan"),
+          canSetMode: features.includes("verifyModes"),
+          canSetSourceMode
+        })
+      ),
+      showCommand || subagentDescriptions && keepNotes ? h12(
+        "section",
+        { key: "agent", className: "mvp_toolGroup" },
+        h12("h3", { className: "mvp_toolHeading" }, t("features.group.agent-tools")),
+        showCommand ? h12(CommandModeSettings, { key: "command", api: commandMode, t }) : null,
+        subagentDescriptions && keepNotes ? h12("div", { key: "notes", hidden: !canReadNotes }, h12(SubagentDescriptions, { api: subagentDescriptions, catalog: state, t })) : null,
+        !canReadNotes && keepNotes ? h12("p", { className: "mvp_cardNote", role: "status" }, t("directory.notesUnavailable")) : null
+      ) : null,
+      h12(AboutPanel, { key: "about:" + state.epoch, t, features, active: activeTools })
     ] : null);
-    const sections = [["providers", "page.providers"], ["catalog", "page.title", directoryId], ["tools", "page.tools", view.toolPage === "modules" ? modulesId : toolsId]];
-    const toolPages = [["tools", "page.tools", toolsId], ["modules", "features.title", modulesId]];
-    return h13(
-      React14.Fragment,
+    const sections = [["providers", "page.providers"], ["catalog", "page.title", directoryId], ["tools", "page.tools", toolsId], ["modules", "features.title", modulesId]];
+    return h12(
+      React13.Fragment,
       null,
-      h13(
+      h12(
         "nav",
         { className: "mvp_modelNav", "aria-label": t("page.sections"), "data-mvp-model-view": view.active },
-        sections.map(([id2, label2, panel]) => h13("button", {
+        sections.map(([id2, label2, panel]) => h12("button", {
           key: id2,
           type: "button",
           "aria-pressed": id2 === view.active,
@@ -7901,39 +7780,28 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           onClick: () => setView((previous) => ({ ...previous, active: id2, [id2]: true }))
         }, t(label2)))
       ),
-      inTools && h13(
-        "nav",
-        { className: "mvp_toolsNav", "aria-label": t("features.sections"), "data-mvp-tool-view": view.toolPage },
-        toolPages.map(([id2, label2, panel]) => h13("button", {
-          key: id2,
-          type: "button",
-          "aria-pressed": id2 === view.toolPage,
-          "aria-controls": panel,
-          onClick: () => setView((previous) => ({ ...previous, toolPage: id2, [id2]: true }))
-        }, t(label2)))
-      ),
-      h13(
+      h12(
         "div",
         { className: "mvp_page", hidden: view.active === "providers" },
-        view.catalog ? h13(ModelDirectory, { t, state, features, active: view.active === "catalog", directoryId }) : h13("section", { id: directoryId, hidden: true }),
+        view.catalog ? h12(ModelDirectory, { t, state, features, active: view.active === "catalog", directoryId }) : h12("section", { id: directoryId, hidden: true }),
         tools,
-        h13(
+        h12(
           "section",
-          { className: "mvp_modules", id: modulesId, "aria-label": t("features.title"), hidden: !activeModules },
-          view.modules && h13(FeatureOverview, { h: h13, t, React: React14, request: request2, features: state.features })
+          { className: "mvp_modules", id: modulesId, "aria-label": t("features.title"), hidden: view.active !== "modules" },
+          view.modules && h12(FeatureOverview, { h: h12, t, React: React13, request, features: state.features })
         )
       )
     );
   }
   return function HostModelVisibilitySection({ t }) {
     const state = useSource(catalog);
-    return h13(ModelVisibilitySection, { key: state.epoch, t, state });
+    return h12(ModelVisibilitySection, { key: state.epoch, t, state });
   };
 }
 
 // client-src/index.mjs
-var React15 = require("react");
-var h14 = React15.createElement;
+var React14 = require("react");
+var h13 = React14.createElement;
 var inject = ["slots", "locale", "remote", "remote.session"];
 function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, {
@@ -7945,7 +7813,7 @@ function apply(ctx) {
     const tag2 = document.createElement("style");
     tag2.dataset.plugin = "dsh-model-visibility";
     const directoryIcon = `[data-plugin-rows] :is([data-plugin-row="include:the-model-list"],[data-plugin-row="the-model-list"]) img[width="30"][height="30"]{content:url(${JSON.stringify(component_icon_default)})}`;
-    tag2.textContent = directoryIcon + "\n" + MODELS_CSS + "\n@scope (.mvp_page) {\n" + CSS + CHECKER_CSS + BACKUP_CSS + SUBAGENT_CSS + ORDER_CSS + "\n}\n" + WALLPAPER_MODELS_CSS;
+    tag2.textContent = directoryIcon + "\n" + MODELS_CSS + "\n@scope (.mvp_page) {\n" + CSS + CHECKER_CSS + SUBAGENT_CSS + ORDER_CSS + "\n}\n" + WALLPAPER_MODELS_CSS;
     document.head.appendChild(tag2);
     return () => {
       tag2.remove();

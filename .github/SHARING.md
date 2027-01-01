@@ -4,9 +4,9 @@
 
 ## GitHub 仓库简介
 
-DeepSeek Harness 模型目录｜按家族跨提供商选模型，置顶常用线路、隐藏不常用的模型，核验模型能力，备份与迁移配置。Model picker & provider comparison for DSH.
+DeepSeek Harness 模型目录｜按家族跨提供商选模型，置顶常用线路、隐藏不常用的模型，按提供商同步模型，核验模型能力并导出 CSV。Model picker & provider comparison for DSH.
 
-建议 Topics：`deepseek-harness` `dsh-plugin` `model-picker` `multi-provider` `model-management` `llm` `csv-backup`
+建议 Topics：`deepseek-harness` `dsh-plugin` `model-picker` `multi-provider` `model-management` `llm` `csv-export`
 
 ## 中文社区 / 群聊
 

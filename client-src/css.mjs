@@ -18,15 +18,13 @@ export const MODELS_CSS = `
     display: none;
   }
   /* Keep the original React controls, including the save, retry and menu state. */
-  :scope:not(:has(.mvp_toolsNav[data-mvp-tool-view="tools"])) > :is(${AUXILIARY_CARD}, ${auxiliaryError}) {
+  :scope:not(:has(.mvp_modelNav[data-mvp-model-view="tools"])) > :is(${AUXILIARY_CARD}, ${auxiliaryError}) {
     display: none;
   }
   :scope:has(> [data-slot="settings.models.footer"] .mvp_modelNav[data-mvp-model-view="tools"]) {
     row-gap: var(--mvp-tools-gap);
     & > [data-slot="settings.models.footer"] .mvp_modelNav { margin-block-start: calc(24px - var(--mvp-tools-gap)); }
     & > [data-slot="settings.models.footer"] .mvp_page { margin-block-start: 0; }
-  }
-  :scope:has(> [data-slot="settings.models.footer"] .mvp_toolsNav[data-mvp-tool-view="tools"]) {
     /* The shared picker relies on the section’s own read-only notice. */
     & > div:first-child:has(> h2) + p:not([role]),
     & > ${auxiliaryError} { display: block; }
@@ -55,45 +53,20 @@ export const MODELS_CSS = `
   }
   :scope > [data-slot="settings.models.footer"] .mvp_modelNav {
     order: -1;
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    container: mvp-nav / inline-size;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
     padding: 4px;
     background: var(--dsw-alias-settings-card-fill);
     border: 1px solid var(--dsw-alias-settings-card-stroke);
     border-radius: var(--dsw-radius-sm, 8px);
   }
-  /* Both navigation rows precede the native picker; DOM order keeps the main row first. */
-  :scope > [data-slot="settings.models.footer"] .mvp_toolsNav {
-    order: -1;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    border-block-end: 1px solid var(--dsw-alias-border-l1);
-  }
-  .mvp_toolsNav > button {
-    min-block-size: 32px;
-    padding: 5px 8px;
-    border: 0;
-    border-block-end: 2px solid transparent;
-    background: transparent;
-    color: var(--dsw-alias-label-secondary);
-    font: inherit;
-    font-size: 12px;
-    overflow-wrap: anywhere;
-    cursor: pointer;
-  }
-  .mvp_toolsNav > button:hover { background: var(--dsw-alias-bg-layer-2); }
-  .mvp_toolsNav > button[aria-pressed="true"] {
-    border-block-end-color: var(--mvp-we-accent, var(--dsw-alias-brand-primary));
-    color: var(--dsw-alias-label-primary);
-    font-weight: 600;
-  }
-  .mvp_toolsNav > button:focus-visible {
-    outline: 2px solid var(--dsw-alias-brand-primary);
-    outline-offset: -2px;
+  @container mvp-nav (max-width: 460px) {
+    .mvp_modelNav > button { grid-column: span 2; }
   }
   .mvp_modelNav > button {
-    flex: 1 1 auto;
+    overflow-wrap: anywhere;
     min-inline-size: 0;
     min-block-size: 30px;
     padding: 4px 10px;
@@ -134,7 +107,8 @@ export const CSS = `
 .mvp_featureGroups{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));margin-block-start:10px}
 .mvp_featureGroup{min-inline-size:0;border-block-start:1px solid var(--dsw-alias-border-l1);padding-block-start:8px;font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 .mvp_featureHeading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
-.mvp_features > .mvp_featureGroup{margin-block-start:10px}
+.mvp_toolGroup{display:grid;gap:6px;min-inline-size:0;grid-template-columns:minmax(0,1fr)}
+.mvp_toolHeading{margin:4px 0 0;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}
 .mvp_featureRow .mvp_button{max-inline-size:100%;height:auto;min-height:26px;white-space:normal;overflow-wrap:anywhere}
 .mvp_featureGroup ul{margin:0;padding:0;list-style:none}
 .mvp_featureRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding-block:5px;font-size:12px;overflow-wrap:anywhere}
@@ -191,6 +165,17 @@ export const CSS = `
 
 /* --------------------------------------------------------------- filters */
 .mvp_filters{flex:none;align-items:center;gap:8px 16px;border-bottom:1px solid var(--dsw-alias-border-l1);padding:8px 0 10px;display:flex;flex-wrap:wrap}
+.mvp_providerToolbar{display:grid;grid-template-columns:minmax(0,1fr);flex:1 1 100%;gap:5px;min-inline-size:0}
+.mvp_syncControls,.mvp_syncControls label,.mvp_syncFeedback{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-inline-size:0;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px}
+.mvp_syncControls label{flex-wrap:nowrap;white-space:nowrap;max-inline-size:100%}
+.mvp_syncControls select{inline-size:clamp(132px,30cqi,230px);font-size:12px;text-overflow:ellipsis}
+.mvp_syncControls select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+.mvp_syncControls .mvp_button{height:28px}
+.mvp_syncHint{flex:1 1 175px;font-size:11px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.mvp_syncFeedback{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mvp_syncFeedback[role=alert]{color:var(--dsw-alias-state-warn-primary)}
+.mvp_syncFeedback progress{inline-size:82px;block-size:5px;accent-color:var(--dsw-alias-brand-primary)}
+.mvp_syncFeedback button{margin-inline-start:auto}
 .mvp_filterFields{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-inline-size:0}
 .mvp_searchInput,.mvp_contextSelect{box-sizing:border-box;min-width:0;max-width:100%;height:28px;color:var(--dsw-alias-label-primary);background:var(--mvp-inset-fill);border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);padding:0 8px;font-family:inherit;font-size:12px}
 .mvp_searchInput{flex:1 1 160px}
@@ -227,7 +212,10 @@ export const CSS = `
 /* ---------------------------------------------------------------- groups */
 .mvp_groups{flex:none;flex-direction:column;display:flex}
 .mvp_group{flex:none;flex-direction:column;display:flex}
-.mvp_groupHead{justify-content:space-between;align-items:center;gap:12px;border-bottom:.5px solid var(--dsw-alias-border-l2);padding:10px 0 6px;display:flex}
+.mvp_groupHead{justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 12px;border-bottom:.5px solid var(--dsw-alias-border-l2);padding:10px 0 6px;display:flex}
+.mvp_groupActions{display:flex;gap:2px 6px;flex-wrap:wrap;max-inline-size:100%;margin-inline-start:auto}
+.mvp_groupActions .mvp_button{font-size:11px;padding-inline:6px}
+.mvp_directory .mvp_groupTitle{flex-basis:min(205px,100%)}
 .mvp_groupTitle{flex:1;min-width:0;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;background:0 0;border:0;align-items:baseline;column-gap:8px;row-gap:2px;padding:0;font-family:inherit;font-size:13px;font-weight:500;line-height:20px;display:flex;flex-wrap:wrap}
 .mvp_groupTitle:hover .mvp_groupName{color:var(--dsw-alias-brand-primary)}
 .mvp_groupTitle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;border-radius:4px}

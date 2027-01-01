@@ -14,16 +14,25 @@
 
 If the picker saved you a few clicks, [star the repository on GitHub](https://github.com/TZYCeng/DSH-The-Model-List) to find it again.
 
-## 3.3.0: Choose your model tools
+## Manage models
 
-Open **Settings → Models → Model tools → Feature modules**. Built-in modules ship with the plugin. After changing them, reload the plugin or restart DSH and refresh the page. Enabling a module enables its prerequisites; disabling a prerequisite also disables its dependents. Manage the separate response compatibility plugin in DSH’s plugin manager.
+**Settings → Models** has four tabs: **Providers**, **Model directory**, **Model tools**, and **Feature modules**.
+
+In **Model directory**:
+
+- **Sync models.** The provider dropdown above the filters defaults to all eligible providers. Choose **Sync all**, review the provider list and confirm once for the batch. For a single provider, select it and click **Sync models** to update it directly. Model filters do not limit sync. Only supported DSH custom providers are included, not built-in accounts or OFM.
+- **Show or hide a group.** Each action counts only matching routes that would change. If three out of ten matching routes are hidden, you can show three or hide seven. Collapsing the group does not change those counts. Different providers count separately even for the same model.
+- **Export models CSV.** Download a report of model visibility and capabilities across all providers. The report is for reference only. Backup, restore and import are no longer available. Existing backup files are left untouched.
+
+**Sync changes the provider’s model list.** It adds new models and removes models missing from a complete upstream list. Models that remain keep their settings and relative order. If the request fails, the response is empty or incomplete, or the configuration changes during sync, the plugin skips that provider without clearing its list.
+
+**Model tools** and **Feature modules** share two groups: **Models and checks** and **Agents and commands**. Use the tools on the first page and choose which modules are active on the second. After changing them, reload the plugin or restart DSH and refresh the page. Enabling a module enables its prerequisites; disabling a prerequisite also disables its dependents. Manage the separate response compatibility plugin in DSH’s plugin manager.
 
 Verification uses the DSH auxiliary model by default. If it is unavailable, clear the option and choose a checker manually. You can download the read-only verification guide from GitHub on demand or remove the local copy. The guide contains data only; no remote code is installed or executed.
 
 ## Before changing provider settings
 
 - **Check the source.** Catalog data is a reference, not proof that your account or endpoint accepts a feature. The active adapter determines the choices you can use in a conversation.
-- **Keep a backup.** Use **CSV backup & migration** before writing. The regular CSV report is not a restorable backup. Backups exclude API keys and endpoints.
 - **Preview first.** A local label does not change the provider. Online verification can consume search quota and model tokens. Verification and bulk updates are not limited to the current filter.
 - **Model tools** also manages subagent route notes and, on supported DSH versions, the shared auxiliary model. Notes do not grant access to additional models.
 

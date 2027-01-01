@@ -72,7 +72,6 @@ export const WALLPAPER_MODELS_CSS = `
   }
 
   .mvp_modelNav > button {
-    flex: 1 1 0;
     padding-inline: 8px;
     border-radius: 7px;
     overflow-wrap: anywhere;

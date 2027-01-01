@@ -2,7 +2,7 @@ const React = require('react')
 const h = React.createElement
 
 /** Native modal: focus is confined by the browser; Escape cancels without issuing a mutation. */
-function SettingsConfirm({ title, description, changed, confirmLabel, cancelLabel, onCancel, onConfirm, targets, targetLabel, disabled }) {
+function SettingsConfirm({ title, description, changed, confirmLabel, cancelLabel, onCancel, onConfirm, targets, targetLabel, disabled, children }) {
   const dialog = React.useRef(null)
   const cancel = React.useRef(null)
   const headingId = React.useId()
@@ -18,6 +18,7 @@ function SettingsConfirm({ title, description, changed, confirmLabel, cancelLabe
     onCancel: (event) => { event.preventDefault(); onCancel() },
   }, h('h3', { className: 'mvp_dialogTitle', id: headingId }, title),
   h('p', { id: descId }, description),
+  children,
   targets?.length > 0 ? h('details', { className: 'mvp_details' }, h('summary', null, targetLabel),
     h('ul', { className: 'mvp_targetList' }, targets.map(({ provider, model }) => h('li', { key: JSON.stringify([provider, model]) }, provider + ' / ' + model))),
   ) : null,

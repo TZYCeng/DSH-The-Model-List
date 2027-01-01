@@ -62,6 +62,33 @@ test('model export only fetches the catalog CSV and reports pending and failure 
   assert.equal(ui.listeners.size, 0)
 })
 
+test('a non-CSV response never downloads and the same button can retry directly', async t => {
+  const ui = await harness(t)
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url)
+    return calls.length === 1 ? Response.json({}) : new Response('provider,model\r\np,m\r\n', {
+      headers: { 'content-type': 'text/csv' },
+    })
+  })
+  t.mock.method(URL, 'createObjectURL', () => 'blob:catalog')
+  const timer = globalThis.setTimeout
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => ms === 1000 ? 0 : timer(fn, ms, ...args))
+  ui.render().button.props.onClick()
+  await tick()
+  assert.deepEqual(ui.downloads, [])
+  assert.match(ui.render().alert.children[0], /Expected a CSV response/)
+  assert.equal(ui.render().button.props.disabled, false)
+  ui.render().button.props.onClick()
+  await tick()
+  assert.equal(ui.render().alert, undefined)
+  assert.equal(calls.length, 2)
+  assert.match(calls[0], /\/export\?type=models$/)
+  assert.equal(calls[1], calls[0])
+  assert.deepEqual(ui.downloads, [{ href: 'blob:catalog', name: 'the-model-list-models.csv' }])
+  assert.equal(ui.listeners.size, 0)
+})
+
 test('a successful model CSV uses the response filename and releases the anchor URL', async t => {
   const ui = await harness(t)
   const deferred = []

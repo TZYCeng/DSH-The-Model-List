@@ -31,7 +31,7 @@ import { createOverrideStore } from './lib/model-overrides.js'
 import { createCapabilityVerifier } from './lib/check-catalog.js'
 import { createCheckerSearchBridge } from './lib/checker-search-bridge.js'
 import { createProviderProbe, readProviderProfiles } from './lib/provider-probe.js'
-import { registerBackupRoutes } from './lib/backup.js'
+import { createProviderSync } from './lib/provider-sync.js'
 import { registerCoreRoutes } from './lib/host-routes.js'
 import { registerSupportRoutes, wrapConnection } from './lib/host-http.js'
 import { createDebugTrace } from './lib/debug-trace.js'
@@ -86,7 +86,7 @@ function writeStored(list) {
     // An incomplete external edit is not an empty list. Leave its contents intact.
     if (fs.existsSync(file)) {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
-      if (!Array.isArray(parsed) && !Array.isArray(parsed?.[FIELD])) throw new Error('Unreadable visibility backup')
+      if (!Array.isArray(parsed) && !Array.isArray(parsed?.[FIELD])) throw new Error('Unreadable visibility state')
     }
     const temp = `${file}.${process.pid}.tmp`
     try {
@@ -335,8 +335,7 @@ export function apply(ctx, config) {
       connection: traced, namespace: ENTRY, getEntry: () => ctx.fiber?.entry,
       getSettings: () => scope.get?.('settings'), getConfigEditor: () => scope.get?.('configEditor'),
     })
-    if (enabled('backup')) registerBackupRoutes(scope, { connection: traced, settings, configEditor, service, overrides, learnedService, liveList,
-      namespace: ENTRY, refreshAfterWrite })
+    const sync = createProviderSync({ settings, llm: scope.llm, configEditor, credentials, refreshAfterWrite })
     registerSupportRoutes(scope, { connection: traced, diagnostics, versions, bulk, features: featureManifest })
     registerFeatureManagementRoutes({ scope, connection: traced, manager })
     // The online capability verifier: the user's chosen checker model plus
@@ -366,12 +365,13 @@ export function apply(ctx, config) {
       () => async () => {
         // Stop new bulk dispatches before waiting on workers.
         bulk?.dispose?.()
+        sync.dispose()
         versions.dispose()
         await Promise.allSettled([probe?.dispose?.(), service.dispose?.(), verifier?.dispose?.()])
       },
       'the-model-list: catalog and verifier cleanup',
     )
-    registerCoreRoutes(scope, { connection: traced, service, probe, clearFallbackProfiles, overrides, learnedService,
+    registerCoreRoutes(scope, { connection: traced, service, probe, sync, clearFallbackProfiles, overrides, learnedService,
       verifier, auxiliarySlot, settings, configEditor, logger, liveList, trace, bulk, features: featureManifest })
 
     // A route/credential change invalidates both the capability cache and (when

@@ -35,3 +35,24 @@ export function directoryGroups(groups, hidden, byModel) {
   }
   return [...blocks.values()]
 }
+
+/** Counts and actions share the filtered routes, including folded rows. Only a
+ * provider's match summary uses its unfiltered size, never a family comparison. */
+export function groupVisibility(block, { activeFilters = false, byModel = false, allCount = block.rows.length } = {}) {
+  const matches = block.rows.length
+  const enabled = block.shown.length
+  const hidden = block.hidden.length
+  const filtered = activeFilters || byModel
+  const summary = byModel
+    ? { key: 'directory.family.count', values: { count: block.providers.size, enabled, total: matches, hidden } }
+    : filtered
+      ? { key: 'group.matchCount', values: { matches, total: allCount, enabled, hidden } }
+      : { key: 'group.count', values: { enabled, total: matches, hidden } }
+
+  // A partially visible group can be changed in either direction. Never show a
+  // zero-change action or send already-correct routes to the confirmation list.
+  const actions = []
+  if (hidden) actions.push({ key: filtered ? 'group.showFiltered' : 'group.showAll', visible: true, routes: block.hidden })
+  if (enabled) actions.push({ key: filtered ? 'group.hideFiltered' : 'group.hideAll', visible: false, routes: block.shown })
+  return { summary, actions }
+}

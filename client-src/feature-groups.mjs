@@ -1,4 +1,4 @@
-export const FEATURE_GROUPS = Object.freeze(['core', 'models', 'verification', 'agent-tools', 'operations'])
+export const FEATURE_GROUPS = Object.freeze(['models', 'agent-tools'])
 
 export function normalizeFeatureManifest(value) {
   const rows = Array.isArray(value?.features) ? value.features : Array.isArray(value) ? value : []
@@ -7,11 +7,12 @@ export function normalizeFeatureManifest(value) {
   for (const row of rows) {
     if (typeof row?.id !== 'string') continue
     const id = row.id.trim()
-    if (!id || seen.has(id)) continue
+    // An older Host can still advertise the retired module until it reloads.
+    if (!id || id === 'backup' || seen.has(id)) continue
     seen.add(id)
     features.push({
       id,
-      group: typeof row.group === 'string' ? row.group : 'core',
+      group: FEATURE_GROUPS.includes(row.group) ? row.group : 'models',
       source: typeof row.source === 'string' ? row.source : 'bundled',
       version: typeof row.version === 'string' ? row.version : null,
       enabled: row.enabled !== false,
@@ -25,7 +26,7 @@ export function normalizeFeatureManifest(value) {
 
 export function groupFeatures(value) {
   const groups = new Map(FEATURE_GROUPS.map(id => [id, []]))
-  for (const feature of normalizeFeatureManifest(value)) (groups.get(feature.group) ?? groups.get('core')).push(feature)
+  for (const feature of normalizeFeatureManifest(value)) groups.get(feature.group).push(feature)
   return groups
 }
 

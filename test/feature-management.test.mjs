@@ -21,17 +21,31 @@ test('changes are serialized and affect live registrations only on reload', asyn
   const manager = createFeatureManager({ file })
   await Promise.all([
     manager.change({ id: 'capability-verifier', enabled: false }),
-    manager.change({ id: 'backup', enabled: false }),
+    manager.change({ id: 'command-mode', enabled: false }),
   ])
   assert.equal(manager.status().pending, true)
   assert.equal(enabled(manager.manifest(), 'bulk-efforts'), true)
   const reloaded = createFeatureManager({ file })
   assert.equal(reloaded.status().pending, false)
-  for (const id of ['bulk-efforts', 'capability-verifier', 'backup']) assert.equal(enabled(reloaded.manifest(), id), false)
+  for (const id of ['bulk-efforts', 'capability-verifier', 'command-mode']) assert.equal(enabled(reloaded.manifest(), id), false)
   await assert.rejects(reloaded.change({ id: 'model-catalog', enabled: false }))
   await assert.rejects(reloaded.change({ id: 'response-compat', enabled: false }))
   assert.equal((await reloaded.change({ id: 'bulk-efforts', enabled: true })).pending, true)
   assert.equal(enabled(reloaded.status(), 'capability-verifier'), true)
+})
+
+test('retired choices are ignored on load without resetting or rewriting other preferences', async t => {
+  const file = await store(t)
+  const previous = JSON.stringify({ schema: 1, selected: ['model-catalog', 'backup', 'command-mode'] })
+  await writeFile(file, previous)
+  const manager = createFeatureManager({ file })
+  assert.equal(manager.status().pending, false)
+  assert.equal(enabled(manager.manifest(), 'backup'), undefined)
+  assert.equal(enabled(manager.manifest(), 'command-mode'), true)
+  assert.equal(enabled(manager.manifest(), 'capability-verifier'), false)
+  assert.equal(await readFile(file, 'utf8'), previous)
+  await manager.change({ id: 'subagent-descriptions', enabled: true })
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).selected, ['model-catalog', 'command-mode', 'subagent-descriptions'])
 })
 
 test('fixed release asset is verified and can be removed without a Host restart', async t => {
@@ -66,7 +80,7 @@ test('invalid downloaded data does not replace settings; unreadable files stay i
   await writeFile(file, '{')
   const closed = createFeatureManager({ file })
   assert.equal(closed.status().writable, false)
-  await assert.rejects(closed.change({ id: 'backup', enabled: false }))
+  await assert.rejects(closed.change({ id: 'command-mode', enabled: false }))
   assert.equal(await readFile(file, 'utf8'), '{')
 })
 
@@ -83,7 +97,7 @@ test('management routes expose only validated changes and the fixed guide', asyn
   assert.equal((await (await call('manage')).json()).value.pending, false)
   assert.equal((await call('change', { id: 'model-catalog', enabled: false })).status, 400)
   assert.equal((await call('install', { id: 'unlisted' })).status, 400)
-  const change = await call('change', { id: 'backup', enabled: false })
+  const change = await call('change', { id: 'command-mode', enabled: false })
   assert.equal(change.status, 200)
   assert.equal((await change.json()).value.pending, true)
   assert.equal((await call('install', { id: GUIDE_ID })).status, 200)
