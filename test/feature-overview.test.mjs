@@ -73,7 +73,7 @@ test('module page loads on mount, applies switches and manages the guide without
     },
   }
   const calls = []
-  let selected = normalizeFeatureSelection(), guide = null, guideEnabled = false, responseBlock = null
+  let selected = normalizeFeatureSelection(), guide = null, guideEnabled = false, responseWarning = null
   const removed = new Set()
   const request = async (path, signal, body) => {
     calls.push({ path, body })
@@ -87,7 +87,7 @@ test('module page loads on mount, applies switches and manages the guide without
       if (path === '/features/install') removed.delete(body.id)
       selected = changeFeatureSelection(selected, body.id, path === '/features/change' ? body.enabled : path === '/features/install')
     }
-    return { ...createFeatureManifest(selected, { removed, responseBlock }), writable: true,
+    return { ...createFeatureManifest(selected, { removed, responseWarning }), writable: true,
       pending: !selected.includes('capability-verifier'), guide, guideEnabled }
   }
   const t = key => { assert.ok(FEATURE_ZH[key], key); return FEATURE_ZH[key] }
@@ -160,10 +160,10 @@ test('module page loads on mount, applies switches and manages the guide without
   assert.deepEqual(calls.at(-1), { path: '/features/change', body: { id: 'response-compat', enabled: false } })
   assert.equal(button('响应兼容').props['aria-checked'], false)
   await button('响应兼容').props.onClick()
-  responseBlock = 'dsh-cc-relay'
+  responseWarning = 'dsh-cc-relay'
   onActive(); await Promise.resolve()
-  assert.equal(button('响应兼容').props.disabled, true)
-  assert.equal(button('响应兼容').props['aria-checked'], false)
+  assert.equal(button('响应兼容').props.disabled, false)
+  assert.equal(button('响应兼容').props['aria-checked'], true)
   assert.ok(render().some(n => n.children[0] === FEATURE_ZH['features.relayConflict']))
   assert.equal(button('能力校验').props.disabled, false)
   const check = button('能力校验')

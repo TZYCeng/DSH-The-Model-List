@@ -1290,8 +1290,8 @@ var FEATURE_EN = {
   "features.removeCascade": "Uninstall capability checks and the dependent bulk reasoning module?",
   "features.removeGuide": "Delete the local guide? Reinstalling it requires a download.",
   "features.required": "Required",
-  "features.relayConflict": "Disabled automatically because dsh-cc-relay is installed.",
-  "features.relayUnknown": "Could not check for dsh-cc-relay. Compatibility is paused. Reopen this tab to retry.",
+  "features.relayConflict": "dsh-cc-relay is installed. Leave this off to avoid processing responses twice, or turn it on manually.",
+  "features.relayUnknown": "Could not check for dsh-cc-relay. You can still turn response compatibility on or off.",
   "features.responseDisabled": "Enable the response component in DSH and check its processing settings.",
   "features.pendingEnable": "Enabled after reload",
   "features.pendingDisable": "Disabled after reload",
@@ -1333,8 +1333,8 @@ var FEATURE_ZH = {
   "features.removeCascade": "卸载能力校验也会卸载依赖它的批量设置推理档位。确定继续？",
   "features.removeGuide": "删除本地指南？重新安装时需要再次下载。",
   "features.required": "必需",
-  "features.relayConflict": "检测到已安装 dsh-cc-relay，已自动停用响应兼容。",
-  "features.relayUnknown": "暂时无法确认是否已安装 dsh-cc-relay，已暂停响应兼容。请重新打开此页重试。",
+  "features.relayConflict": "已安装 dsh-cc-relay。为避免重复处理，建议关闭响应兼容；如有需要，可手动开启。",
+  "features.relayUnknown": "无法确认是否已安装 dsh-cc-relay，仍可手动开关响应兼容。",
   "features.responseDisabled": "请在 DSH 插件管理中启用响应兼容组件，并检查其处理开关。",
   "features.pendingEnable": "重载后启用",
   "features.pendingDisable": "重载后停用",
@@ -2646,6 +2646,7 @@ function normalizeFeatureManifest(value) {
       installed: row.installed !== false,
       locked: row.locked === true,
       blockedReason: typeof row.blockedReason === "string" ? row.blockedReason : null,
+      warningReason: typeof row.warningReason === "string" ? row.warningReason : null,
       pending: typeof row.pending === "boolean" ? row.pending : void 0,
       removable: id2 !== "model-catalog" && id2 !== "response-compat" && row.removable !== false,
       requires: Array.isArray(row.requires) ? row.requires.filter((item) => typeof item === "string") : []
@@ -2998,7 +2999,7 @@ function createCatalog(ctx, options) {
           failures: Array.isArray(value.failures) ? value.failures : [],
           providers: Array.isArray(value.providers) ? value.providers : [],
           learned: record(value.learned) ? value.learned : null,
-          syncProviders: Array.isArray(value.syncProviders) ? value.syncProviders.filter((p) => typeof p?.id === "string" && p.id && typeof p.name === "string") : [],
+          syncProviders: Array.isArray(value.syncProviders) ? value.syncProviders.filter((p) => typeof p?.id === "string" && p.id && typeof p.name === "string") : null,
           features: normalizeFeatureManifest(value.features),
           source: "host",
           generatedAt: Number.isFinite(value.generatedAt) ? value.generatedAt : 0
@@ -3019,7 +3020,7 @@ function createCatalog(ctx, options) {
     reload: () => store.load({ reload: true }),
     async syncProvider(provider, signal) {
       const state = store.getSnapshot();
-      if (state.source !== "host" || !state.syncProviders.some((row) => row.id === provider)) throw new Error("Provider unavailable.");
+      if (state.source !== "host" || !state.syncProviders?.some((row) => row.id === provider)) throw new Error("Provider unavailable.");
       const { added, removed, kept } = await store.mutate("sync-provider", (local) => request("/sync-provider", local, { provider }), null, null, signal);
       if (![added, removed, kept].every((n) => Number.isSafeInteger(n) && n >= 0) || !(added || kept)) throw new Error("Malformed provider sync receipt.");
       return { added, removed, kept };
@@ -5235,9 +5236,9 @@ function ProviderToolbar({ React: React15, SettingsConfirm: SettingsConfirm2, t,
     job.current?.abort();
   }, []);
   const choices2 = React15.useMemo(() => providerChoices(state.syncProviders), [state.syncProviders]);
-  const missing = selected !== "" && !choices2.some((item) => item.id === selected);
-  const changed = batch && (batch.length !== choices2.length || batch.some(({ id: id2, name }, i) => id2 !== choices2[i].id || name !== choices2[i].name));
   const unavailable = state.status !== "ready" || state.source !== "host" || !Array.isArray(state.syncProviders);
+  const missing = !unavailable && selected !== "" && !choices2.some((item) => item.id === selected);
+  const changed = batch && (batch.length !== choices2.length || batch.some(({ id: id2, name }, i) => id2 !== choices2[i].id || name !== choices2[i].name));
   const disabled = !!(blocked || draft || progress || unavailable || state.pending || !choices2.length || missing);
   const start = async () => {
     if (!active2 || disabled || changed || job.current) return;
@@ -5288,17 +5289,18 @@ function ProviderToolbar({ React: React15, SettingsConfirm: SettingsConfirm2, t,
           "select",
           {
             className: "mvp_contextSelect",
-            value: selected,
-            disabled: !!batch || !!progress || !choices2.length,
+            value: unavailable ? "" : selected,
+            disabled: unavailable || !!batch || !!progress || !choices2.length,
             "aria-label": t("sync.scope"),
+            "aria-describedby": hintId,
             onChange: (event) => {
               select(event.target.value);
               setResult(null);
             }
           },
-          h14("option", { value: "" }, t("sync.every", { count: choices2.length })),
+          h14("option", { value: "" }, unavailable ? "—" : t("sync.every", { count: choices2.length })),
           missing && h14("option", { value: selected, disabled: true }, t("sync.missing")),
-          choices2.map(({ id: id2, name }) => h14("option", { key: id2, value: id2 }, name))
+          !unavailable && choices2.map(({ id: id2, name }) => h14("option", { key: id2, value: id2 }, name))
         )
       ),
       h14("button", {
@@ -6422,7 +6424,7 @@ function VerifyPanel({ verify, catalog, pickerGroups, t, canUse, active: active2
 }
 
 // package.json
-var version = "3.4.0";
+var version = "3.4.1";
 
 // client-src/support-panels.mjs
 var React10 = require("react");
@@ -6942,7 +6944,7 @@ var knownNames = /* @__PURE__ */ new Set([
   "command-mode"
 ]);
 var guideId = "verification-guide";
-var locks = /* @__PURE__ */ new Map([
+var hints = /* @__PURE__ */ new Map([
   ["dsh-cc-relay", "relayConflict"],
   ["relay-status-unknown", "relayUnknown"],
   ["response-disabled", "responseDisabled"]
@@ -7029,7 +7031,7 @@ function FeatureOverview({ h: h14, t, features, React: React15, request: request
     const required = !removable && !response;
     const pending = !response && (item.pending ?? (state?.pending && running.has(id2) && running.get(id2) !== enabled));
     const dependency = id2 === "capability-verifier" && bulk?.enabled ? "cascade" : id2 === "bulk-efforts" && !verifier?.enabled ? "requires" : null;
-    const reason = locks.get(item.blockedReason);
+    const reason = hints.get(item.blockedReason ?? item.warningReason);
     const hint = [
       reason && label2(reason),
       guide && !installed && label2("guide.note"),
@@ -7037,7 +7039,7 @@ function FeatureOverview({ h: h14, t, features, React: React15, request: request
       dependency && label2(dependency)
     ].filter(Boolean).join(" · ");
     const descriptionId = hint ? `${hintId}-${id2}` : void 0;
-    const locked = disabled || item.locked || Boolean(reason);
+    const locked = disabled || item.locked || Boolean(item.blockedReason);
     const confirm = removing === id2;
     const ref = (node) => {
       if (node) actionButtons.current.set(id2, node);

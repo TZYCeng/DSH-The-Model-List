@@ -333,7 +333,11 @@ export function apply(ctx, config) {
       connection: traced, namespace: ENTRY, getEntry: () => ctx.fiber?.entry,
       getSettings: () => scope.get?.('settings'), getConfigEditor: () => scope.get?.('configEditor'),
     })
-    const sync = createProviderSync({ settings, llm: scope.llm, configEditor, credentials, refreshAfterWrite })
+    const sync = createProviderSync({ llm: scope.llm, refreshAfterWrite,
+      get settings() { return scope.get?.('settings') },
+      get configEditor() { return scope.get?.('configEditor') },
+      get credentials() { return scope.get?.('credentials') },
+    })
     registerSupportRoutes(scope, { connection: traced, diagnostics, versions, bulk, features: featureManifest })
     registerFeatureManagementRoutes({ scope, connection: traced, manager })
     // The online capability verifier: the user's chosen checker model plus

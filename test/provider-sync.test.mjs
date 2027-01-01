@@ -334,3 +334,69 @@ test('catalog client and Host share a cancellable single-provider contract', asy
   assert.equal(catalog.getSnapshot().pending, false)
   catalog.dispose()
 })
+
+test('directory errors stay unavailable through the host and client; successful empty reads stay empty', async t => {
+  const { llm, sync, stats } = fixture()
+  llm.listConfigurableProviders = () => { throw new Error() }
+  t.mock.method(globalThis, 'fetch', mounts(sync))
+  const catalog = createCatalog({})
+  await catalog.load()
+  assert.equal(catalog.getSnapshot().syncProviders, null)
+  await assert.rejects(catalog.syncProvider('custom'))
+  llm.listConfigurableProviders = () => []
+  assert.deepEqual(sync.list(), [])
+  assert.equal(stats.calls + stats.writes, 0)
+  catalog.dispose()
+})
+
+test('late optional services and qualified Loader identity preserve the live settings namespace', async () => {
+  const { llm, settings, row, entry, directory, descriptor, profile, adapter } = fixture()
+  delete profile.apiKeyEnv
+  entry.options.id = descriptor.ns = 'llm-pi-ai'
+  entry.id = 'include:llm-pi-ai'
+  descriptor.applies = 'live'
+  directory.length = 1
+  directory[0].settingsNs = entry.id
+  adapter.profileOf = () => ({ ...profile, defaultInput: ['text'], headers: {} })
+  let ready = false
+  const sync = createProviderSync({ llm, get settings() { return ready ? settings : undefined },
+    configEditor: { configuration: () => [row] }, fetch: async () => Response.json(listing) })
+  assert.equal(sync.list(), null)
+  ready = true
+  assert.deepEqual(sync.list(), [{ id: 'custom', name: 'CUSTOM' }])
+  directory[0].settingsNs = descriptor.ns
+  settings.describe = options => { assert.equal(options.redactSecrets, true); return [descriptor] }
+  settings.mutate = async (ns, [op], rev) => {
+    assert.equal(ns, 'llm-pi-ai')
+    assert.equal(rev, descriptor.revision)
+    assert.deepEqual(op.path, ['providers', 'custom', 'models'])
+    profile.models = op.value
+    descriptor.revision++
+  }
+  assert.deepEqual(await sync.run('custom'), expected)
+})
+
+test('user-inserted standalone provider uses a flat model path and a distinct settings id', async () => {
+  const { sync, directory, descriptor, entry, row, profile, settings } = fixture()
+  directory.length = 1
+  directory[0].settingsPath = []
+  directory[0].settingsNs = descriptor.ns = entry.options.id = 'provider-entry'
+  entry.options.name += '/provider'
+  entry.options.config = { provider: 'custom', ...profile }
+  row.inherited = structuredClone(entry.options.config)
+  row.override = {}
+  descriptor.value = profile
+  assert.deepEqual(sync.list(), [])
+  row.inserted = true
+  assert.deepEqual(sync.list(), [{ id: 'custom', name: 'CUSTOM' }])
+  settings.mutate = async (ns, [op], rev) => {
+    assert.equal(ns, 'provider-entry')
+    assert.equal(rev, descriptor.revision)
+    assert.deepEqual(op.path, ['models'])
+    row.override.models = entry.options.config.models = profile.models = op.value
+    descriptor.revision++
+  }
+  assert.deepEqual(await sync.run('custom'), expected)
+  entry.options.config.provider = 'wrong'
+  assert.deepEqual(sync.list(), [])
+})

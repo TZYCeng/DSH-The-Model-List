@@ -1267,7 +1267,7 @@ test('the published ladder and the reasoning support flag cite their own fields'
   assert.equal(byRole(ui, 'ModelOverrideEditor').props.referenceSource, 'Example catalog')
 })
 
-test('shipped module controls cancel, uninstall and reinstall without changing the relay conflict lock', async () => {
+test('shipped module controls cancel, uninstall and reinstall while relay detection is advisory', async () => {
   const requests = []
   const removed = new Set()
   const ui = await loaded({ featureRequest(action, init) {
@@ -1276,7 +1276,7 @@ test('shipped module controls cancel, uninstall and reinstall without changing t
     if (action === 'uninstall') removed.add(body.id)
     if (action === 'install') removed.delete(body.id)
     return Response.json({ ok: true, value: { writable: true,
-      ...createFeatureManifest(undefined, { removed, responseBlock: 'dsh-cc-relay' }) } })
+      ...createFeatureManifest(undefined, { removed, responseWarning: 'dsh-cc-relay', responseEnabled: false }) } })
   } }, 'features.title')
   ui.renderFeatures(); await settle(ui); ui.renderFeatures()
   const find = name => ui.elements.find(el => el.type === 'button' && el.props['aria-label'] === name)
@@ -1289,7 +1289,7 @@ test('shipped module controls cancel, uninstall and reinstall without changing t
   }
   const command = 'features.name.command-mode'
   const response = 'features.name.response-compat'
-  assert.equal(find(response).props.disabled, true)
+  assert.equal(find(response).props.disabled, false)
   assert.equal(find(response).props['aria-checked'], false)
   assert.ok(byText(ui, 'features.relayConflict'))
   assert.equal(find('features.uninstall · ' + response), undefined)
@@ -1304,7 +1304,7 @@ test('shipped module controls cancel, uninstall and reinstall without changing t
   assert.equal(find(command), undefined)
   await click('features.reinstall · ' + command)
   assert.equal(find(command).props['aria-checked'], true)
-  assert.equal(find(response).props.disabled, true)
+  assert.equal(find(response).props.disabled, false)
   assert.deepEqual(requests, [['manage', undefined], ['uninstall', 'command-mode'], ['install', 'command-mode']])
 })
 

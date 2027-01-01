@@ -51,7 +51,7 @@ test('retired choices are ignored on load without resetting or rewriting other p
   assert.equal(await readFile(file, 'utf8'), previous)
   await manager.change({ id: 'subagent-descriptions', enabled: true })
   const stored = JSON.parse(await readFile(file, 'utf8'))
-  assert.equal(stored.responseEnabled, true)
+  assert.equal(Object.hasOwn(stored, 'responseEnabled'), false, 'other edits keep automatic relay detection')
   assert.deepEqual(stored.selected.filter(id => id !== 'response-compat'), ['model-catalog', 'command-mode', 'subagent-descriptions'])
 })
 

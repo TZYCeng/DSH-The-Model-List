@@ -5,7 +5,7 @@ const knownNames = new Set([
   'bulk-efforts', 'subagent-descriptions', 'command-mode',
 ])
 const guideId = 'verification-guide'
-const locks = new Map([
+const hints = new Map([
   ['dsh-cc-relay', 'relayConflict'], ['relay-status-unknown', 'relayUnknown'],
   ['response-disabled', 'responseDisabled'],
 ])
@@ -56,7 +56,7 @@ export function FeatureOverview({ h, t, features, React, request, active = true 
       setState(next)
       if (payload) setNotice(action === 'install' ? 'installed' : action === 'uninstall' ? 'removed' : 'saved')
     } catch (cause) {
-      // The processing entry or relay can change while the settings tab stays open.
+      // The processing entry can be disabled while the settings tab stays open.
       // A conflict is not a successful write: fetch current locks without replaying it.
       if (!controller.signal.aborted && payload && cause?.status === 409) {
         try {
@@ -93,12 +93,12 @@ export function FeatureOverview({ h, t, features, React, request, active = true 
     const pending = !response && (item.pending ?? (state?.pending && running.has(id) && running.get(id) !== enabled))
     const dependency = id === 'capability-verifier' && bulk?.enabled ? 'cascade'
       : id === 'bulk-efforts' && !verifier?.enabled ? 'requires' : null
-    const reason = locks.get(item.blockedReason)
+    const reason = hints.get(item.blockedReason ?? item.warningReason)
     const hint = [reason && label(reason), guide && !installed && label('guide.note'),
       pending && label(enabled ? 'pendingEnable' : 'pendingDisable'), dependency && label(dependency),
     ].filter(Boolean).join(' · ')
     const descriptionId = hint ? `${hintId}-${id}` : undefined
-    const locked = disabled || item.locked || Boolean(reason)
+    const locked = disabled || item.locked || Boolean(item.blockedReason)
     const confirm = removing === id
     const ref = node => { if (node) actionButtons.current.set(id, node); else actionButtons.current.delete(id) }
     const dismiss = () => { restoreAction.current = id; setRemoving(null) }

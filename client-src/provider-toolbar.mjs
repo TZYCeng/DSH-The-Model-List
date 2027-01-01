@@ -48,9 +48,10 @@ export function ProviderToolbar({ React, SettingsConfirm, t, catalog, state, act
   const hintId = React.useId()
   React.useEffect(() => () => { job.current?.abort() }, [])
   const choices = React.useMemo(() => providerChoices(state.syncProviders), [state.syncProviders])
-  const missing = selected !== '' && !choices.some(item => item.id === selected)
-  const changed = batch && (batch.length !== choices.length || batch.some(({ id, name }, i) => id !== choices[i].id || name !== choices[i].name))
   const unavailable = state.status !== 'ready' || state.source !== 'host' || !Array.isArray(state.syncProviders)
+  // A failed read cannot tell us the selected provider has disappeared.
+  const missing = !unavailable && selected !== '' && !choices.some(item => item.id === selected)
+  const changed = batch && (batch.length !== choices.length || batch.some(({ id, name }, i) => id !== choices[i].id || name !== choices[i].name))
   const disabled = !!(blocked || draft || progress || unavailable || state.pending || !choices.length || missing)
   const start = async () => {
     if (!active || disabled || changed || job.current) return
@@ -84,11 +85,13 @@ export function ProviderToolbar({ React, SettingsConfirm, t, catalog, state, act
     }, h('ul', { className: 'mvp_targetList' }, batch.map(item => h('li', { key: item.id }, item.name)))),
     h('div', { className: 'mvp_syncControls' },
       h('label', null, t('sync.provider'),
-        h('select', { className: 'mvp_contextSelect', value: selected, disabled: !!batch || !!progress || !choices.length,
-          'aria-label': t('sync.scope'), onChange: event => { select(event.target.value); setResult(null) } },
-          h('option', { value: '' }, t('sync.every', { count: choices.length })),
+        h('select', { className: 'mvp_contextSelect', value: unavailable ? '' : selected,
+          disabled: unavailable || !!batch || !!progress || !choices.length,
+          'aria-label': t('sync.scope'), 'aria-describedby': hintId,
+          onChange: event => { select(event.target.value); setResult(null) } },
+          h('option', { value: '' }, unavailable ? '—' : t('sync.every', { count: choices.length })),
           missing && h('option', { value: selected, disabled: true }, t('sync.missing')),
-          choices.map(({ id, name }) => h('option', { key: id, value: id }, name)))),
+          !unavailable && choices.map(({ id, name }) => h('option', { key: id, value: id }, name)))),
       h('button', { type: 'button', className: 'mvp_button mvp_button--accent', 'aria-describedby': hintId,
         disabled, onClick: start }, t(progress ? 'sync.busy' : label)),
       h('span', { id: hintId, className: 'mvp_syncHint' }, t(hint))),

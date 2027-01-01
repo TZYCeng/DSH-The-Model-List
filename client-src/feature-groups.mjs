@@ -20,6 +20,7 @@ export function normalizeFeatureManifest(value) {
       installed: row.installed !== false,
       locked: row.locked === true,
       blockedReason: typeof row.blockedReason === 'string' ? row.blockedReason : null,
+      warningReason: typeof row.warningReason === 'string' ? row.warningReason : null,
       pending: typeof row.pending === 'boolean' ? row.pending : undefined,
       removable: id !== 'model-catalog' && id !== 'response-compat' && row.removable !== false,
       requires: Array.isArray(row.requires) ? row.requires.filter(item => typeof item === 'string') : [],
