@@ -1,13 +1,14 @@
 import { formatTokens, bucketTotalOf, checkerRoutesOf, checkerModelsOf, checkerScopeOf } from './pure.mjs'
 import { catalogAdvertisesBulk } from './catalog-store.mjs'
 import { BulkEffortsControl, bulkPolicy } from './checker-bulk.mjs'
+import { createCheckerActions } from './checker-actions.mjs'
+import { checkerDetails, routeLabel } from './checker-progress.mjs'
 
 const React = require('react')
 const h = React.createElement
 
 const PICK_KEY = 'dsh-the-model-list:checker-pick:v1'
 const SOURCE_MODES = ['public', 'supplement', 'checker']
-const MAX_ACTIVE_BATCH_LINES = 3
 const MAX_ERROR_LINES = 3
 const MAX_ERROR_LENGTH = 140
 /** Mirrors lib/check-catalog MAX_CONCURRENCY. */
@@ -69,10 +70,6 @@ function errorsView(errors, t, alert) {
   )
 }
 
-function routeLabel(checker) {
-  return checker?.provider && checker?.model ? `${checker.provider}/${checker.model}` : null
-}
-
 const noSubscription = () => () => {}
 const noBulk = () => null
 
@@ -82,7 +79,11 @@ export function VerifyPanel({ verify, catalog, pickerGroups, t, canUse, active =
   const state = React.useSyncExternalStore(observeVerify || keepVerify ? verify.subscribe : noSubscription, verify.getSnapshot)
   const [pick, setPick] = React.useState(readPick)
   const [open, setOpen] = React.useState(false)
-  const [message, setMessage] = React.useState(null)
+  const [notice, setNotice] = React.useState(null)
+  const actions = React.useMemo(() => createCheckerActions(verify, state.epoch), [verify, state.epoch, active, pick])
+  React.useEffect(() => actions.invalidate, [actions])
+  const message = notice?.owner === actions ? notice.message : null
+  const setMessage = (message) => setNotice(message == null ? null : { owner: actions, message })
   // A full scan is an opt-in for one start, not a saved preference.
   const [fullScan, setFullScan] = React.useState(false)
   const modeGroup = React.useId()
@@ -185,7 +186,7 @@ export function VerifyPanel({ verify, catalog, pickerGroups, t, canUse, active =
         next.enabled !== policy.enabled || next.overwrite !== policy.overwrite || next.preview !== policy.preview) return
     setMessage(null)
     setFullScan(false)
-    verify.start({
+    void actions.perform(() => verify.start({
       ...(auxiliary ? { checkerSource: 'auxiliary' } : usesChecker ? { provider: pick.provider, model: pick.model } : {}),
       writeBack,
       ...(canSetSourceMode
@@ -196,16 +197,16 @@ export function VerifyPanel({ verify, catalog, pickerGroups, t, canUse, active =
           }),
       concurrency: pick.concurrency,
       fullScan: selectedFull,
-    }).catch((error) => setMessage(String(error?.message ?? error)))
+    }), setMessage)
   }
 
   const cancel = () => {
     const current = verify.getSnapshot()
     if (!active || !running || cancelLocked || current.epoch !== state.epoch || current.pending || current.snapshot?.state?.runId !== runId) return
     setMessage(null)
-    verify.cancel(runId).catch((error) => {
+    void actions.perform(() => verify.cancel(runId), (message) => {
       setOpen(true)
-      setMessage(String(error?.message ?? error))
+      setMessage(message)
     })
   }
 
@@ -236,28 +237,10 @@ export function VerifyPanel({ verify, catalog, pickerGroups, t, canUse, active =
     summary += ' · ' + t('checker.progress', counts)
   }
 
-  const routing = []
-  if (Number.isFinite(progress?.catalogTargets)) routing.push(t('checker.catalogTargets', { count: progress.catalogTargets }))
-  if (runMode !== 'checker' && Number.isFinite(progress?.catalogMatches)) {
-    routing.push(t('checker.catalogMatches', { count: progress.catalogMatches }))
-  }
-  if (runMode !== 'checker' && Number.isFinite(progress?.publicReliable) && progress?.phase !== 'idle') {
-    routing.push(t('checker.reliable', { count: progress.publicReliable }))
-  }
-  if (Number.isFinite(progress?.checkerTargets)) routing.push(t('checker.checkerTargets', { count: progress.checkerTargets }))
-  if (routeLabel(progress?.checker) !== null && runMode !== 'public') {
-    routing.push(t('checker.usedRoute', { target: routeLabel(progress.checker) }))
-  }
-  const searchBackends = ['dsh-free-search', 'host-web'].flatMap((backend) => {
-    const count = progress?.searchBackends?.[backend]
-    return Number.isFinite(count) && count > 0 ? [t('checker.searchBackend.' + backend, { count })] : []
-  })
-  const activeBatches = running && Array.isArray(progress?.batches)
-    ? progress.batches.filter((batch) => batch.status === 'running') : []
+  const { routing, searchBackends, activeBatches, moreBatches, sources, complete, sourceFailures } =
+    open ? checkerDetails(progress, running, runMode, t) : {}
   const notices = [...new Set([message, state.error].filter((error) => error != null))]
   const errors = [...new Set([...notices, ...(Array.isArray(progress?.errors) ? progress.errors : [])])]
-  const sources = Array.isArray(progress?.sources) ? progress.sources : []
-  const sourceFailures = progress?.sourceFailures ?? sources.filter((s) => ['http', 'failed', 'too-large', 'bad-json'].includes(s.status)).length
   const showWebUsage = runMode !== 'public' && progress?.useChecker !== false && (counts.searchCalls > 0 || counts.fetchCalls > 0 || counts.tokens !== '0' || (counts.total > 0 && progress?.checkerTargets !== 0))
 
   const checkbox = (key, checked, change, disabled = false) => h('label', { className: 'mvp_check', title: t(key + 'Title') },
@@ -279,7 +262,7 @@ export function VerifyPanel({ verify, catalog, pickerGroups, t, canUse, active =
     h('div', { className: 'mvp_checkerBar' },
       h('button', { type: 'button', className: 'mvp_checkerHead', 'aria-labelledby': panelId + '-title ' + panelId + '-summary',
         'aria-describedby': errors.length ? panelId + '-badge' : undefined,
-        'aria-expanded': open, 'aria-controls': open ? panelId : undefined, onClick: () => setOpen((previous) => !previous) },
+        'aria-expanded': open, 'aria-controls': open ? panelId : undefined, onClick: () => { actions.invalidate(); setOpen((previous) => !previous) } },
         h('span', { className: 'mvp_chevron', 'aria-hidden': true }),
         h('span', { className: 'mvp_checkerSummary', id: panelId + '-summary', 'aria-live': 'polite', 'aria-atomic': true }, summary),
         errors.length > 0 ? h('span', { className: 'mvp_badge', id: panelId + '-badge' }, t('checker.errorBadge', { count: errors.length })) : null,
@@ -380,18 +363,18 @@ export function VerifyPanel({ verify, catalog, pickerGroups, t, canUse, active =
       errors.length > 0 ? errorsView(errors, t, notices.length > 0) : null,
       activeBatches.length > 0 ? h('div', { className: 'mvp_sources', 'aria-label': t('checker.activeBatches') },
         h('div', { className: 'mvp_sourcesTitle' }, t('checker.activeBatches')),
-        h('ul', { className: 'mvp_sourceList' }, activeBatches.slice(0, MAX_ACTIVE_BATCH_LINES).map((batch, index) =>
+        h('ul', { className: 'mvp_sourceList' }, activeBatches.map((batch, index) =>
           h('li', { key: index },
             h('span', { className: 'mvp_sourceState' }, BATCH_STAGES.includes(batch.stage)
               ? t('checker.stage.' + batch.stage) : String(batch.stage ?? t('checker.stage.checker'))),
             h('span', { className: 'mvp_sourceName' }, Array.isArray(batch.ids) ? batch.ids.map(String).join(', ') : ''),
           ))),
-        activeBatches.length > MAX_ACTIVE_BATCH_LINES ? h('div', { className: 'mvp_checkerNote' },
-          t('checker.activeMore', { count: activeBatches.length - MAX_ACTIVE_BATCH_LINES })) : null,
+        moreBatches > 0 ? h('div', { className: 'mvp_checkerNote' },
+          t('checker.activeMore', { count: moreBatches })) : null,
       ) : null,
       sources.length > 0 ? h('details', { className: 'mvp_checkerDetails' },
         h('summary', null, t('checker.sourcesTitle'), ' · ', t('checker.sourceSummary', {
-          complete: sources.filter((source) => ['ok', 'empty'].includes(source.status)).length, total: sources.length,
+          complete, total: sources.length,
         })),
         h('ul', { className: 'mvp_sourceList' }, sources.map((source, index) =>
           h('li', { key: index, className: ['ok', 'empty'].includes(source.status) ? 'mvp_source--ok' : 'mvp_source--bad' },

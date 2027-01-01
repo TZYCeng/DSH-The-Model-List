@@ -30,7 +30,13 @@ test('default feature manifest keeps core enabled and normalizes unknown selecti
   assert.ok(DEFAULT_FEATURE_IDS.includes('official-auxiliary-model'))
   assert.ok(!DEFAULT_FEATURE_IDS.includes('backup'))
   assert.deepEqual(normalizeFeatureSelection(['model-catalog', 'backup', 'command-mode']), ['model-catalog', 'command-mode'])
-  assert.deepEqual(createFeatureManifest().features.map(item => item.id), DEFAULT_FEATURE_IDS)
+  const defaults = createFeatureManifest().features
+  assert.deepEqual(DEFAULT_FEATURE_IDS, ['model-catalog', 'capability-verifier', 'bulk-efforts', 'official-auxiliary-model', 'response-compat'])
+  const optional = ['family-picker', 'subagent-descriptions', 'command-mode', 'advisor-mode', 'native-media']
+  assert.deepEqual(defaults.filter(item => item.source === 'pack').map(item => item.id), optional)
+  assert.deepEqual(defaults.filter(item => item.installed).map(item => item.id), DEFAULT_FEATURE_IDS)
+  assert.deepEqual(defaults.filter(item => item.enabled).map(item => item.id), DEFAULT_FEATURE_IDS)
+  assert.deepEqual(defaults.filter(item => !item.defaultEnabled).map(item => item.id), optional)
   assert.deepEqual(normalizeFeatureSelection(['official-auxiliary-model', 'missing']), ['model-catalog', 'official-auxiliary-model'])
   const manifest = createFeatureManifest(['model-catalog'])
   assert.equal(manifest.apiVersion, 1)

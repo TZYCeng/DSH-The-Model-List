@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Model list",
-    "description": "In Settings → Models → Model directory, organize the picker, compare routes by model family and export models as CSV. Sync adds and removes models according to a custom provider’s list. OFM and built-in DSH accounts are excluded. Preview capability updates and manage subagent models and notes. Online checks may use search quota and model tokens."
+    "description": "Organize models, verify capabilities and export CSV. Sync adds or removes custom provider models. Online checks may cost money. Install family search, subagent notes, command guidance, an advisor or native media separately."
   }
 }

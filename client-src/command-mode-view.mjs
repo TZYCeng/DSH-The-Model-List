@@ -1,10 +1,6 @@
-import { useSource } from './hooks.mjs'
-
-const React = require('react')
-const h = React.createElement
-
-export function CommandModeSettings({ api, t }) {
-  const state = useSource(api)
+export function CommandModeSettings({ React, api, t }) {
+  const h = React.createElement
+  const state = React.useSyncExternalStore(api.subscribe, api.getSnapshot)
   const { snapshot, pending, refreshing, lostReply } = state
   const [saveUnconfirmed, setSaveUnconfirmed] = React.useState(false)
   const titleId = React.useId()

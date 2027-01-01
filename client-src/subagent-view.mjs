@@ -1,105 +1,12 @@
-import { overrideIdentity } from './catalog-store.mjs'
-import { useSource } from './hooks.mjs'
 import { makeProjection } from './selector-models.mjs'
+import { catalogGuard, confirmedSaveKey, disclosure, editDraftRow, saveReceipt } from './subagent-collapse.mjs'
+import { subagentStrings } from './subagent-strings.mjs'
 
-const React = require('react')
-const h = React.createElement
 const DESCRIPTION_LIMIT = 160
-const keyOf = row => overrideIdentity(row.provider, row.model)
+const keyOf = row => JSON.stringify([row.provider, row.model])
 const routeOf = ({ provider, model }) => ({ provider, model })
 
-export const SUBAGENT_DICT = {
-  zh: {
-    'subagent.title': '子智能体模型与描述',
-    'subagent.nativeOn': '原生选择已开启',
-    'subagent.nativeOff': '原生选择已关闭',
-    'subagent.nativeUnavailable': '原生模型选择不可用',
-    'subagent.deliveryPaused': '已暂停：原生模型选择不可用。',
-    'subagent.models': '已选 {count} 个模型',
-    'subagent.add': '添加模型',
-    'subagent.addNamed': '添加 {provider} / {model}',
-    'subagent.removeModel': '移除 {provider} / {model}，保留描述',
-    'subagent.search': '搜索模型或服务商',
-    'subagent.noMatches': '没有可添加的匹配模型。',
-    'subagent.empty': '点 + 从模型目录添加。',
-    'subagent.clearLast': '保存后将关闭原生模型选择，已存描述会保留。',
-    'subagent.dirty': '未保存',
-    'subagent.loading': '正在读取设置…',
-    'subagent.loadFailed': '无法读取子智能体设置。',
-    'subagent.retry': '重新读取',
-    'subagent.sharing': '在工具结果中显示描述',
-    'subagent.shareHelp': '将描述附在 list_subagent_models 的查询结果中。',
-    'subagent.promptInjection': '调用前注入上下文',
-    'subagent.promptHelp': '将描述放入主 Agent 的系统提示，无需先查询工具。',
-    'subagent.sessionScope': '仅向主 Agent 提供已授权模型的描述。旧版 DSH 可能需新建会话才能使用新增模型。',
-    'subagent.nativeSetup': '保存模型不会开启原生选择。可在「插件 → 子智能体设置 → 模型选择」开启。',
-    'subagent.description': '{provider} / {model} 的擅长任务',
-    'subagent.placeholder': '擅长任务，例如代码审查、版式设计',
-    'subagent.save': '保存',
-    'subagent.saving': '正在保存…',
-    'subagent.saved': '已保存',
-    'subagent.discard': '放弃草稿',
-    'subagent.discardStale': '清除冲突草稿',
-    'subagent.retained': '未选模型的描述（{count}）',
-    'subagent.remove': '删除描述',
-    'subagent.removeNamed': '删除 {provider} / {model} 的描述',
-    'subagent.limit': '描述数量已达上限。请清理旧描述后再保存。',
-    'subagent.catalog': '无法核实新增模型，请刷新模型目录并重新选择。',
-    'subagent.stale': '设置有变动，请核对最新内容。',
-    'subagent.draftStale': '{count} 项草稿与最新设置冲突，不会保存。',
-    'subagent.saveFailed': '未能确认保存结果，请重新读取后核对。',
-    'subagent.separate': '模型与描述设置分两步保存，可能仅部分成功。',
-    'subagent.partial': '模型列表已写入，描述和开关未确认。请核对后再保存剩余修改。',
-    'subagent.nativeUnconfirmed': '模型列表写入未确认，未继续保存描述或开关。请核对最新设置。',
-    'subagent.previousHost': '连接已切换，之前的保存结果未确认。',
-    'subagent.readOnly': '当前设置只读。',
-  },
-  en: {
-    'subagent.title': 'Subagent models and notes',
-    'subagent.nativeOn': 'Native selection on',
-    'subagent.nativeOff': 'Native selection off',
-    'subagent.nativeUnavailable': 'Native model selection unavailable',
-    'subagent.deliveryPaused': 'Paused: native model selection is unavailable.',
-    'subagent.models': '{count} selected',
-    'subagent.add': 'Add model',
-    'subagent.addNamed': 'Add {provider} / {model}',
-    'subagent.removeModel': 'Remove {provider} / {model} and keep its note',
-    'subagent.search': 'Search models or providers',
-    'subagent.noMatches': 'No matching models to add.',
-    'subagent.empty': 'Use + to add a model from the catalog.',
-    'subagent.clearLast': 'Saving will turn off native selection and keep existing notes.',
-    'subagent.dirty': 'Unsaved',
-    'subagent.loading': 'Reading settings…',
-    'subagent.loadFailed': 'Could not read subagent settings.',
-    'subagent.retry': 'Reload',
-    'subagent.sharing': 'Show notes in tool results',
-    'subagent.shareHelp': 'Include notes in list_subagent_models results.',
-    'subagent.promptInjection': 'Inject notes before tool calls',
-    'subagent.promptHelp': 'Include notes in the main Agent’s system prompt without a tool lookup.',
-    'subagent.sessionScope': 'Notes appear only for currently authorized models. Older DSH versions may require a new session for added models.',
-    'subagent.nativeSetup': 'Saving models does not enable selection. Turn it on in Plugins → Subagent settings → Model selection.',
-    'subagent.description': 'Task strengths for {provider} / {model}',
-    'subagent.placeholder': 'Task strengths, e.g. code review or layout design',
-    'subagent.save': 'Save',
-    'subagent.saving': 'Saving…',
-    'subagent.saved': 'Saved',
-    'subagent.discard': 'Discard draft',
-    'subagent.discardStale': 'Clear conflicting drafts',
-    'subagent.retained': 'Notes for deselected models ({count})',
-    'subagent.remove': 'Delete note',
-    'subagent.removeNamed': 'Delete the note for {provider} / {model}',
-    'subagent.limit': 'The note limit is reached. Delete old notes before saving.',
-    'subagent.catalog': 'Could not verify a new model. Refresh the catalog and select it again.',
-    'subagent.stale': 'Settings changed. Review the current values.',
-    'subagent.draftStale': '{count} conflicting changes will not be saved.',
-    'subagent.saveFailed': 'Could not confirm the save. Reload and check the result.',
-    'subagent.separate': 'Models and note settings are saved separately. One step may fail.',
-    'subagent.partial': 'Model list saved. Notes and switches not confirmed. Review before saving remaining changes.',
-    'subagent.nativeUnconfirmed': 'Model list not confirmed. Notes and switches were not submitted. Check the current settings.',
-    'subagent.previousHost': 'The connection changed before the save was confirmed.',
-    'subagent.readOnly': 'These settings are read-only.',
-  },
-}
+export const SUBAGENT_DICT = subagentStrings
 
 const belongs = (draft, state) => draft && draft.epoch === state.epoch && draft.instance === state.snapshot?.instance
 
@@ -156,20 +63,24 @@ function availableModels(groups, selected, query) {
   return results
 }
 
-export function SubagentDescriptions({ api, catalog, visibility, overrides, t }) {
-  const state = useSource(api)
+export function SubagentDescriptions({ React, api, catalog, visibility, overrides, t }) {
+  const h = React.createElement
+  const state = React.useSyncExternalStore(api.subscribe, api.getSnapshot)
   const { snapshot } = state
   const [search, setSearch] = React.useState(null)
   const [local, setLocal] = React.useState(null)
   const [feedback, setFeedback] = React.useState(null)
+  const [expanded, setExpanded] = React.useState(true)
+  const list = disclosure(expanded, React.useId(), setExpanded)
   const shareId = React.useId(), promptId = React.useId(), titleId = React.useId(), pickerId = React.useId()
   const addButton = React.useRef(null)
   const identity = { epoch: state.epoch, instance: snapshot?.instance }
   const draft = belongs(local, state) ? local : null
   const { selected, retained, conflicts, patch } = project(snapshot, draft)
   const locked = state.status !== 'ready' || state.pending || state.refreshing || !snapshot?.writable
-  const canAdd = !locked && snapshot.nativeWritable && Array.isArray(catalog?.groups) &&
-    (catalog.epoch === undefined || catalog.epoch === state.epoch) && (!visibility || Boolean(visibility.value))
+  const { blockAdd, blockSave } = catalogGuard(catalog, patch)
+  const canAdd = !blockAdd && !locked && snapshot.nativeWritable && Array.isArray(catalog?.groups) &&
+    (!visibility || Boolean(visibility.value))
   const picking = belongs(search, state) && Boolean(canAdd)
   // Native fallback rows may lack a kind. Subscribe only while this picker needs the manual kinds.
   const kinds = picking && catalog.source === 'catalog' && visibility?.value?.preferences?.takeover !== false ? overrides : null
@@ -179,12 +90,16 @@ export function SubagentDescriptions({ api, catalog, visibility, overrides, t })
   const choices = React.useMemo(() => picking ? makeProjection(visibility?.value, entries)({ groups: catalog.groups }).groups : null,
     [picking, visibility?.value, entries, catalog?.groups])
   const dirty = Object.keys(patch).length > 0
+  const saveDisabled = locked || !dirty || blockSave
   const both = (patch.add || patch.remove) && (patch.edits || patch.enabled !== undefined || patch.injectIntoPrompt !== undefined)
   const flags = snapshot?.nativeAvailable
     ? [t(snapshot.nativeEnabled ? 'subagent.nativeOn' : 'subagent.nativeOff')]
     : snapshot ? [t('subagent.nativeUnavailable')] : []
   if (dirty || conflicts.size) flags.push(t('subagent.dirty'))
   const notice = belongs(feedback, state) ? feedback.key : null
+  const receipt = saveReceipt(state.pending, notice)
+  const message = receipt ? h('span', { className: 'mvp_sad_status', role: receipt.role }, t(receipt.key)) : null
+  const listLabel = t(list.label, { count: selected.size })
 
   const change = update => {
     if (locked || api.getSnapshot().pending) return
@@ -201,18 +116,13 @@ export function SubagentDescriptions({ api, catalog, visibility, overrides, t })
     if (conflicts.has(key)) return
     const original = snapshot.routes.find(row => keyOf(row) === key)
     const before = (original ?? snapshot.retained?.find(row => keyOf(row) === key))?.description ?? ''
-    const description = text ?? before
-    change(next => {
-      if (Boolean(original) === select && description === before) next.rows.delete(key)
-      else next.rows.set(key, { ...routeOf(route), before, wasSelected: Boolean(original),
-        selected: select, description, nativeRevision: snapshot.nativeRevision })
-    })
+    change(next => editDraftRow(next.rows, key, routeOf(route), original, before, snapshot.nativeRevision, select, text))
   }
   const forget = keys => change(next => {
     for (const key of keys) { next.rows.delete(key); delete next.switches[key] }
   })
   const save = async () => {
-    if (locked || !dirty || api.getSnapshot().pending) return
+    if (saveDisabled || api.getSnapshot().pending) return
     setFeedback(null)
     setSearch(null)
     try {
@@ -223,7 +133,7 @@ export function SubagentDescriptions({ api, catalog, visibility, overrides, t })
         return { ...draft, rows: new Map([...draft.rows].filter(([key]) => conflicts.has(key))),
           switches: Object.fromEntries(Object.entries(draft.switches).filter(([key]) => conflicts.has(key))) }
       })
-      setFeedback({ ...identity, key: 'subagent.saved' })
+      setFeedback({ ...identity, key: confirmedSaveKey(conflicts) })
     } catch (error) {
       const key = error?.code === 'subagent-descriptions/partial' ? 'subagent.partial'
         : error?.code === 'subagent-descriptions/native-unconfirmed' ? 'subagent.nativeUnconfirmed'
@@ -259,7 +169,7 @@ export function SubagentDescriptions({ api, catalog, visibility, overrides, t })
     options.size ? h('div', { className: 'mvp_sad_candidates' }, [...options].map(([key, route]) =>
       h('button', { key, type: 'button', className: 'mvp_button mvp_button--quiet', disabled: conflicts.has(key),
         'aria-label': t('subagent.addNamed', route), onClick: () => {
-          edit(route, true, draft?.rows.get(key)?.description); closeSearch()
+          edit(route, true); setExpanded(true); closeSearch()
         } }, h('span', null, route.model), h('small', null, route.provider))))
       : h('p', { className: 'mvp_sad_status', role: 'status' }, t('subagent.noMatches')))
   }
@@ -280,7 +190,8 @@ export function SubagentDescriptions({ api, catalog, visibility, overrides, t })
   return h('section', { className: 'mvp_card', 'aria-labelledby': titleId },
     h('div', { className: 'mvp_sad_head' },
       h('strong', { className: 'mvp_cardTitle', id: titleId }, t('subagent.title')),
-      flags.length ? h('span', { className: 'mvp_sad_status' }, flags.join(' · ')) : null),
+      flags.length ? h('span', { className: 'mvp_sad_status' }, flags.join(' · ')) : null,
+      !snapshot ? message : null),
     h('div', { className: 'mvp_sad_body' },
       !snapshot && state.status !== 'error' ? h('p', { className: 'mvp_sad_status', role: 'status' }, t('subagent.loading')) : null,
       snapshot ? deliverySwitch(shareId, 'subagent.sharing', 'subagent.shareHelp', 'enabled') : null,
@@ -292,12 +203,15 @@ export function SubagentDescriptions({ api, catalog, visibility, overrides, t })
           : !snapshot.nativeEnabled ? 'subagent.nativeSetup' : selected.size ? 'subagent.sessionScope' : 'subagent.clearLast')) : null,
       snapshot && !snapshot.writable ? h('p', { className: 'mvp_sad_status' }, t('subagent.readOnly')) : null,
       snapshot?.nativeAvailable ? h('div', { className: 'mvp_sad_select' },
-        h('span', null, t('subagent.models', { count: selected.size })),
+        h('button', { ...list.toggle, className: 'mvp_groupTitle', 'aria-label': listLabel, title: listLabel },
+          h('span', { className: 'mvp_chevron', 'aria-hidden': true }),
+          h('span', { className: 'mvp_groupName' }, t('subagent.models', { count: selected.size }))),
         snapshot.nativeWritable ? h('button', { type: 'button', className: 'mvp_button', disabled: !canAdd, ref: addButton,
           'aria-label': t('subagent.add'), title: t('subagent.add'), 'aria-expanded': picking, 'aria-controls': picking ? pickerId : undefined,
           onClick: () => setSearch(picking ? null : { ...identity, query: '' }) }, '+') : null) : null,
+      blockAdd && snapshot?.nativeWritable ? h('p', { className: 'mvp_sad_status', role: 'status' }, t('subagent.catalogStale')) : null,
       picking ? picker() : null,
-      snapshot?.nativeAvailable ? modelList() : null,
+      snapshot?.nativeAvailable ? h('div', { ...list.body, className: 'mvp_sad_list' }, modelList()) : null,
       retained.size ? h('details', { className: 'mvp_details' },
         h('summary', null, t('subagent.retained', { count: retained.size })),
         h('div', { className: 'mvp_sad_models' }, [...retained].map(([key, row]) =>
@@ -317,9 +231,8 @@ export function SubagentDescriptions({ api, catalog, visibility, overrides, t })
         h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', onClick: api.clearLostReply }, t('page.dismissReceipt'))) : null,
       both ? h('p', { className: 'mvp_sad_status' }, t('subagent.separate')) : null,
       snapshot ? h('div', { className: 'mvp_sad_actions' },
-        h('button', { type: 'button', className: 'mvp_button mvp_button--accent', disabled: locked || !dirty, onClick: save }, t('subagent.save')),
+        h('button', { type: 'button', className: 'mvp_button mvp_button--accent', disabled: saveDisabled, onClick: save }, t('subagent.save')),
         draft ? h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', disabled: state.pending,
           onClick: () => { setLocal(null); setFeedback(null); setSearch(null) } }, t('subagent.discard')) : null,
-        state.pending || notice ? h('span', { className: 'mvp_sad_status', role: notice && notice !== 'subagent.saved' ? 'alert' : 'status' },
-          t(state.pending ? 'subagent.saving' : notice)) : null) : null))
+        message) : null))
 }

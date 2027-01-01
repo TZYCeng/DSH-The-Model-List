@@ -1,4 +1,4 @@
-import { familyChoices } from './selector-models.mjs'
+import { familyChoices, familyEnabled } from './selector-family.mjs'
 import { modelFamily, OTHER_FAMILY } from './model-family.mjs'
 
 const SLOT = 'conversation.input.model.options'
@@ -86,7 +86,13 @@ export function familyCursor(rows, key, query) {
   return Math.max(index, 0)
 }
 
-function component(React, form) {
+export function familySubmitKey(event, search, list, active, disabled) {
+  if (!event.target || (event.target !== search && event.target !== list)) return false
+  if (event.key === 'Enter') return true
+  return event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !disabled && Boolean(active)
+}
+
+function component(React, form, featureStore, originalModel) {
   const h = React.createElement
   const glyph = (path, size = 14) => h('svg', { width:size, height:size, viewBox:'0 0 16 16', fill:'none',
     stroke:'currentColor', strokeWidth:1.6, strokeLinecap:'round', strokeLinejoin:'round', 'aria-hidden':true, focusable:false }, h('path', { d:path }))
@@ -96,7 +102,7 @@ function component(React, form) {
     const [open, expand] = React.useState(false)
     const [query, setQuery] = React.useState('')
     const [highlight, setHighlight] = React.useState(null)
-    const toggle = React.useRef(null), search = React.useRef(null), list = React.useRef(null)
+    const pane = React.useRef(null), toggle = React.useRef(null), search = React.useRef(null), list = React.useRef(null)
     const inFlight = React.useRef(false), mounted = React.useRef(false), returning = React.useRef(false)
     const scrollToActive = React.useRef(true)
     const id = React.useId()
@@ -105,11 +111,23 @@ function component(React, form) {
     const currentName = snapshot.groups.find(g => g.id === current?.provider)?.models.find(m => m.id === current?.model)?.name
     const label = family => family === OTHER_FAMILY ? t('other') : family
     const account = t('account')
-    const families = React.useMemo(() => open ? familyChoices(snapshot, preferences, account) : [], [open, snapshot, preferences, account])
+    const families = React.useMemo(() => open ? familyChoices(snapshot, preferences, account, originalModel) : [], [open, snapshot, preferences, account])
     const { groups, rows } = React.useMemo(() => familySearch(families, query), [families, query])
     const cursor = familyCursor(rows, highlight, query)
     const active = rows[cursor]
     React.useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+    React.useLayoutEffect(() => {
+      const node = pane.current
+      return () => {
+        // A live uninstall can remove the focused pane while its host menu stays open.
+        if (!node?.contains(document.activeElement)) return
+        const menu = node.closest('[role=menu]')
+        queueMicrotask(() => {
+          if (!menu?.isConnected || node.isConnected || document.activeElement !== document.body) return
+          menu.querySelector('button[role=menuitem]:not(:disabled)')?.focus({ preventScroll:true })
+        })
+      }
+    }, [])
     React.useLayoutEffect(() => {
       if (open) {
         const coarse = globalThis.matchMedia?.('(pointer: coarse)')?.matches
@@ -155,7 +173,7 @@ function component(React, form) {
       // Keep the parent menu's own shortcut handlers from moving focus to hidden controls.
       event.stopPropagation()
       if (event.nativeEvent?.isComposing || event.isComposing) return
-      if (event.key === 'Escape' || event.key === 'ArrowLeft' && event.target !== search.current || event.key === 'Tab' && event.shiftKey) {
+      if (event.key === 'Escape' || event.key === 'ArrowLeft' && event.target !== search.current) {
         event.preventDefault(); back(); return
       }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -165,12 +183,12 @@ function component(React, form) {
         scrollToActive.current = true
         setHighlight(rows[(cursor + direction + rows.length) % rows.length].key)
         search.current?.focus({preventScroll:true})
-      } else if (event.key === 'Tab' || event.key === 'Enter' && (event.target === search.current || event.target === list.current)) {
+      } else if (familySubmitKey(event, search.current, list.current, active, disabled || inFlight.current)) {
         event.preventDefault()
         if (!disabled && active) void choose(active)
       }
     }
-    const root = { className:'mvp_family', 'data-pane':open ? 'list' : 'root', onKeyDown, 'aria-busy':Boolean(snapshot.pending) }
+    const root = { ref:pane, className:'mvp_family', 'data-pane':open ? 'list' : 'root', onKeyDown, 'aria-busy':Boolean(snapshot.pending) }
     if (!open) return h('div', root, h('style', null, CSS),
       h('button', { type:'button', role:'menuitem', className:'mvp_familyCell', disabled, ref:toggle,
         'aria-haspopup':'menu', 'aria-expanded':false, onClick:show,
@@ -197,21 +215,37 @@ function component(React, form) {
   }
   return function FamilyPicker(props) {
     const preferences = React.useSyncExternalStore(fn => form.subscribe(fn), () => form.getSnapshot()?.value?.preferences)
-    return props.picker && preferences?.takeover !== false ? h(Choices, { ...props, preferences }) : null
+    const features = React.useSyncExternalStore(fn => featureStore.subscribe(fn), () => featureStore.getSnapshot()?.features)
+    if (!familyEnabled(preferences, features)) return null
+    const picker = props.resolvePicker()
+    return picker ? h(Choices, { ...props, picker, preferences }) : null
   }
 }
 
-export function installFamilyPicker(scope, form) {
+export function installFamilyPicker(scope, form, featureStore, React, originalModel) {
+  if (!featureStore) return
   const { slots, locale, sessions, modelDirectories } = scope
-  scope.effect(() => locale.register(NS, DICT), 'the-model-list: family picker dictionary')
-  slots.inject(SLOT, () => slots.register({ name: SLOT, id: NS, locale: NS, order:-100,
-    inject: sessionId => {
-      try {
-        if (sessions.subagentAddress(sessionId) !== undefined) return { picker: null }
-        const directory = modelDirectories.directoryFor(sessionId)
-        return { picker: { directory, available: () => sessions.subagentAddress(sessionId) === undefined &&
-          modelDirectories.directoryFor(sessionId) === directory } }
-      } catch { return { picker: null } }
-    },
-  }, component(require('react'), form)))
+  const unregister = locale.register(NS, DICT)
+  try {
+    const remove = slots.inject(SLOT, () => slots.register({ name: SLOT, id: NS, locale: NS, order:-100,
+      inject: sessionId => ({ resolvePicker() {
+        try {
+          // A missing modern binding is unknown, not a main session. Only hosts
+          // without binding() at all may fall back to the old address lookup.
+          const modern = typeof sessions.binding === 'function'
+          const session = modern && sessions.binding(sessionId)?.session
+          const isMain = modern
+            ? () => session && sessions.binding(sessionId)?.session === session && session.getSnapshot()?.subagent === null
+            : () => typeof sessions.subagentAddress === 'function' && sessions.subagentAddress(sessionId) === undefined
+          if (!isMain()) return null
+          const directory = modelDirectories.directoryFor(sessionId)
+          return { directory, available: () => isMain() && modelDirectories.directoryFor(sessionId) === directory }
+        } catch { return null }
+      } }),
+    }, component(React, form, featureStore, originalModel)))
+    return () => { remove(); unregister() }
+  } catch (error) {
+    unregister()
+    throw error
+  }
 }

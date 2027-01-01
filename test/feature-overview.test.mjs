@@ -24,7 +24,7 @@ test('manifest keeps sources distinct and ignores invalid and duplicate entries'
   assert.ok(groups.get('models').some(item => item.id === 'official-auxiliary-model' && item.source === 'official' && item.enabled))
   assert.ok(groups.get('models').some(item => item.id === 'capability-verifier' && item.source === 'bundled'))
   assert.deepEqual([...groups.keys()], ['models', 'agent-tools'])
-  assert.deepEqual(groups.get('agent-tools').map(item => item.id), ['subagent-descriptions', 'command-mode'])
+  assert.deepEqual(groups.get('agent-tools').map(item => item.id), ['subagent-descriptions', 'command-mode', 'advisor-mode'])
   assert.deepEqual(normalizeFeatureManifest({}), [])
 })
 
@@ -114,13 +114,24 @@ test('module page loads on mount, applies switches and manages the guide without
   assert.ok(!render().some(n => n.type === 'details'))
   assert.deepEqual(render().filter(n => n.type === 'h4').map(n => n.children[0]), ['模型与校验', '代理与命令'])
   const switches = render().filter(n => n.props?.role === 'switch')
-  assert.deepEqual(switches.map(n => n.props['aria-label']), ['能力校验', '批量设置推理档位', '默认辅助模型', '响应兼容', '子智能体模型与描述', '注入指挥指令'])
+  assert.deepEqual(switches.map(n => n.props['aria-label']), ['能力校验', '批量设置推理档位', '默认辅助模型', '响应兼容'])
+  for (const feature of createFeatureManifest().features) {
+    const key = 'features.description.' + feature.id
+    assert.ok(FEATURE_EN[key] && FEATURE_ZH[key])
+    assert.ok(render().some(n => n.type === 'p' && n.children.includes(FEATURE_ZH[key])))
+    if (feature.source === 'pack') {
+      const title = FEATURE_ZH['features.name.' + feature.id]
+      assert.ok(button('下载并安装 · ' + title))
+      assert.equal(button('从文件安装 · ' + title).props.title, `${feature.id}-${feature.version}.json`)
+      assert.equal(button('卸载 · ' + title), undefined)
+    }
+  }
   assert.ok(switches.every(n => n.props['aria-checked'] === true && !n.props.disabled))
   assert.ok(render().some(n => n.props?.className === 'mvp_featureName' && n.children.includes('模型目录')))
   assert.ok(render().some(n => n.type === 'span' && n.children.includes(FEATURE_ZH['features.required'])))
   assert.equal(button('模型目录'), undefined)
   for (const title of ['模型目录', '响应兼容']) assert.equal(button('卸载 · ' + title), undefined)
-  for (const title of ['能力校验', '批量设置推理档位', '默认辅助模型', '子智能体模型与描述', '注入指挥指令']) assert.ok(button('卸载 · ' + title))
+  for (const title of ['能力校验', '批量设置推理档位', '默认辅助模型']) assert.ok(button('卸载 · ' + title))
   const install = button('下载并安装 · 能力校验指南').props.onClick
   const downloading = install()
   assert.equal(button('能力校验').props.disabled, true)
@@ -167,7 +178,7 @@ test('module page loads on mount, applies switches and manages the guide without
   assert.ok(render().some(n => n.children[0] === FEATURE_ZH['features.relayConflict']))
   assert.equal(button('能力校验').props.disabled, false)
   const check = button('能力校验')
-  assert.ok(render().some(n => n.props?.id === check.props['aria-describedby'] && n.children[0] === FEATURE_ZH['features.cascade']))
+  assert.ok(render().some(n => check.props['aria-describedby'].split(' ').includes(n.props?.id) && n.children[0] === FEATURE_ZH['features.cascade']))
   await check.props.onClick()
   const status = () => render().find(n => n.props?.role === 'status').children[0]
   assert.ok(status().includes(FEATURE_ZH['features.pending']))
@@ -175,13 +186,13 @@ test('module page loads on mount, applies switches and manages the guide without
   assert.equal(button('能力校验').props['aria-checked'], false)
   const bulk = button('批量设置推理档位')
   assert.equal(bulk.props['aria-checked'], false)
-  assert.ok(render().some(n => n.props?.id === bulk.props['aria-describedby'] && n.children[0].includes(FEATURE_ZH['features.requires'])))
+  assert.ok(render().some(n => bulk.props['aria-describedby'].split(' ').includes(n.props?.id) && n.children[0].includes(FEATURE_ZH['features.requires'])))
   await bulk.props.onClick()
   assert.equal(button('能力校验').props['aria-checked'], true)
   assert.equal(status(), FEATURE_ZH['features.saved'])
-  await button('注入指挥指令').props.onClick()
-  assert.equal(button('注入指挥指令').props['aria-checked'], true)
-  assert.ok(render().some(n => n.props?.role === 'alert' && n.children[0] === FEATURE_ZH['features.saveError']))
+  await button('下载并安装 · 注入指挥指令').props.onClick()
+  assert.equal(button('注入指挥指令'), undefined)
+  assert.ok(render().some(n => n.props?.role === 'alert' && n.children[0] === FEATURE_ZH['features.packError']))
   assert.ok(!render().some(n => n.children.some(text => typeof text === 'string' && text.includes(FEATURE_ZH['features.saved']))))
   cleanup()
 })

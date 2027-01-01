@@ -1,12 +1,12 @@
 {
   "name": "dsh-the-model-list",
-  "version": "3.4.1",
+  "version": "3.5.0",
   "type": "module",
   "engines": {
     "node": ">=24",
     "dsh": ">=0.3.0-rc.1"
   },
-  "description": "A model picker for DeepSeek Harness (DSH): sync provider models, compare capabilities, pin or hide models and export the directory as CSV.",
+  "description": "Organize and verify models in DeepSeek Harness. Install family search, subagent notes, command guidance, a session advisor and native media separately.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -25,13 +25,28 @@
   "files": [
     "index.js",
     "client.js",
-    "client-src",
+    "client-src/component-icon.png",
+    "client-src/kind-policy.mjs",
+    "client-src/model-kinds.mjs",
+    "client-src/visibility-codec.mjs",
+    "client-src/selection-preferences.mjs",
+    "client-src/constants.mjs",
+    "client-src/selector-models.mjs",
     "lib",
+    "!lib/advisor",
+    "!lib/native-media",
+    "!lib/command-mode.js",
+    "!lib/subagent-descriptions.js",
+    "!lib/agent-scope.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.png",
     "screenshots.json",
-    "docs",
+    "docs/*.md",
+    "docs/icon-180.png",
+    "docs/visibility-filter.png",
+    "docs/family-results.png",
+    "docs/manual-edit.png",
     "!code_engineer",
     "relay-host.js",
     "response-host.js",
@@ -39,8 +54,11 @@
     "locale/response/*.json"
   ],
   "scripts": {
+    "pretest": "node scripts/build-packs.mjs",
     "test": "node --import ./test/setup.mjs --test test/*.test.mjs",
-    "build": "node scripts/build-client.mjs",
+    "build": "node scripts/build-packs.mjs && node scripts/build-client.mjs",
+    "build:packs": "node scripts/build-packs.mjs",
+    "check:packs": "node scripts/build-packs.mjs --check",
     "check:client": "node scripts/build-client.mjs --check"
   },
   "dsh": {

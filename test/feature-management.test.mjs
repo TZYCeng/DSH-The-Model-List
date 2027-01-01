@@ -21,13 +21,13 @@ test('changes are serialized and affect live registrations only on reload', asyn
   const manager = createFeatureManager({ file })
   await Promise.all([
     manager.change({ id: 'capability-verifier', enabled: false }),
-    manager.change({ id: 'command-mode', enabled: false }),
+    manager.change({ id: 'official-auxiliary-model', enabled: false }),
   ])
   assert.equal(manager.status().pending, true)
   assert.equal(enabled(manager.manifest(), 'bulk-efforts'), true)
   const reloaded = createFeatureManager({ file })
   assert.equal(reloaded.status().pending, false)
-  for (const id of ['bulk-efforts', 'capability-verifier', 'command-mode']) assert.equal(enabled(reloaded.manifest(), id), false)
+  for (const id of ['bulk-efforts', 'capability-verifier', 'command-mode', 'official-auxiliary-model']) assert.equal(enabled(reloaded.manifest(), id), false)
   await assert.rejects(reloaded.change({ id: 'model-catalog', enabled: false }))
   await assert.rejects(reloaded.uninstall({ id: 'response-compat' }))
   const responseOff = await reloaded.change({ id: 'response-compat', enabled: false })
@@ -45,14 +45,16 @@ test('retired choices are ignored on load without resetting or rewriting other p
   const manager = createFeatureManager({ file })
   assert.equal(manager.status().pending, false)
   assert.equal(enabled(manager.manifest(), 'backup'), undefined)
-  assert.equal(enabled(manager.manifest(), 'command-mode'), true)
+  assert.equal(enabled(manager.manifest(), 'command-mode'), false)
   assert.equal(enabled(manager.manifest(), 'capability-verifier'), false)
   assert.equal(enabled(manager.manifest(), 'response-compat'), true, 'upgrading a legacy selection retains compatibility')
   assert.equal(await readFile(file, 'utf8'), previous)
-  await manager.change({ id: 'subagent-descriptions', enabled: true })
+  await assert.rejects(manager.change({ id: 'subagent-descriptions', enabled: true }), { code: 'feature-unavailable' })
+  await manager.change({ id: 'official-auxiliary-model', enabled: true })
   const stored = JSON.parse(await readFile(file, 'utf8'))
   assert.equal(Object.hasOwn(stored, 'responseEnabled'), false, 'other edits keep automatic relay detection')
-  assert.deepEqual(stored.selected.filter(id => id !== 'response-compat'), ['model-catalog', 'command-mode', 'subagent-descriptions'])
+  assert.deepEqual(stored.installedPacks, [])
+  assert.deepEqual(stored.selected.filter(id => id !== 'response-compat'), ['model-catalog', 'official-auxiliary-model'])
 })
 
 test('fixed release asset is verified and can be removed without a Host restart', async t => {
@@ -107,12 +109,13 @@ test('management routes expose only validated changes and the fixed guide', asyn
     connection: { fetch: { register(route) { routes.set(route.path.split('/').pop(), route) } } },
   })
   const call = async (key, payload) => routes.get(key).fetch(new Request('https://example.invalid/', payload ? {
-    method: 'POST', body: JSON.stringify(payload),
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
   } : {}))
   assert.equal((await (await call('manage')).json()).value.pending, false)
   assert.equal((await call('change', { id: 'model-catalog', enabled: false })).status, 400)
   assert.equal((await call('install', { id: 'unlisted' })).status, 400)
-  const change = await call('change', { id: 'command-mode', enabled: false })
+  assert.equal((await call('change', { id: 'command-mode', enabled: true })).status, 409)
+  const change = await call('change', { id: 'official-auxiliary-model', enabled: false })
   assert.equal(change.status, 200)
   assert.equal((await change.json()).value.pending, true)
   assert.equal((await call('install', { id: GUIDE_ID })).status, 200)

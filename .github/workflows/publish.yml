@@ -42,11 +42,12 @@ jobs:
           test "$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")" = "$(git rev-parse HEAD)"
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
       - run: npm ci
-      - run: npm test
       - run: npm run build
-      - run: git diff --exit-code -- client.js
+      - run: npm run check:packs
+      - run: git diff --exit-code -- client.js lib/pack-index.js
+      - run: npm test
       - run: |
-          mkdir dist
+          mkdir -p dist
           npm pack --json --ignore-scripts --pack-destination dist > "$RUNNER_TEMP/package.json"
           node scripts/check-package.mjs "$RUNNER_TEMP/package.json"
           version='${{ steps.metadata.outputs.version }}'
@@ -67,11 +68,15 @@ jobs:
           fi
           cp feature-packs/verification-guide.json dist/verification-guide.json
           cd dist
-          sha256sum "./$archive" verification-guide.json > SHA256SUMS.txt
+          sha256sum "./$archive" verification-guide.json feature-packs/*.json > SHA256SUMS.txt
       - uses: actions/upload-artifact@v6
         with:
           name: release-package
-          path: dist/*
+          path: |
+            dist/*.tgz
+            dist/verification-guide.json
+            dist/feature-packs/*.json
+            dist/SHA256SUMS.txt
           if-no-files-found: error
   github-release:
     needs: package
@@ -88,9 +93,9 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS.txt
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" ./*.tgz verification-guide.json SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$RELEASE_TAG" ./*.tgz verification-guide.json feature-packs/*.json SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$RELEASE_TAG" ./*.tgz verification-guide.json SHA256SUMS.txt --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+            gh release create "$RELEASE_TAG" ./*.tgz verification-guide.json feature-packs/*.json SHA256SUMS.txt --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
           fi
   npm:
     needs: [package, github-release]

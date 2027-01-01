@@ -1,16 +1,16 @@
 import { hiddenIndex } from './visibility-codec.mjs'
 import { FIELD } from './constants.mjs'
-import { modelFamily } from './model-family.mjs'
 import { MODEL_KINDS } from './model-kinds.mjs'
 
 const EMPTY = Object.freeze([])
 const array = value => Array.isArray(value) ? value : EMPTY
-const keyOf = (provider, id) => JSON.stringify([provider, id])
+export const keyOf = (provider, id) => JSON.stringify([provider, id])
 const originals = new WeakMap()
+export const originalModel = model => originals.get(model) ?? model
 
 // Preference keys are exact pairs, not the legacy slash-separated visibility keys.
 // Sorting is stable and leaves every unranked row in the adapter's original order.
-function ranking(preferences) {
+export function ranking(preferences) {
   const pins = new Set(array(preferences?.pins))
   const favorites = new Set(array(preferences?.favorites))
   const order = new Map()
@@ -35,19 +35,10 @@ export function rankModels(models, provider, preferences) {
   return sorted(models, provider, ranking(preferences))
 }
 
-export function familyEnabled(preferences) {
-  // The old family switch no longer hides the shortcut. The shared /model projection still respects takeover.
-  return preferences?.takeover !== false
-}
-
-function matches(route, provider, id) {
-  return route?.provider === provider && route.model === id
-}
-
 // Do not annotate shared Host objects. Only a displayed row with marks needs a
 // copy. Keep the adapter name for family classification, not a parsed suffix.
 function marked(model, suffix) {
-  const original = originals.get(model) ?? model
+  const original = originalModel(model)
   if (!suffix) return original
   const name = (original.name || original.id) + suffix
   if (model.name === name) return model
@@ -93,7 +84,7 @@ export function makeProjection(value, entries, { decorate = true } = {}) {
       const visible = []
       for (const row of group.models) {
         if (typeof row?.id !== 'string') return catalog
-        const model = originals.get(row) ?? row
+        const model = originalModel(row)
         if (!policy.visible(group.id, model.id, model.kind, model.name)) continue
         visible.push(decorate ? marked(row, rank.empty ? '' : rank.suffix(keyOf(group.id, model.id))) : model)
       }
@@ -132,77 +123,4 @@ export function createSelectorView(form, overrides) {
     getProjection,
     project: (catalog, current) => getProjection()(catalog, current),
   }
-}
-
-// Family names ONLY label headings; never put one in ModelProviderGroup.id.
-// Each entry retains its actual provider and its actual catalog model id.
-function groupFamilies(entries, preferences) {
-  const rank = ranking(preferences)
-  if (!rank.empty) entries.sort((a, b) => rank.compare(a.key, b.key))
-  const families = new Map()
-  for (const row of entries) {
-    const family = modelFamily(row.id, row.name)
-    if (!families.has(family)) families.set(family, [])
-    families.get(family).push(row)
-  }
-  return [...families].map(([family, rows]) => {
-    const labels = new Set(), ambiguous = new Set()
-    for (const { label } of rows) {
-      if (labels.has(label)) ambiguous.add(label)
-      labels.add(label)
-    }
-    // A provider display name can be shared by several relays. Touch users
-    // cannot rely on a hover tooltip to disambiguate those otherwise equal rows.
-    for (const row of rows) if (ambiguous.has(row.label)) row.label += ` (${row.provider} · ${row.id})`
-    return { family, rows }
-  })
-}
-
-/** Group the already projected Session directory, preserving same-id routes. */
-export function familyChoices(snapshot, preferences, accountName) {
-  const entries = []
-  for (const group of snapshot.groups) {
-    const provider = group.id
-    const label = provider === 'deepseek-account' && accountName ? accountName : group.name || provider
-    for (const model of group.models) {
-      const original = originals.get(model) ?? model
-      entries.push({ key: keyOf(provider, model.id), provider, id: model.id, name: original.name,
-        label: `${label} · ${model.name || model.id}`, selected: matches(snapshot.current, provider, model.id) })
-    }
-  }
-  return groupFamilies(entries, preferences)
-}
-
-/**
- * DSH 0.2.2-rc.5 gives /model an independent, display-only group field.
- * Match native row keys against the actual directory, never split a path or
- * guess a route. Preserve failure rows, active flags and the original row ID.
- */
-export function familyOptions(options, snapshot, preferences) {
-  if (!familyEnabled(preferences) || !Array.isArray(options)) return options
-  const lookup = new Map()
-  for (const group of snapshot.groups) {
-    for (const model of group.models) {
-      const id = `${group.id}/${model.id}`
-      // Ambiguous IDs are not safe to reorder in the native selectionOf().
-      if (lookup.has(id)) return options
-      lookup.set(id, { provider: group.id, model })
-    }
-  }
-  const entries = [], failures = []
-  for (const option of options) {
-    if (!option.group) { failures.push(option); continue }
-    const route = lookup.get(option.id)
-    if (!route || route.provider !== option.group.name) return options
-    const { provider, model } = route
-    const original = originals.get(model) ?? model
-    entries.push({ option, provider, key: keyOf(provider, model.id), id: model.id, name: original.name,
-      label: `${option.group.label || provider} · ${option.label}` })
-  }
-  const result = []
-  for (const { family, rows } of groupFamilies(entries, preferences)) {
-    const group = { name: family, label: family }
-    for (const { option, label } of rows) result.push({ ...option, group, label })
-  }
-  return result.concat(failures)
 }

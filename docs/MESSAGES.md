@@ -1,21 +1,14 @@
 # Messages 线路与缓存验证
 
-标准 Messages 线路由 `the-model-list-relay` 挂载。安装后它的 `routes` 默认为空。需要时，在 DSH 插件配置中为该行加入下列配置，并按宿主提示应用。`apiKeyRef` 是 DSH 凭据引用，例如已经配置的环境变量名。模型会显示在 `tml-relay-` 开头的提供商下。
+[使用指南](../README.md) · [设置优先级](SETTINGS-PRIORITY.md)
 
-```yaml
-routes:
-  - id: anthropic
-    name: Anthropic Messages
-    baseURL: https://api.anthropic.com
-    apiKeyRef: ANTHROPIC_API_KEY
-    promptCaching: true
-    models:
-      - id: claude-sonnet-4-6
-        name: Claude Sonnet 4.6
-        contextWindow: 200000
-        maxTokens: 8192
-        image: true
-```
+3.5.0 的 Messages 组件保持独立，默认不添加线路。原生音视频选装包不会改写该组件的请求；开启缓存也不表示模型支持音视频。
+
+## 设置线路
+
+在 DSH 插件配置中编辑 `routes`。每条线路指定唯一的 `id`、显示名 `name` 和 `baseURL`，填写 DSH 管理的引用 `apiKeyRef`，不要在文档、日志或问题报告中粘贴实际值。需要缓存时开启 `promptCaching`，再按宿主提示应用。
+
+`models` 中逐项填写上游支持的 `id`、`name`、`contextWindow`、`maxTokens` 与 `image`。只有实际可用的模型才应加入；不要根据名称猜测上下文或图片支持。
 
 `baseURL` 可以包含服务要求的路径前缀。普通 API 线路需要该供应商允许的 API 凭据。仅限 Claude Code 客户端的线路请通过供应商支持的入口使用。
 

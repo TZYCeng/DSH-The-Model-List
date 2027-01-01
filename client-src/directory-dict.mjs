@@ -29,7 +29,6 @@ export const DIRECTORY_ZH = {
   'directory.folding': '展开与折叠',
   'directory.foldingHint': '点击组名可展开或折叠该组。展开全部和折叠全部只影响当前结果，不会改变模型的可见性。',
   'directory.rangeHint': '上下文区间含下限、不含上限。1K = 1,000，1M = 1,000,000。',
-  'directory.notesUnavailable': '当前宿主未提供子智能体描述。草稿仍保留在本页。',
 }
 
 export const DIRECTORY_EN = {
@@ -63,5 +62,4 @@ export const DIRECTORY_EN = {
   'directory.folding': 'Expand and collapse',
   'directory.foldingHint': 'Select a group name to toggle it. Expand all and Collapse all affect only the current results and do not change visibility.',
   'directory.rangeHint': 'Context ranges include the lower bound and exclude the upper bound. 1K = 1,000; 1M = 1,000,000.',
-  'directory.notesUnavailable': 'This Host does not currently offer subagent notes. Drafts are kept on this page.',
 }

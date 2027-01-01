@@ -1,1 +1,6 @@
-{"meta":{"title":"Messages provider routes","description":"Configure standard Messages API routes and optionally enable prompt caching."}}
+{
+  "meta": {
+    "title": "Messages provider routes",
+    "description": "Add standard Messages routes with optional prompt caching. No routes are added by default. The native media module leaves these routes unchanged."
+  }
+}

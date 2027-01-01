@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { build } from 'esbuild'
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const listing = JSON.parse(readFileSync(process.argv[2], 'utf8'))
@@ -7,9 +9,27 @@ if (pack?.name !== manifest.name || pack?.version !== manifest.version || !Array
   throw new Error('Unexpected npm pack metadata')
 }
 const paths = new Set(pack.files.map(file => file.path))
-const forbidden = [...paths].filter(file => file === 'HANDOVER.md' || /^(?:code_engineer|node_modules|test|\.dsh-local|\.github)(?:\/|$)/i.test(file))
+// Both runtimes use these pure helpers. Do not ship the rest of the client sources.
+const shared = new Set([
+  'kind-policy', 'model-kinds', 'visibility-codec', 'selection-preferences', 'constants', 'selector-models',
+].map(name => `client-src/${name}.mjs`))
+const forbidden = [...paths].filter(file => /^(?:HANDOVER|HANDOFF)\.md$/i.test(file) ||
+  /^(?:code_engineer|node_modules|test|dist|feature-packs|\.dsh-local|\.github)(?:\/|$)/i.test(file) ||
+  (file.startsWith('client-src/') && file !== 'client-src/component-icon.png' && !shared.has(file)) ||
+  /^lib\/(?:advisor\/|native-media\/|(?:command-mode|subagent-descriptions|agent-scope)\.js$)/.test(file))
 if (forbidden.length) throw new Error('Unpublishable paths: ' + forbidden.join(', '))
-for (const path of ['client.js', 'index.js', 'relay-host.js', 'response-host.js', 'cordis.patch.yml', 'README.md', 'LICENSE', 'lib/response-compat/LICENSE',
+// Source-tree imports alone cannot find a file accidentally filtered out by npm pack.
+const { metafile } = await build({
+  absWorkingDir: resolve(import.meta.dirname, '..'),
+  entryPoints: ['index.js', 'relay-host.js', 'response-host.js'],
+  bundle: true, write: false, metafile: true, outdir: 'out', packages: 'external',
+  platform: 'node', format: 'esm', logLevel: 'silent',
+})
+for (const input of Object.keys(metafile.inputs)) {
+  const name = input.replaceAll('\\', '/')
+  if (!paths.has(name)) throw new Error('Missing Host runtime dependency: ' + name)
+}
+for (const path of ['lib/optional-packs.js', 'lib/pack-index.js', 'client.js', 'index.js', 'relay-host.js', 'response-host.js', 'cordis.patch.yml', 'README.md', 'LICENSE', 'lib/response-compat/LICENSE',
   ...['index', 'normalize', 'structured', 'tagged-text', 'tools'].map(name => `lib/response-compat/${name}.js`), 'locale/zh.json', 'locale/relay/zh.json', 'locale/response/zh.json']) {
   if (!paths.has(path)) throw new Error('Missing package file: ' + path)
 }

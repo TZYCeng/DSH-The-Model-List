@@ -22,7 +22,8 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: npm ci
-      - run: npm test
       - run: npm run build
-      - run: git diff --exit-code -- client.js
+      - run: npm run check:packs
+      - run: git diff --exit-code -- client.js lib/pack-index.js
+      - run: npm test
       - run: npm pack --dry-run

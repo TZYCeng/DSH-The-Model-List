@@ -15,6 +15,8 @@ import * as format from '../client-src/format.mjs'
 import * as modelKinds from '../client-src/model-kinds.mjs'
 import * as constants from '../client-src/constants.mjs'
 import * as catalogStore from '../client-src/catalog-store.mjs'
+import * as checkerActions from '../client-src/checker-actions.mjs'
+import * as checkerProgress from '../client-src/checker-progress.mjs'
 
 /** Minimal ESM adapter for just the two React modules under test, entirely in memory. */
 function loadComponent(name, requireModule, window, globals = {}) {
@@ -71,7 +73,7 @@ function renderPanel(progress = {}, options = {}) {
       setItem: (key, value) => writes.push({ key, value: JSON.parse(value) }),
     },
   }
-  const modules = { react: React, pure, format, 'catalog-store': catalogStore }
+  const modules = { react: React, pure, format, 'catalog-store': catalogStore, 'checker-actions': checkerActions, 'checker-progress': checkerProgress }
   const requireModule = (name) => {
     assert.ok(name in modules, `unexpected dependency: ${name}`)
     return modules[name]
@@ -370,7 +372,8 @@ test('checker translations stay in sync and explain web costs, errors and no tar
 })
 
 test('new checker markup uses only existing theme CSS classes', () => {
-  const source = readFileSync(new URL('../client-src/checker-view.mjs', import.meta.url), 'utf8')
+  const source = ['checker-view', 'checker-progress', 'checker-actions']
+    .map(name => readFileSync(new URL(`../client-src/${name}.mjs`, import.meta.url), 'utf8')).join('\n')
   const used = new Set([...source.matchAll(/mvp_[A-Za-z]+/g)].map((match) => match[0]))
   const defined = new Set([...(CSS + CHECKER_CSS).matchAll(/\.(mvp_[A-Za-z]+)/g)].map((match) => match[1]))
   assert.deepEqual([...used].filter((name) => !defined.has(name)), [])

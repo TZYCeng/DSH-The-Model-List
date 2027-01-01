@@ -1,7 +1,7 @@
 import './setup.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as settle } from 'node:timers/promises'
@@ -35,6 +35,17 @@ function host(t, inventory) {
   }
   return ctx
 }
+
+test('main package declares only the six shared client modules and icon, excluding optional implementations', async () => {
+  const { files } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  const shared = ['constants', 'kind-policy', 'model-kinds', 'selection-preferences', 'selector-models', 'visibility-codec']
+  assert.deepEqual(files.filter(entry => entry.startsWith('client-src')).sort(),
+    ['client-src/component-icon.png', ...shared.map(name => `client-src/${name}.mjs`)].sort())
+  for (const name of ['advisor', 'native-media', 'command-mode.js', 'subagent-descriptions.js', 'agent-scope.js']) {
+    assert.ok(files.includes(`!lib/${name}`))
+  }
+  assert.ok(!files.some(entry => entry.startsWith('dist/')))
+})
 
 test('built-ins: disabled versus removed, dependent removal and prerequisite installation survive reload', async t => {
   const file = await store(t)
@@ -80,7 +91,8 @@ test('legacy selections keep the independent response default; an explicit off s
   await manager.change({ id: response, enabled: false })
   assert.equal(running.features.find(item => item.id === response).enabled, false)
   assert.equal(manager.status().pending, false)
-  await Promise.all([manager.install({ id: 'command-mode' }), manager.uninstall({ id: 'subagent-descriptions' })])
+  const content = await readFile(new URL('../dist/feature-packs/command-mode-3.5.0.json', import.meta.url), 'utf8')
+  await Promise.all([manager.install({ id: 'command-mode' }, { content }), manager.uninstall({ id: 'subagent-descriptions' })])
   const restored = createFeatureManager({ file })
   assert.equal(row(restored).enabled, false)
   assert.equal(row(restored, 'command-mode').enabled, true)
@@ -100,7 +112,7 @@ test('inventory exact match ignores enabled, handles failed and stale queries, a
   assert.equal(row(manager).warningReason, relay)
   assert.equal(row(manager).locked, false)
   assert.equal(row(manager).enabled, false)
-  await manager.change({ id: 'command-mode', enabled: false })
+  await manager.change({ id: 'official-auxiliary-model', enabled: false })
   assert.equal(row(createFeatureManager({ file })).enabled, true)
   ctx.state.inventory = async () => { throw new Error('inventory unavailable') }
   ctx.fire('app-boot/config-reload')
@@ -233,7 +245,7 @@ for (const [label, inventory, warning] of [
   await manager.refresh()
   assert.equal(row(manager).warningReason, warning)
   assert.equal(row(manager).enabled, false)
-  await manager.change({ id: 'command-mode', enabled: false })
+  await manager.change({ id: 'official-auxiliary-model', enabled: false })
   assert.equal(handler.enabled(), false)
   ctx.state.inventory = async () => [{ name: relay, installed: false }]
   await manager.refresh()

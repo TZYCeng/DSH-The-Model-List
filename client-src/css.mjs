@@ -122,7 +122,6 @@ export const CSS = `
 .mvp_card{box-sizing:border-box;min-inline-size:0;padding:10px 12px;border:1px solid var(--mvp-card-stroke);border-radius:var(--dsw-radius-sm,8px);background-color:var(--mvp-card-fill)}
 .mvp_cardTitle{margin:0;font-size:13px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary)}
 .mvp_directory{scroll-margin-block-start:8px}
-.mvp_sad_input[aria-invalid=true]{border-color:var(--dsw-alias-state-warn-primary)}
 .mvp_cardNote{margin:4px 0 0;font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .mvp_modelTools{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--mvp-tools-gap,10px)}
 .mvp_features progress{display:block;width:100%;height:4px;margin-block-start:6px;accent-color:var(--dsw-alias-brand-primary)}
@@ -143,25 +142,7 @@ export const CSS = `
 .mvp_featureConfirm > span{flex:1 1 155px;line-height:18px}
 .mvp_featureRow .mvp_cardNote{margin:2px 0 0}
 .mvp_featureGroup .mvp_details{margin-block:0 8px}
-.mvp_commandModeRow{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
-.mvp_commandModeActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
 :scope[hidden],.mvp_directory[hidden],.mvp_modelTools[hidden],.mvp_modules[hidden],.mvp_editor[hidden]{display:none}
-.mvp_sad_head{line-height:20px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
-.mvp_sad_head strong{font-size:13px;font-weight:600}
-.mvp_sad_head .mvp_sad_status{margin-inline-start:8px}
-.mvp_sad_body{display:grid;gap:8px;margin-block-start:9px;min-inline-size:0}
-.mvp_sad_share{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--dsw-alias-label-primary)}
-.mvp_sad_share .mvp_switch{flex:none}
-.mvp_sad_status{margin:0;font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
-.mvp_sad_models{display:grid;gap:1px;min-inline-size:0}
-.mvp_sad_row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:center;gap:8px;padding:6px 0;border-block-start:1px solid var(--dsw-alias-border-l1)}
-.mvp_sad_model{display:grid;gap:2px;min-inline-size:0;overflow-wrap:anywhere;font-size:12px;color:var(--dsw-alias-label-primary)}
-.mvp_sad_model small{font-size:11px;color:var(--dsw-alias-label-secondary)}
-.mvp_sad_input{box-sizing:border-box;width:100%;min-inline-size:0;min-block-size:30px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);background:var(--mvp-inset-fill);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;padding:4px 8px}
-.mvp_sad_input::placeholder{color:var(--dsw-alias-label-tertiary)}
-.mvp_sad_actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;color:var(--dsw-alias-label-secondary);font-size:12px}
-.mvp_sad_head:focus-visible,.mvp_sad_input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
-@container mvp-catalog (max-width:420px){.mvp_sad_row{grid-template-columns:minmax(0,1fr);gap:4px}}
 
 /* --------------------------------------------------------------- header */
 .mvp_head{flex:none;align-items:center;gap:6px 12px;padding-block-end:6px;display:flex;flex-wrap:wrap}
@@ -243,6 +224,8 @@ export const CSS = `
 .mvp_groups{flex:none;flex-direction:column;display:flex}
 .mvp_group{flex:none;flex-direction:column;display:flex}
 .mvp_groupHead{justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 12px;border-bottom:.5px solid var(--dsw-alias-border-l2);padding:10px 0 6px;display:flex}
+.mvp_providerVisibility { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
+.mvp_providerVisibility .mvp_button { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
 .mvp_directory .mvp_groupTitle{flex-basis:min(205px,100%)}
 .mvp_groupTitle{flex:1;min-width:0;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;background:0 0;border:0;align-items:baseline;column-gap:8px;row-gap:2px;padding:0;font-family:inherit;font-size:13px;font-weight:500;line-height:20px;display:flex;flex-wrap:wrap}
 .mvp_groupTitle:hover .mvp_groupName{color:var(--dsw-alias-brand-primary)}

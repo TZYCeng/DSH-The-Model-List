@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { installComposerFilter, patchDirectoryStore, patchModelCommand, rankModels } from '../client-src/composer-filter.mjs'
-import { createSelectorView, familyChoices, familyOptions } from '../client-src/selector-models.mjs'
+import { installComposerFilter, patchDirectoryStore, rankModels } from '../client-src/composer-filter.mjs'
+import { createSelectorView } from '../client-src/selector-models.mjs'
+import { familyChoices, familyOptions } from '../client-src/selector-family.mjs'
+import { patchModelCommand } from '../client-src/optional/family-picker.mjs'
 import { selectFamilyRoute, familySearch, familyCursor } from '../client-src/selector-picker.mjs'
 import { modelFamily } from '../client-src/model-family.mjs'
 
@@ -100,6 +102,8 @@ test('family picker ranks duplicate model IDs by exact route and dispatches only
   record.restore()
 })
 
+const installedFamily = { features: [{ id: 'family-picker', installed: true, enabled: true }] }
+
 test('native /model changes only popup groups and labels, retaining onSelect, active, errors, and teardown', async () => {
   const failure = { id: 'failure/bad', label: 'Bad', detail: 'Failed to load' }
   const options = groups.flatMap(group => group.models.map(model => ({
@@ -112,8 +116,12 @@ test('native /model changes only popup groups and labels, retaining onSelect, ac
   const form = source({ value: { hidden: [] } })
   const contributions = new Map([['model', { name: 'model', ui }]])
   const scope = { commandUi: { live: { contributions } }, modelDirectories: { directoryFor: () => ({ store: source(catalog) }) } }
-  const dispose = patchModelCommand(scope, form)
+  const modules = source({ features: [] })
+  const dispose = patchModelCommand(scope, form, modules)
   const session = { sessionId: 's' }
+  assert.equal(ui.options, original)
+  assert.equal(await ui.options(session), options)
+  modules.set(installedFamily)
   const defaults = await ui.options(session)
   assert.equal(defaults.find(row=>row.id==='a/gpt-4o').group.name, defaults.find(row=>row.id==='b/gpt-4o').group.name)
   assert.equal(defaults.find(row=>row.id==='a/gpt-4o').label,'Relay A · GPT-4o')
@@ -127,10 +135,18 @@ test('native /model changes only popup groups and labels, retaining onSelect, ac
   assert.equal(ui.onSelect, onSelect)
   assert.equal(ui.onSelect(rows[0]), 'b/gpt-4o')
   assert.equal(await ui.options(session, { aborted: true }), options)
-  assert.equal(familyOptions(options, { groups: [...groups, groups[0]] }, prefs), options)
+  assert.equal(familyOptions(options, { groups: [...groups, groups[0]] }, prefs, installedFamily.features), options)
+  modules.set({ features: [{ id: 'family-picker', installed: true, enabled: false }] })
+  assert.equal(ui.options, original)
+  modules.set(installedFamily)
+  assert.deepEqual(await ui.options(session), rows)
+  modules.set({ features: [] })
+  assert.equal(ui.options, original)
+  modules.set(installedFamily)
   form.set({ value: { preferences: { ...prefs, takeover: false } } })
   assert.equal(await ui.options(session), options)
   dispose()
+  assert.equal(modules.listeners.size, 0)
   assert.equal(ui.options, original)
   assert.equal(form.listeners.size, 0)
 })
@@ -140,7 +156,7 @@ test('unloading during native options load bypasses late projection, leaves late
   let finish
   const ui = { kind: 'popupSelect', searchMode: 'fuzzy-label', options: () => new Promise(resolve => { finish = resolve }), onSelect() {} }
   const contributions = new Map([['model', { name: 'model', ui }]])
-  const dispose = patchModelCommand({ commandUi: { live: { contributions } } }, form)
+  const dispose = patchModelCommand({ commandUi: { live: { contributions } } }, form, source(installedFamily))
   const result = ui.options({ sessionId: 's' })
   const other = () => []
   ui.options = other

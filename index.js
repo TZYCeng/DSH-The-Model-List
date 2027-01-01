@@ -46,11 +46,14 @@ import { DEFAULT_FEATURE_IDS, FEATURE_DEFINITIONS } from './lib/feature-catalog.
 import { createFeatureManager } from './lib/feature-manager.js'
 import { registerFeatureManagementRoutes } from './lib/feature-management-routes.js'
 import { createAuxiliarySlot } from './lib/auxiliary-model.js'
-import { COMMAND_MODE_FIELD, registerCommandModePrompt, registerCommandModeRoute } from './lib/command-mode.js'
-import {
-  MAX_SUBAGENT_DESCRIPTION_LENGTH, MAX_SUBAGENT_DESCRIPTIONS, MAX_SUBAGENT_PROVIDER_LENGTH, MAX_SUBAGENT_MODEL_LENGTH,
-  SUBAGENT_DESCRIPTION_FIELDS, registerSubagentDescriptionsRoute, registerSubagentDescriptionHook, registerSubagentDescriptionPrompt,
-} from './lib/subagent-descriptions.js'
+
+// Keep the settings schema stable across installs without loading optional code.
+const COMMAND_MODE_FIELD = 'commandModeInPrompt'
+const SUBAGENT_DESCRIPTION_FIELDS = {
+  enabled: 'subagentDescriptionsEnabled', injectIntoPrompt: 'subagentDescriptionsInPrompt', entries: 'subagentModelDescriptions',
+}
+const MAX_SUBAGENT_DESCRIPTION_LENGTH = 160, MAX_SUBAGENT_DESCRIPTIONS = 256
+const MAX_SUBAGENT_PROVIDER_LENGTH = 512, MAX_SUBAGENT_MODEL_LENGTH = 1024
 
 /** Settings namespace this entry owns; also the loader row id. */
 const ENTRY = 'the-model-list'
@@ -150,8 +153,10 @@ export function apply(ctx, config) {
     return typeof value?.get === 'function' ? value.get() : value
   }
   const optedIn = field => readField(field) === true
-  if (enabled('command-mode')) ctx.inject(['systemPrompt'], scope => {
-    registerCommandModePrompt(scope, () => optedIn(COMMAND_MODE_FIELD))
+  const commandMode = manager.host('command-mode')
+  const descriptions = manager.host('subagent-descriptions')
+  if (commandMode) ctx.inject(['systemPrompt'], scope => {
+    commandMode.registerCommandModePrompt(scope, () => manager.isEnabled('command-mode') && optedIn(COMMAND_MODE_FIELD))
   })
   // Register discovery before adding optional subagent notes, so both use
   // the same snapshot policy without modifying DSH's authorization service.
@@ -160,20 +165,23 @@ export function apply(ctx, config) {
   ctx.effect(() => () => diagnostics.dispose(), 'the-model-list: debug journal')
   const overrides = createOverrideStore({ file: profileDataFile('overrides.json'), logger, trace })
   const liveList = () => asKeyList(readField(FIELD))
+  const visibilityState = {}
   const { createRouteFilter, readCatalog } = registerVisibleCatalog(ctx, {
     liveList, overrides, getPreferences: () => readField('pickerPreferences'),
+    getSettings: () => ctx.settings, namespace: ENTRY, visibilityState,
   })
   const descriptionServices = scope => ({
     createRouteFilter,
     getSettings: () => scope.settings, namespace: ENTRY, tools: scope.tools, sessionProjections: scope.sessionProjections,
     getSubagentModelSelection: () => scope.get('subagentModelSelection'),
   })
-  if (enabled('subagent-descriptions')) ctx.inject(['settings', 'tools', 'sessionProjections'], (scope) => {
-    registerSubagentDescriptionHook(scope, { ...descriptionServices(scope), isSharingEnabled: () => optedIn(SUBAGENT_DESCRIPTION_FIELDS.enabled) })
+  const notesEnabled = field => manager.isEnabled('subagent-descriptions') && optedIn(field)
+  if (descriptions) ctx.inject(['settings', 'tools', 'sessionProjections'], (scope) => {
+    descriptions.registerSubagentDescriptionHook(scope, { ...descriptionServices(scope), isSharingEnabled: () => notesEnabled(SUBAGENT_DESCRIPTION_FIELDS.enabled) })
   })
-  if (enabled('subagent-descriptions')) ctx.inject(['settings', 'tools', 'sessionProjections', 'systemPrompt'], (scope) => {
-    registerSubagentDescriptionPrompt(scope, {
-      ...descriptionServices(scope), isPromptEnabled: () => optedIn(SUBAGENT_DESCRIPTION_FIELDS.injectIntoPrompt),
+  if (descriptions) ctx.inject(['settings', 'tools', 'sessionProjections', 'systemPrompt'], (scope) => {
+    descriptions.registerSubagentDescriptionPrompt(scope, {
+      ...descriptionServices(scope), isPromptEnabled: () => notesEnabled(SUBAGENT_DESCRIPTION_FIELDS.injectIntoPrompt),
     })
   })
 
@@ -324,15 +332,22 @@ export function apply(ctx, config) {
     }
     const versions = createVersionInfo()
     const bulk = enabled('bulk-efforts') ? createBulkEffortService({ settings, llm: scope.llm, configEditor, learned: learnedService,
-      overrides, readCatalog: service.peek, onBatchApplied: refreshAfterWrite, trace }) : null
+      overrides, readCatalog: service.peek, isCatalogStale: service.isStale, onBatchApplied: refreshAfterWrite, trace }) : null
 
     const traced = wrapConnection(connection, trace)
-    registerVisibilityRoute(scope, { connection: traced, settings, namespace: ENTRY, readCatalog })
-    if (enabled('command-mode')) registerCommandModeRoute(scope, { connection: traced, namespace: ENTRY, getSettings: () => scope.get?.('settings') })
-    if (enabled('subagent-descriptions')) registerSubagentDescriptionsRoute(scope, {
+    registerVisibilityRoute(scope, { connection: traced, settings, namespace: ENTRY, visibilityState, readCatalog })
+    const optionalSettings = id => () => manager.isEnabled(id) ? scope.get?.('settings') : undefined
+    commandMode?.registerCommandModeRoute(scope, { connection: traced, namespace: ENTRY, getSettings: optionalSettings('command-mode') })
+    descriptions?.registerSubagentDescriptionsRoute(scope, {
       connection: traced, namespace: ENTRY, getEntry: () => ctx.fiber?.entry,
-      getSettings: () => scope.get?.('settings'), getConfigEditor: () => scope.get?.('configEditor'),
+      getSettings: optionalSettings('subagent-descriptions'), getConfigEditor: () => scope.get?.('configEditor'),
     })
+    const optionalScope = id => ({
+      scope, connection: traced, isEnabled: () => manager.isEnabled(id),
+      onDisable: callback => manager.onDisable(id, callback),
+    })
+    manager.host('advisor-mode')?.registerAdvisor(optionalScope('advisor-mode'))
+    manager.host('native-media')?.registerNativeMedia(optionalScope('native-media'))
     const sync = createProviderSync({ llm: scope.llm, refreshAfterWrite,
       get settings() { return scope.get?.('settings') },
       get configEditor() { return scope.get?.('configEditor') },

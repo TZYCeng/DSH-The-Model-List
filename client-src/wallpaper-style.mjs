@@ -107,7 +107,7 @@ export const WALLPAPER_MODELS_CSS = `
   }
 
   :scope > ${AUXILIARY_CARD} button[aria-haspopup="menu"]:not(:hover),
-  .mvp_page :is(.mvp_searchInput, .mvp_select, .mvp_number, .mvp_contextSelect, .mvp_sad_input, .mvp_button:not(.mvp_button--quiet)) {
+  .mvp_page :is(.mvp_searchInput, .mvp_select, .mvp_number, .mvp_contextSelect, .mvp_button:not(.mvp_button--quiet)) {
     background-color: var(--mvp-we-control);
   }
 

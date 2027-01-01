@@ -1,16 +1,28 @@
-import { groupFeatures, normalizeFeatureManifest } from './feature-groups.mjs'
+import { FAMILY_PICKER_ID, groupFeatures, normalizeFeatureManifest } from './feature-groups.mjs'
 
 const knownNames = new Set([
+  FAMILY_PICKER_ID,
   'model-catalog', 'official-auxiliary-model', 'response-compat', 'capability-verifier',
-  'bulk-efforts', 'subagent-descriptions', 'command-mode',
+  'bulk-efforts', 'subagent-descriptions', 'command-mode', 'advisor-mode', 'native-media',
 ])
 const guideId = 'verification-guide'
+
+// A wrongly picked file never leaves the browser. The Host independently rechecks
+// against its own release pins, not a digest submitted by the browser.
+export async function readPackFile(file, digest) {
+  if (!file?.size || file.size > 2 * 1024 * 1024 || !/^[0-9a-f]{64}$/.test(digest)) throw new Error('invalid pack')
+  const buffer = await file.arrayBuffer()
+  const hash = await globalThis.crypto.subtle.digest('SHA-256', buffer)
+  const hex = [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('')
+  if (hex !== digest) throw new Error('mismatched pack')
+  return new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+}
 const hints = new Map([
   ['dsh-cc-relay', 'relayConflict'], ['relay-status-unknown', 'relayUnknown'],
   ['response-disabled', 'responseDisabled'],
 ])
 
-export function FeatureOverview({ h, t, features, React, request, active = true }) {
+export function FeatureOverview({ h, t, features, React, request, active = true, onPacksChange }) {
   const label = key => t('features.' + key)
   const [state, setState] = React.useState(null)
   const [busy, setBusy] = React.useState('')
@@ -19,6 +31,7 @@ export function FeatureOverview({ h, t, features, React, request, active = true 
   const [removing, setRemoving] = React.useState(null)
   const current = React.useRef(null)
   const actionButtons = React.useRef(new Map())
+  const fileInputs = React.useRef(new Map())
   const restoreAction = React.useRef(null)
   const hintId = React.useId()
   React.useEffect(() => {
@@ -29,7 +42,9 @@ export function FeatureOverview({ h, t, features, React, request, active = true 
     const doc = target?.ownerDocument
     if (doc && !target.disabled && (!doc.activeElement || doc.activeElement === doc.body)) target.focus()
   }, [removing, busy, active])
-  React.useEffect(() => () => {
+  // Cancel the old connection during unmount, before the next settings tree is active.
+  const useLifetimeEffect = React.useLayoutEffect ?? React.useEffect
+  useLifetimeEffect(() => () => {
     current.current?.abort()
     current.current = null
   }, [])
@@ -40,7 +55,13 @@ export function FeatureOverview({ h, t, features, React, request, active = true 
     else setRemoving(null)
   }, [active])
 
-  async function run(action, payload) {
+  function accept(next) {
+    if (!Array.isArray(next?.features)) throw new Error('invalid feature manifest')
+    setState(next)
+    onPacksChange?.(next.features)
+  }
+
+  async function run(action, payload, local) {
     if (current.current) return
     const controller = new AbortController()
     current.current = controller
@@ -48,12 +69,22 @@ export function FeatureOverview({ h, t, features, React, request, active = true 
     setError(null)
     setNotice('')
     const download = action === 'install' && payload.id === guideId
-    setBusy(download ? 'downloading' : payload ? 'saving' : 'loading')
+    const pack = action === 'install' && state?.features.some(row => row.id === payload.id && row.source === 'pack')
+    setBusy(pack ? 'packBusy' : download ? 'downloading' : payload ? 'saving' : 'loading')
     try {
+      if (local) {
+        let content
+        try { content = await readPackFile(local.file, local.digest) }
+        catch {
+          if (!controller.signal.aborted) setError({ id: payload.id, message: 'fileError' })
+          return
+        }
+        payload = { ...payload, content }
+      }
+      if (controller.signal.aborted) return
       const next = await request('/features/' + action, controller.signal, payload)
       if (controller.signal.aborted) return
-      if (!Array.isArray(next?.features)) throw new Error('invalid feature manifest')
-      setState(next)
+      accept(next)
       if (payload) setNotice(action === 'install' ? 'installed' : action === 'uninstall' ? 'removed' : 'saved')
     } catch (cause) {
       // The processing entry can be disabled while the settings tab stays open.
@@ -61,11 +92,11 @@ export function FeatureOverview({ h, t, features, React, request, active = true 
       if (!controller.signal.aborted && payload && cause?.status === 409) {
         try {
           const next = await request('/features/manage', controller.signal)
-          if (!controller.signal.aborted && Array.isArray(next?.features)) setState(next)
+          if (!controller.signal.aborted) accept(next)
         } catch { /* Keep the last confirmed state and show the save error below. */ }
       }
       if (!controller.signal.aborted) setError({
-        id: payload?.id, message: download ? 'downloadError' : payload ? 'saveError' : 'loadError',
+        id: payload?.id, message: pack ? 'packError' : download ? 'downloadError' : payload ? 'saveError' : 'loadError',
       })
     } finally {
       if (current.current === controller) current.current = null
@@ -94,25 +125,50 @@ export function FeatureOverview({ h, t, features, React, request, active = true 
     const dependency = id === 'capability-verifier' && bulk?.enabled ? 'cascade'
       : id === 'bulk-efforts' && !verifier?.enabled ? 'requires' : null
     const reason = hints.get(item.blockedReason ?? item.warningReason)
-    const hint = [reason && label(reason), guide && !installed && label('guide.note'),
+    const pack = item.source === 'pack'
+    const filename = pack ? id + '-' + item.version + '.json' : undefined
+    const description = guide ? label('guide.note') : knownNames.has(id) && label('description.' + id)
+    const hint = [reason && label(reason),
       pending && label(enabled ? 'pendingEnable' : 'pendingDisable'), dependency && label(dependency),
+      id === 'advisor-mode' && installed && enabled && !pending && label('advisorEntry'),
     ].filter(Boolean).join(' · ')
-    const descriptionId = hint ? `${hintId}-${id}` : undefined
+    const noteId = hintId + '-' + id
+    const fileNoteId = pack && !installed && removable ? noteId + '-file' : undefined
+    const descriptionId = [description && noteId, hint && noteId + '-hint'].filter(Boolean).join(' ') || undefined
     const locked = disabled || item.locked || Boolean(item.blockedReason)
     const confirm = removing === id
     const ref = node => { if (node) actionButtons.current.set(id, node); else actionButtons.current.delete(id) }
     const dismiss = () => { restoreAction.current = id; setRemoving(null) }
-    const commit = action => { restoreAction.current = id; void run(action, { id }) }
+    const commit = (action, file) => { restoreAction.current = id; return run(action, { id }, file && { file, digest: item.digest }) }
+    const installControls = () => h(React.Fragment, null,
+      button(guide || pack ? 'install' : id === FAMILY_PICKER_ID ? 'installLocal' : 'reinstall', title,
+        () => commit('install'), { ref, disabled: locked, 'aria-describedby': descriptionId }),
+      pack && button('localFile', title, () => fileInputs.current.get(id)?.click(), {
+        disabled: locked, title: filename, className: 'mvp_button mvp_button--quiet',
+        'aria-describedby': [descriptionId, fileNoteId].filter(Boolean).join(' '),
+      }),
+      pack && h('input', { type: 'file', hidden: true, accept: '.json,application/json', disabled: locked,
+        ref: node => { if (node) fileInputs.current.set(id, node); else fileInputs.current.delete(id) },
+        onChange: event => {
+          const input = event.currentTarget, file = input.files?.[0]
+          input.value = ''
+          if (file && !locked) return commit('install', file)
+        },
+      }))
     const locale = label('guide.locale') === 'zh' ? 'zh' : 'en'
     return h('li', { key: id, onKeyDown: event => {
       if (confirm && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss() }
     } },
       h('div', { className: 'mvp_featureRow' },
-        h('div', { className: 'mvp_featureName' }, title, hint && note(hint, descriptionId),
-          error?.id === id && h('div', { role: 'alert', className: 'mvp_editorError' }, label(error.message))),
+        h('div', { className: 'mvp_featureName' }, title, description && note(description, noteId),
+          hint && note(hint, noteId + '-hint'),
+          fileNoteId && h('p', { className: 'mvp_cardNote', id: fileNoteId }, label('offlineFile'),
+            h('code', { style: { overflowWrap: 'anywhere', userSelect: 'text' } }, filename)),
+          error?.id === id && h('div', { role: 'alert', className: 'mvp_editorError' }, label(error.message),
+            error.message === 'fileError' && h('code', null, filename))),
         h('div', { className: 'mvp_featureControls' },
           required ? h('span', { className: 'mvp_summary' }, label('required'))
-            : !installed && removable ? button(guide ? 'install' : 'reinstall', title, () => commit('install'), { ref, disabled: locked })
+            : !installed && removable ? installControls()
               : h(React.Fragment, null,
                 removable && button('uninstall', title, () => confirm ? dismiss() : setRemoving(id), {
                   ref, className: 'mvp_button mvp_button--quiet', disabled: locked, 'aria-expanded': confirm,
@@ -120,7 +176,15 @@ export function FeatureOverview({ h, t, features, React, request, active = true 
                 h('button', {
                   type: 'button', className: 'mvp_switch', role: 'switch', disabled: locked || confirm,
                   'aria-label': title, 'aria-checked': enabled, 'aria-describedby': descriptionId,
-                  onClick: () => run('change', { id, enabled: !enabled }),
+                  ref: node => {
+                    const key = 'switch:' + id
+                    if (node) actionButtons.current.set(key, node)
+                    else actionButtons.current.delete(key)
+                  },
+                  onClick: () => {
+                    restoreAction.current = 'switch:' + id
+                    return run('change', { id, enabled: !enabled })
+                  },
                 }, h('span', { className: 'mvp_thumb', 'aria-hidden': true }))))),
       confirm && h('div', { className: 'mvp_featureConfirm', role: 'group', 'aria-label': title },
         h('span', { role: 'status' }, label(guide ? 'removeGuide' : id === 'capability-verifier' && bulk?.installed ? 'removeCascade' : 'removeHint')),

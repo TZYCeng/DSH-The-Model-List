@@ -23,7 +23,9 @@ import { defaultEffortName, kindLabel } from '../client-src/format.mjs'
 import { capabilityTags } from '../client-src/tags.mjs'
 import { MODEL_KINDS } from '../lib/capability-catalog.js'
 import { CSS } from '../client-src/css.mjs'
-import { catalogAdvertisesBulk, createCatalog, createOverrides, createSubagentDescriptionsApi, createVerifyApi, createBulkEffortsApi } from '../client-src/catalog-store.mjs'
+import { catalogAdvertisesBulk, createCatalog, createOverrides, overrideIdentity, createVerifyApi, createBulkEffortsApi } from '../client-src/catalog-store.mjs'
+import { createSubagentDescriptionsApi } from '../client-src/optional/subagent-descriptions.mjs'
+import { request, mirror, failureText } from '../client-src/catalog-resource.mjs'
 import { CHECKER_EN, CHECKER_ZH } from '../client-src/checker-dict.mjs'
 import { SUPPORT_DICT } from '../client-src/support-dict.mjs'
 import { patchDirectoryStore } from '../client-src/composer-filter.mjs'
@@ -283,7 +285,7 @@ test('subagent descriptions save only the displayed Host and native revisions', 
     if (init.method === 'POST') return json({ ...visible, revision: 4, enabled: true, routes: [edit] })
     return json(visible)
   })
-  const api = createSubagentDescriptionsApi()
+  const api = createSubagentDescriptionsApi({ request, mirror, failureText, overrideIdentity })
   t.after(() => api.dispose())
   await api.load()
   const before = api.getSnapshot()
@@ -307,7 +309,7 @@ test('a reconnect aborts an in-flight subagent description save and cannot repla
     if (init.method === 'POST') { post = init; return receipt.promise }
     return json(initial)
   })
-  const api = createSubagentDescriptionsApi()
+  const api = createSubagentDescriptionsApi({ request, mirror, failureText, overrideIdentity })
   t.after(() => api.dispose())
   await api.load()
   const before = api.getSnapshot()

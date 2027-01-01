@@ -1,33 +1,23 @@
 # DSH-The-Model-List · 分享素材
 
-[下载横版分享图（1280 × 640）](social-preview.png) · [GitHub 仓库](https://github.com/TZYCeng/DSH-The-Model-List) · [插件目录](https://dsh-plugin.org/plugins/tzyceng/dsh-the-model-list)
+[中文说明](../README.md) · [English guide](../docs/README.en.md) · [v3.5.0](https://github.com/TZYCeng/DSH-The-Model-List/releases/tag/v3.5.0)
 
-## GitHub 仓库简介
+## GitHub Social preview
 
-DeepSeek Harness 模型目录｜按家族跨提供商选模型，置顶常用线路、隐藏不常用的模型，按提供商同步模型，核验模型能力并导出 CSV。Model picker & provider comparison for DSH.
+![DSH-The-Model-List social preview](social-preview.png)
 
-建议 Topics：`deepseek-harness` `dsh-plugin` `model-picker` `multi-provider` `model-management` `llm` `csv-export`
+[下载英文封面](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/.github/social-preview.png) · 1280 × 640 px。
 
-## 中文社区 / 群聊
+**提交图片不会修改仓库的社交预览。** 发布后请仓库管理员在 [Settings → General](https://github.com/TZYCeng/DSH-The-Model-List/settings) 的 Social preview 区域选择 Edit → Upload an image，上传上图，再查看公开仓库分享卡片。缓存可能延迟刷新。不要将私人配置或未审核的会话截图用作封面。
 
-**接了 214 个模型，我的 DSH 选模菜单只留了 42 个**
+## 中文简介
 
-同一个模型在好几个提供商里都有，每次切线路，我却得先想起来它挂在哪家。于是我做了个 DeepSeek Harness 插件，叫「模型目录」。
+在 DeepSeek Harness 里置顶常用模型，隐藏不常用的线路。3.5.0 主包装有五项基础功能；需要时再安装家族分类、子智能体描述、指挥指令、顾问模式或原生音视频。
 
-现在点「按家族选模型」，搜一次 GPT，就能看到同款模型的不同线路。常用的置顶，暂时不用的隐藏，不用删配置。图里是一个整理后的例子，留哪些、留多少由你决定。
+在「插件 → 添加插件」搜索 `dsh-the-model-list`。用法和离线包：https://github.com/TZYCeng/DSH-The-Model-List
 
-在 DSH 的「插件 → 添加插件」搜 `dsh-the-model-list` 就能安装。单纯整理菜单和切换模型不用跑联网核验。
+## English description
 
-项目和使用截图：https://github.com/TZYCeng/DSH-The-Model-List
+Pin and hide models in DeepSeek Harness. Add a family picker, subagent notes, command instructions, a session advisor or native media only when you need them. Find `dsh-the-model-list` in Plugins → Add plugin.
 
-你平时更习惯按模型名找，还是按提供商找？欢迎在 Issues 里聊聊。如果已经用上了，欢迎给仓库点个 Star。
-
-## English post
-
-Same model, three providers. Why should I have to remember which menu it lives in? I built a model picker for DeepSeek Harness that groups routes by model family. Pin your favorites and hide the rest without deleting any provider configs.
-
-Try `dsh-the-model-list` in Plugins → Add plugin. Screenshots and setup: https://github.com/TZYCeng/DSH-The-Model-List
-
-## 发布时可附在更新说明末尾
-
-如果你是从 npm 或 DSH 插件目录找到这里的，欢迎 [在 GitHub 上收藏项目](https://github.com/TZYCeng/DSH-The-Model-List)。遇到问题请附 DSH 版本、插件版本和复现步骤，截图前记得遮住密钥和私人地址。
+Setup and screenshots: https://github.com/TZYCeng/DSH-The-Model-List/blob/main/docs/README.en.md

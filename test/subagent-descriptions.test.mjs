@@ -5,7 +5,9 @@ import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { isDeepStrictEqual } from 'node:util'
 import { Config } from '../index.js'
-import { createSubagentDescriptionsApi } from '../client-src/catalog-store.mjs'
+import { createSubagentDescriptionsApi } from '../client-src/optional/subagent-descriptions.mjs'
+import { request, mirror, failureText } from '../client-src/catalog-resource.mjs'
+import { overrideIdentity } from '../client-src/catalog-store.mjs'
 import {
   MAX_SUBAGENT_DESCRIPTION_LENGTH, SUBAGENT_DESCRIPTION_FIELDS, registerSubagentDescriptionHook,
   registerSubagentDescriptionPrompt, registerSubagentDescriptionsRoute,
@@ -194,18 +196,14 @@ async function panel(t, initial) {
     useCallback: fn => fn, useMemo: fn => fn(), useId: () => `field-${cursor++}`, useRef: () => ({ current: null }),
     useSyncExternalStore(subscribe, get) { unsubscribe ??= subscribe(() => {}); return get() },
   }
-  const old = globalThis.require
-  globalThis.require = name => { assert.equal(name, 'react'); return react }
-  let SubagentDescriptions
-  try { ({ SubagentDescriptions } = await import('../client-src/subagent-view.mjs')) }
-  finally { if (old === undefined) delete globalThis.require; else globalThis.require = old }
+  const { SubagentDescriptions } = await import('../client-src/subagent-view.mjs')
   t.mock.method(globalThis, 'fetch', async (_url, init) => {
     if (init.method !== 'POST') return target.request()
     const payload = JSON.parse(init.body)
     writes.push(payload)
     return target.request(payload)
   })
-  const api = createSubagentDescriptionsApi()
+  const api = createSubagentDescriptionsApi({ request, mirror, failureText, overrideIdentity })
   t.after(() => { unsubscribe?.(); api.dispose() })
   const catalog = { groups: [
     { id: A.provider, models: [{ id: A.model }, { id: C.model }, { id: D.model, name: 'Designer' }, { id: D.model }] },
@@ -213,7 +211,7 @@ async function panel(t, initial) {
   ] }
   const render = () => {
     cursor = elements.length = 0
-    return SubagentDescriptions({ api, catalog, t: (key, params) => params?.model ? `${key}:${JSON.stringify(params)}` : key })
+    return SubagentDescriptions({ React: react, api, catalog, t: (key, params) => params?.model ? `${key}:${JSON.stringify(params)}` : key })
   }
   const byText = label => elements.find(el => el.children.includes(label))
   const byLabel = (label, route) => elements.find(el => el['aria-label'] === (route ? `${label}:${JSON.stringify(route)}` : label))
@@ -275,7 +273,7 @@ test('the mirror rejects an incomplete route receipt or missing historical notes
   const response = await h.read()
   let receipt
   t.mock.method(globalThis, 'fetch', async (_url, init) => Response.json({ ok: true, value: init.method ? receipt : response }))
-  const api = createSubagentDescriptionsApi()
+  const api = createSubagentDescriptionsApi({ request, mirror, failureText, overrideIdentity })
   t.after(() => api.dispose())
   for (const changes of [{ routes: response.routes.slice(2) }, { retained: [] }, { nativeRevision: response.nativeRevision }]) {
     await api.load()

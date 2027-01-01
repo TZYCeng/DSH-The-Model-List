@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Messages 提供商线路",
-    "description": "配置你有权使用的标准 Messages API 线路，可选开启提示词缓存。"
+    "description": "配置标准 Messages 线路并按需启用提示词缓存。默认不添加线路，原生音视频选装包不会改写此组件。"
   }
 }

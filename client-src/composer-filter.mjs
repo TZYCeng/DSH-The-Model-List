@@ -1,11 +1,10 @@
 import { clientTrace } from './diagnostic-events.mjs'
-import { createSelectorView, familyEnabled, familyOptions, rankModels } from './selector-models.mjs'
-import { installFamilyPicker } from './selector-picker.mjs'
+import { createSelectorView, rankModels } from './selector-models.mjs'
 
 export { rankModels }
 
 /** Patch one method while preserving its previous own/inherited shape. */
-function replaceMethod(target, name, wrapper) {
+export function replaceMethod(target, name, wrapper) {
   const original = Object.getOwnPropertyDescriptor(target, name)
   Object.defineProperty(target, name, {
     configurable: original?.configurable ?? true,
@@ -70,58 +69,6 @@ export function patchDirectoryStore(store, form, view = createSelectorView(form)
       if (changed && notifyReaders) notify()
       snapshot = published = lastBase = lastProjection = null
     },
-  }
-}
-
-/**
- * Only /model separates popup headings from the provider in the chosen ID.
- * This optional, version-guarded adapter changes its options, never onSelect,
- * dispatch, availability, popup state or any other command. Unsupported/frozen
- * registries still get the ordinary filtered provider list via the directory.
- */
-export function patchModelCommand(scope, form) {
-  const contributions = scope.commandUi?.live?.contributions
-  if (!(contributions instanceof Map)) return
-  let active = true
-  let attached, restore
-  const attach = () => {
-    if (!active) return
-    const command = contributions.get('model')
-    const ui = command?.ui
-    if (ui === attached) return
-    restore?.()
-    restore = attached = undefined
-    if (command?.name !== 'model' || ui?.kind !== 'popupSelect' || ui.searchMode !== 'fuzzy-label' ||
-        typeof ui.options !== 'function' || typeof ui.onSelect !== 'function') return
-    const original = ui.options
-    try {
-      restore = replaceMethod(ui, 'options', function (...args) {
-        const result = original.apply(this, args)
-        if (!active || attached !== ui || !familyEnabled(form.getSnapshot()?.value?.preferences)) return result
-        return Promise.resolve(result).then(options => {
-          if (!active || attached !== ui || args[1]?.aborted) return options
-          try {
-            const preferences = form.getSnapshot()?.value?.preferences
-            if (!familyEnabled(preferences)) return options
-            const snapshot = scope.modelDirectories.directoryFor(args[0].sessionId).store.getSnapshot()
-            return familyOptions(options, snapshot, preferences)
-          } catch {
-            return options // The Session may have gone away while the catalog was loading.
-          }
-        })
-      })
-      attached = ui
-    } catch { /* An immutable contribution stays native. */ }
-  }
-  attach()
-  // The native contribution also waits for modelDirectories during startup.
-  void Promise.resolve().then(attach)
-  const unsubscribe = form.subscribe(attach)
-  return () => {
-    active = false
-    unsubscribe()
-    restore?.()
-    attached = undefined
   }
 }
 
@@ -230,10 +177,4 @@ export function installComposerFilter(scope, form, overrides) {
 
   // Other Client pickers can opt into the same decoration and subscriptions.
   try { scope.provide?.('modelListSelectors', view) } catch { /* already provided */ }
-  scope.inject?.(['commandUi', 'sessions'], child => {
-    child.effect(() => patchModelCommand(child, form), 'the-model-list: /model family headings')
-  })
-  scope.inject?.(['slots', 'locale', 'sessions'], child => {
-    installFamilyPicker(child, form)
-  })
 }

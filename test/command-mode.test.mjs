@@ -1,3 +1,4 @@
+import './setup.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -74,17 +75,27 @@ test('command mode settings default off and write only the revision-fenced prefe
   assert.equal((await host.request()).error.code, 'command-mode/instance')
 })
 
-test('the Host reads the command setting at assembly time for the main agent only', () => {
+test('the Host registers command prompts only after installation and reads the live preference', async () => {
+  const { createFeatureManager } = await import('../lib/feature-manager.js')
+  const { profileDataFile } = await import('../lib/profile-store.js')
+  const file = profileDataFile('features.json', { importLegacy: false })
   const sections = []
   const systemPrompt = { getSectionOrder: () => 2800, section: section => { sections.push(section) } }
   let enabled = false
-  applyHost({
+  const start = () => applyHost({
     inject(services, mount) {
       if (services.length === 1 && services[0] === 'systemPrompt') mount({ systemPrompt })
     },
     effect() {},
   }, { [COMMAND_MODE_FIELD]: { get: () => enabled } })
-
+  start()
+  assert.equal(sections.length, 0)
+  const manager = createFeatureManager({ file })
+  assert.equal(manager.host('command-mode'), null)
+  await manager.install({ id: 'command-mode' }, {
+    content: readFileSync(new URL('../dist/feature-packs/command-mode-3.5.0.json', import.meta.url), 'utf8'),
+  })
+  start()
   assert.equal(sections.length, 1)
   const [section] = sections
   assert.equal(section.name, 'the-model-list:command-mode')

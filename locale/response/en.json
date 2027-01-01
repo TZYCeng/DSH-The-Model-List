@@ -1,1 +1,6 @@
-{"meta":{"title":"Model response compatibility","description":"Separate explicitly marked thinking and recognize supported response envelopes."}}
+{
+  "meta": {
+    "title": "Model response compatibility",
+    "description": "Separate explicitly marked reasoning and parse streaming envelopes. Disable this component when using another response processor."
+  }
+}

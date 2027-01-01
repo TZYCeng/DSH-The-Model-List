@@ -45,7 +45,8 @@ function loadClient() {
       createElement: () => ({ dataset: {}, remove() { styles.splice(styles.indexOf(this), 1) } }),
       head: { appendChild: (node) => styles.push(node) },
     },
-    URL,
+    URL, AbortController,
+    fetch: async () => Response.json({ ok: true, value: { features: [] } }),
     console,
     setTimeout,
     clearTimeout,
@@ -169,4 +170,13 @@ test('installed DSH resolves localized icon metadata without falling back', { sk
     const png = readFileSync(join(root, pkg.exports['.' + suffix + '/icon']))
     assert.ok(meta?.icon === 'data:image/png;base64,' + png.toString('base64'), 'unexpected artwork: ' + suffix)
   }
+})
+
+test('the shipped main client contains only optional metadata and a native ESM loading point', () => {
+  for (const marker of ['mvp_familyHeading', 'mvp_sad_', 'mvp_commandModeRow', 'patchModelCommand',
+    'commandMode.help', 'subagent.nativeOff', 'createCommandModeApi', 'createSubagentDescriptionsApi']) {
+    assert.equal(code.includes(marker), false, marker)
+  }
+  assert.ok(code.includes('/features/client/'))
+  assert.ok(/\bimport\(\w+\)/.test(code))
 })
