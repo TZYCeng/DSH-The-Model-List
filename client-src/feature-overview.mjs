@@ -1,4 +1,5 @@
 import { FAMILY_PICKER_ID, groupFeatures, normalizeFeatureManifest } from './feature-groups.mjs'
+import { canStartFeatureRequest, resolveFeatureRequest } from './feature-toggle-recovery.mjs'
 
 const knownNames = new Set([
   FAMILY_PICKER_ID,
@@ -30,6 +31,8 @@ export function FeatureOverview({ h, t, features, React, request, active = true,
   const [notice, setNotice] = React.useState('')
   const [removing, setRemoving] = React.useState(null)
   const current = React.useRef(null)
+  const confirmed = React.useRef(null)
+  const [unknown, setUnknown] = React.useState(false)
   const actionButtons = React.useRef(new Map())
   const fileInputs = React.useRef(new Map())
   const restoreAction = React.useRef(null)
@@ -56,13 +59,16 @@ export function FeatureOverview({ h, t, features, React, request, active = true,
   }, [active])
 
   function accept(next) {
-    if (!Array.isArray(next?.features)) throw new Error('invalid feature manifest')
+    confirmed.current = next
+    setUnknown(false)
     setState(next)
     onPacksChange?.(next.features)
   }
 
   async function run(action, payload, local) {
-    if (current.current) return
+    // Old event handlers may still run before React commits the new manifest.
+    if (!canStartFeatureRequest(current.current, payload, state, confirmed.current)) return
+    confirmed.current = null
     const controller = new AbortController()
     current.current = controller
     setRemoving(null)
@@ -76,28 +82,32 @@ export function FeatureOverview({ h, t, features, React, request, active = true,
         let content
         try { content = await readPackFile(local.file, local.digest) }
         catch {
-          if (!controller.signal.aborted) setError({ id: payload.id, message: 'fileError' })
+          if (!controller.signal.aborted) {
+            confirmed.current = state
+            setError({ id: payload.id, message: 'fileError' })
+          }
           return
         }
         payload = { ...payload, content }
       }
       if (controller.signal.aborted) return
-      const next = await request('/features/' + action, controller.signal, payload)
+      const result = await resolveFeatureRequest(request, controller.signal, action, payload)
       if (controller.signal.aborted) return
-      accept(next)
-      if (payload) setNotice(action === 'install' ? 'installed' : action === 'uninstall' ? 'removed' : 'saved')
-    } catch (cause) {
-      // The processing entry can be disabled while the settings tab stays open.
-      // A conflict is not a successful write: fetch current locks without replaying it.
-      if (!controller.signal.aborted && payload && cause?.status === 409) {
-        try {
-          const next = await request('/features/manage', controller.signal)
-          if (!controller.signal.aborted) accept(next)
-        } catch { /* Keep the last confirmed state and show the save error below. */ }
+      if (!result.state) {
+        const uncertain = unknown || result.outcome === 'unknown'
+        setUnknown(uncertain)
+        setState(null)
+        setError({ message: uncertain ? 'unknown' : 'loadError' })
+        return
       }
-      if (!controller.signal.aborted) setError({
-        id: payload?.id, message: pack ? 'packError' : download ? 'downloadError' : payload ? 'saveError' : 'loadError',
-      })
+      accept(result.state)
+      if (result.outcome === 'rejected') {
+        setError({ id: payload.id, message: pack ? 'packError' : download ? 'downloadError' : 'saveError' })
+      } else if (result.outcome === 'refreshed') {
+        setNotice('refreshed')
+      } else if (payload) {
+        setNotice(action === 'install' ? 'installed' : action === 'uninstall' ? 'removed' : 'saved')
+      }
     } finally {
       if (current.current === controller) current.current = null
       if (!controller.signal.aborted) setBusy('')
@@ -202,9 +212,10 @@ export function FeatureOverview({ h, t, features, React, request, active = true,
       h('span', { role: 'status', className: 'mvp_summary' }, busy ? label(busy) : feedback)),
     busy && h('progress', { 'aria-label': label(busy) }),
     error && !error.id && h('div', { role: 'alert', className: 'mvp_featureRow' }, label(error.message),
-      h('button', { type: 'button', className: 'mvp_button', onClick: () => run('manage') }, label('retry'))),
+      h('button', { type: 'button', className: 'mvp_button', onClick: () => run('manage') },
+        label(error.message === 'unknown' ? 'reread' : 'retry'))),
     state && !state.writable && note(label('readOnly')),
-    h('div', { className: 'mvp_featureGroups', 'aria-busy': Boolean(busy) },
+    !unknown && h('div', { className: 'mvp_featureGroups', 'aria-busy': Boolean(busy) },
       [...groups].map(([id, items]) => items.length > 0 && h('section', { key: id, className: 'mvp_featureGroup' },
         h('h4', { className: 'mvp_cardTitle' }, label('group.' + id)),
         h('ul', null, items.map(row))))))

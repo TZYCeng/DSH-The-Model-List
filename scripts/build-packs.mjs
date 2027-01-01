@@ -7,7 +7,7 @@ import { build } from 'esbuild'
 const root = resolve(import.meta.dirname, '..')
 const out = resolve(root, 'dist/feature-packs')
 const check = process.argv.includes('--check')
-const version = '3.5.0'
+const version = '3.5.1'
 const entries = {
   'family-picker': { client: 'client-src/optional/family-picker.mjs' },
   'command-mode': { host: 'lib/command-mode.js', client: 'client-src/optional/command-mode.mjs' },

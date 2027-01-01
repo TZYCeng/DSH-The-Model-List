@@ -393,8 +393,8 @@ export function apply(ctx, config) {
 
     // A route/credential change invalidates both the capability cache and (when
     // it actually changed routing facts) the relay-probe cache. Ordinary
-    // settings writes — hiding one model — only invalidate the capability
-    // snapshot, so a toggle never fans out into a network sweep.
+    // settings writes can affect provider metadata. Our own visibility and picker
+    // preferences are projected separately and never change the raw catalog.
     scope.effect(() => {
       const offs = []
       const invalidateAll = () => {
@@ -402,7 +402,8 @@ export function apply(ctx, config) {
         probe?.invalidate()
         clearFallbackProfiles()
       }
-      const noteSettings = () => {
+      const noteSettings = (namespace) => {
+        if (namespace === ENTRY) return
         service.invalidate()
         probe?.noteSettingsChanged()
         clearFallbackProfiles()

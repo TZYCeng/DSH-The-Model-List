@@ -38,7 +38,7 @@ function host(t, inventory) {
 
 test('main package declares only the six shared client modules and icon, excluding optional implementations', async () => {
   const { files } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
-  const shared = ['constants', 'kind-policy', 'model-kinds', 'selection-preferences', 'selector-models', 'visibility-codec']
+  const shared = ['constants', 'kind-policy', 'model-kinds', 'selection-preferences', 'selector-models', 'visibility-codec', 'visibility-limits']
   assert.deepEqual(files.filter(entry => entry.startsWith('client-src')).sort(),
     ['client-src/component-icon.png', ...shared.map(name => `client-src/${name}.mjs`)].sort())
   for (const name of ['advisor', 'native-media', 'command-mode.js', 'subagent-descriptions.js', 'agent-scope.js']) {
@@ -91,7 +91,7 @@ test('legacy selections keep the independent response default; an explicit off s
   await manager.change({ id: response, enabled: false })
   assert.equal(running.features.find(item => item.id === response).enabled, false)
   assert.equal(manager.status().pending, false)
-  const content = await readFile(new URL('../dist/feature-packs/command-mode-3.5.0.json', import.meta.url), 'utf8')
+  const content = await readFile(new URL('../dist/feature-packs/command-mode-3.5.1.json', import.meta.url), 'utf8')
   await Promise.all([manager.install({ id: 'command-mode' }, { content }), manager.uninstall({ id: 'subagent-descriptions' })])
   const restored = createFeatureManager({ file })
   assert.equal(row(restored).enabled, false)

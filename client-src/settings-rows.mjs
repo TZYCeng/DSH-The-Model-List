@@ -31,11 +31,15 @@ function ModelRowsFacts({ model, t, onClose }) {
 }
 
 /** Return host elements (not an intermediate component) so the page can interleave its single keyed editor with these rows. */
-function modelRow({ order, model, group, provider, folded = false, onFold, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t }) {
+function modelRow({ order, model, group, provider, folded = false, onFold, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t, tagCache }) {
   const label = model.name || model.id
   const accessibleName = provider ? `${provider} / ${model.id}` : label
   const meta = provider ? model.id : model.name && model.id !== model.name ? model.id : null
-  const tags = folded ? [] : capabilityTags(model, t)
+  let tags = tagCache?.get(model)
+  if (!folded && !tags) {
+    tags = capabilityTags(model, t).map(tag => h('span', { key: tag.key, className: tagClassOf(tag), title: tag.title || undefined }, tag.label))
+    tagCache?.set(model, tags)
+  }
   const kind = kindOf(model)
   const tinted = ['image', 'video', 'embedding', 'rerank', 'audio', 'classifier', 'translation', 'decision'].includes(kind)
   return h('div', { key: 'row:' + rowId, className: 'mvp_modelBlock' },
@@ -50,7 +54,7 @@ function modelRow({ order, model, group, provider, folded = false, onFold, rowId
           meta ? h('span', { className: 'mvp_rowMeta', title: meta }, meta) : null,
           !shown ? h('span', { className: 'mvp_visibilityLabel' }, t('row.hidden')) : null,
         ),
-        !folded && h('div', { className: 'mvp_tags' }, tags.map((tag) => h('span', { key: tag.key, className: tagClassOf(tag), title: tag.title || undefined }, tag.label)),
+        !folded && h('div', { className: 'mvp_tags' }, tags,
           h('button', { type: 'button', className: 'mvp_factsButton', 'aria-label': t('row.factsNamed', { name: accessibleName }), 'aria-expanded': facts,
             onClick: () => showFacts(!facts) }, t('row.facts')),
         ),

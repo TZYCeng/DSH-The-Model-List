@@ -93,7 +93,7 @@ test('the Host registers command prompts only after installation and reads the l
   const manager = createFeatureManager({ file })
   assert.equal(manager.host('command-mode'), null)
   await manager.install({ id: 'command-mode' }, {
-    content: readFileSync(new URL('../dist/feature-packs/command-mode-3.5.0.json', import.meta.url), 'utf8'),
+    content: readFileSync(new URL('../dist/feature-packs/command-mode-3.5.1.json', import.meta.url), 'utf8'),
   })
   start()
   assert.equal(sections.length, 1)

@@ -6,6 +6,7 @@ import { overrideIdentity, request } from './catalog-store.mjs'
 import { computeFilteredGroups, countKinds, CONTEXT_RANGES, modelIsHidden } from './pure.mjs'
 import { directoryGroups, directoryFamilies, groupSummary, visibilityTargets } from './directory-groups.mjs'
 import { providerVisibility, confirmedVisibilityTargets } from './provider-visibility.mjs'
+import { visibilityPayload } from './visibility-limits.mjs'
 import { OTHER_FAMILY } from './model-family.mjs'
 import { ModelOverrideEditor } from './override-editor.mjs'
 import { providerWriteNote } from './editor-receipt.mjs'
@@ -50,6 +51,8 @@ function makeSection(visibilityStore, catalog, overrides, verify, optional) {
   function ModelDirectory({ t, state, features, active, directoryId }) {
     const { hidden, snapshot } = useHidden(visibilityStore)
     const overrideState = useSource(overrides)
+    // Capability labels do not depend on visibility or on the pending state.
+    const tagCache = React.useMemo(() => new WeakMap(), [state.groups, t, t('row.facts')])
     const [operation, setOperation] = React.useState(null)
     const [writeError, setError] = React.useState(null)
     const writeEpoch = snapshot.epoch
@@ -88,7 +91,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, optional) {
 
     // Leave the keyed draft and any in-flight export mounted, not a hidden tree
     // of thousands of model rows. The Host epoch still fences the entire view.
-    const prefs = React.useMemo(() => readPreferences(snapshot.value?.preferences), [snapshot.value])
+    const prefs = React.useMemo(() => readPreferences(snapshot.value?.preferences), [snapshot.value?.preferences])
     const [onlyFavorites, setOnlyFavorites] = React.useState(false)
     const drag = React.useRef(null)
     React.useEffect(() => () => finishRowDrag(drag), [active, state.epoch, snapshot.revision, state.groups, filter, visibility, family, contextRange, query, onlyFavorites, multimodalOnly, reasoningOnly])
@@ -235,8 +238,15 @@ function makeSection(visibilityStore, catalog, overrides, verify, optional) {
       return h('button', {
         type: 'button', className: 'mvp_button', 'aria-describedby': local ? undefined : scopeId,
         'aria-label': label, title: label, disabled: bulkBlocked || !routes.length,
-        onClick: event => startConfirm({ kind: 'visibility', visible, routes, provider, filterKey,
-          visibilityEpoch: snapshot.epoch, scope }, event),
+        onClick: event => {
+          if (!visibilityPayload(snapshot, routes, visible)) {
+            setError({ epoch: writeEpoch, message: t('page.batchTooLarge') })
+            return
+          }
+          setError(null)
+          startConfirm({ kind: 'visibility', visible, routes, provider, filterKey,
+            visibilityEpoch: snapshot.epoch, scope }, event)
+        },
       }, t(visible ? 'page.showAll' : 'page.hideAll'))
     }
     const rows = []
@@ -279,7 +289,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, optional) {
         const order = rowOrder({prefs, disabled, group, model, keys, fullKeys, t, drag, epoch: snapshot.epoch,
           revision: snapshot.revision, index: rowIndex, byModel, announce,
           save: next => runWrite(() => visibilityStore.savePreferences(next,snapshot), 'page.visibilityFailed')})
-        rows.push(modelRow({ order, group, model, provider, rowId: id, editorId, t, shown, disabled: visibilityDisabled,
+        rows.push(modelRow({ order, group, model, provider, rowId: id, editorId, t, tagCache, shown, disabled: visibilityDisabled,
           onFold: byModel ? () => fold([{ rows: [row] }], true) : undefined,
           exposeEditor: supportsOverrides && overrideState.available !== false, canOpenEditor, editDisabled: busy || overrideState.pending,
           isEditing: editing?.id === id, editRef: editTrigger, edit: (event) => askEditor(group, model, event),
@@ -373,6 +383,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, optional) {
           t(activeFilters ? anyCollapsed ? 'page.expandMatches' : 'page.collapseMatches' : anyCollapsed ? 'page.expandGroups' : 'page.collapseGroups')),
       ),
       rankHint ? h('div', {role:'status',className:'mvp_cardNote'},rankHint) : null,
+      snapshot.refreshing && snapshot.status === 'ready' && !refreshing ? banner(t('page.visibilityRefreshing')) : null,
       !hiddenWritable && !snapshot.refreshing && !snapshot.pending && snapshot.status !== 'loading' && snapshot.status !== 'idle' ? banner(t('page.visibilityReadOnly')) : null,
       failed.length ? banner(t('page.probeFailures', { names: failed.map((entry) => entry.name || entry.id).join(' · ') }), true) : null,
       state.source === 'catalog' && state.detailsError ? banner(t('page.metaFallback')) : null,

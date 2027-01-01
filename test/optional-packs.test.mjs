@@ -10,10 +10,10 @@ import { OPTIONAL_IDS, MAX_PACK_BYTES } from '../lib/optional-packs.js'
 
 const digest = text => createHash('sha256').update(text).digest('hex')
 const id = 'command-mode'
-const filename = `${id}-3.5.0.json`
+const filename = `${id}-3.5.1.json`
 const client = 'export function render(React) { return React }'
 const host = 'export const answer = 42'
-const pack = (overrides = {}) => JSON.stringify({ schema: 1, version: '3.5.0', id, client, host, ...overrides }) + '\n'
+const pack = (overrides = {}) => JSON.stringify({ schema: 1, version: '3.5.1', id, client, host, ...overrides }) + '\n'
 
 // Exercise both source layouts without shipping fixture code in the main package,
 // reading production payloads, changing global fetch or weakening production pins.
@@ -107,7 +107,7 @@ test('invalid local imports and cancellation cannot replace a working install', 
 })
 
 test('even matching digests cannot authorize wrong versions, IDs, shapes or oversized files', async t => {
-  for (const content of [pack({ version: '3.5.1' }), pack({ schema: 2 }), pack({ id: 'advisor-mode' }),
+  for (const content of [pack({ version: '3.5.0' }), pack({ schema: 2 }), pack({ id: 'advisor-mode' }),
     pack({ host: null }), pack({ client: ' ' }), pack({ client: '好'.repeat(MAX_PACK_BYTES / 2) })]) {
     const { packs, dir, file } = await fixture(t, { releases: { [id]: content } })
     await assert.rejects(packs.prepare(id, { content }), /invalid feature pack/)
@@ -153,7 +153,7 @@ test('release fetch always uses the fixed version and repository; only the corre
   assert.equal(packs.has(id), false)
   await packs.prepare(id)
   assert.equal(packs.has(id), true)
-  assert.deepEqual(requests, Array(4).fill(`https://github.com/TZYCeng/DSH-The-Model-List/releases/download/v3.5.0/${filename}`))
+  assert.deepEqual(requests, Array(4).fill(`https://github.com/TZYCeng/DSH-The-Model-List/releases/download/v3.5.1/${filename}`))
 })
 
 test('aborting an in-flight download rejects even if the transport ignores cancellation', async t => {
@@ -181,7 +181,7 @@ test('the builder produces reproducible, separately loadable packs and --check n
   const index = join(root, 'lib/pack-index.js')
   await mkdir(dirname(build))
   await copyFile(new URL('../scripts/build-packs.mjs', import.meta.url), build)
-  await writeFile(join(root, 'package.json'), '{"type":"module","version":"3.5.0"}')
+  await writeFile(join(root, 'package.json'), '{"type":"module","version":"3.5.1"}')
   for (const entry of ['lib/command-mode.js', 'lib/subagent-descriptions.js', 'lib/advisor/index.js',
     'lib/native-media/index.js', 'client-src/advisor-picker.mjs', 'client-src/optional/family-picker.mjs',
     'client-src/optional/command-mode.mjs', 'client-src/optional/subagent-descriptions.mjs']) {
@@ -199,11 +199,11 @@ test('the builder produces reproducible, separately loadable packs and --check n
   assert.deepEqual(Object.keys(PACK_DIGESTS), OPTIONAL_IDS)
   assert.equal((await readdir(local)).length, 5)
   for (const key of OPTIONAL_IDS) {
-    const bytes = await readFile(join(local, `${key}-3.5.0.json`))
+    const bytes = await readFile(join(local, `${key}-3.5.1.json`))
     assert.equal(digest(bytes), PACK_DIGESTS[key])
     const item = JSON.parse(bytes)
     assert.equal(item.id, key)
-    assert.equal(item.version, '3.5.0')
+    assert.equal(item.version, '3.5.1')
     assert.equal(typeof item.host === 'string', key !== 'family-picker')
     assert.equal(typeof item.client === 'string', key !== 'native-media')
     assert.ok(!bytes.includes(root))

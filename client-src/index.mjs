@@ -65,11 +65,13 @@ function apply(ctx) {
           optional.onModels()
         }))
       }
-      disposers.push(ctx.remote.$on('settings/document-updated', (namespace) => {
-        // Supersede stale reads without forcing relay probes on unrelated writes.
-        void catalog.invalidate()
-        void visibility.invalidate()
-        void verify.bulk.invalidate()
+      disposers.push(ctx.remote.$on('settings/document-updated', (namespace, revision) => {
+        // Visibility changes affect projections, not the unfiltered directory or bulk plan.
+        if (namespace !== ENTRY) {
+          void catalog.invalidate()
+          void verify.bulk.invalidate()
+        }
+        void visibility.invalidate(namespace === ENTRY ? { revision } : undefined)
         optional.onSettings(namespace)
       }))
       for (const event of ['credentials/record-updated', 'credentials/reference-updated']) {

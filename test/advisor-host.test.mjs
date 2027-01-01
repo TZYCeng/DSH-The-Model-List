@@ -300,6 +300,66 @@ test('advisor steps: no rejected step, final answer, new human prompt or differe
   assert.equal(h.requests.length, 0)
 })
 
+test('catalog timeout and exceptions are retryable, not a missing model', async t => {
+  const h = host(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  h.listed = new Promise(() => {})
+  const pending = h.set('steps')
+  await settle(); t.mock.timers.tick(8000)
+  assert.equal((await pending).error.code, 'advisor/catalog')
+  h.listed = { then(resolve, reject) { reject(new Error()) } }
+  assert.equal((await h.set('steps')).error.code, 'advisor/catalog')
+  h.listed = false
+  assert.equal((await h.set('steps')).error.code, 'advisor/route')
+  h.listed = true
+  assert.equal((await h.set('steps')).ok, true)
+})
+
+test('same-turn repeated preStep cannot reopen a refused turn', async t => {
+  const h = host(t)
+  await h.set('steps', { interval: 1 })
+  await h.begin('[no-advisor] Check sorting.')
+  const follow = human('Check sorting.')
+  await h.pre(2, [follow])
+  h.emit('user/message', follow)
+  h.batch(2); await h.pre(3)
+  assert.equal(h.requests.length, 0)
+  await h.begin(); h.batch(1); await h.pre(2)
+  assert.equal(h.requests.length, 1)
+})
+
+for (const mode of ['steps', 'time']) {
+  test(`automatic ${mode} review reports outcomes without exposing errors`, async t => {
+    const h = host(t)
+    await h.set(mode, { interval: mode === 'steps' ? 1 : 30 })
+    if (mode === 'time') t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+    await h.begin()
+    let step = 0
+    const review = async () => {
+      h.batch(++step)
+      if (mode === 'time') { t.mock.timers.tick(30_000); await settle() }
+      return (await h.pre(step + 1)).messages
+    }
+    assert.equal((await review()).length, 1)
+    assert.equal((await h.post()).value.lastReview, 'advice')
+    h.response = async function *() { yield { type: 'text-delta', text: 'NO_CONCERNS' }; yield finish('stop') }
+    assert.deepEqual(await review(), [])
+    assert.equal((await h.post()).value.lastReview, 'clear')
+    h.response = async function *() { throw new Error() }
+    assert.deepEqual(await review(), [])
+    assert.equal((await h.post()).value.lastReview, 'failed')
+    if (mode === 'time') { t.mock.timers.tick(60_000); await settle() }
+    assert.equal(h.requests.length, 3)
+    const delay = Promise.withResolvers()
+    h.response = async function *() { await delay.promise }
+    const pending = review()
+    await settle()
+    h.emit('turn/end', { turn: 1 })
+    delay.resolve(); await pending; await settle()
+    assert.equal((await h.post()).value.lastReview, 'cancelled')
+  })
+}
+
 test('advisor steps: empty, failed, incomplete and tool-bearing responses never affect the main step', async t => {
   const h = host(t)
   await h.set('steps', { interval: 1 }); await h.begin()

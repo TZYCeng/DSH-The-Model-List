@@ -49,7 +49,7 @@ export async function request(path, signal, payload) {
  * background read/poll. A connection reset invalidates *writes* as well as reads:
  * losing a response does not revoke a mutation the former Host already received.
  */
-function mirror({ name, initial, read, cadence, warnOnLost, timeoutMs = 25_000 }) {
+function mirror({ name, initial, read, cadence, warnOnLost, fenceInvalidation = false, timeoutMs = 25_000 }) {
   let state = { ...initial, epoch: 0 }, reader = null, writer = null
   let dirty = 0, queued = null, timer = null, period = 0, disposed = false, lostReply = false
   const listeners = new Set()
@@ -111,10 +111,25 @@ function mirror({ name, initial, read, cadence, warnOnLost, timeoutMs = 25_000 }
       if (!disposed && listeners.size && dirty >= 0) return load()
     })
   }
-  const invalidate = ({ fresh = false, reset = false } = {}) => {
+  const invalidate = ({ fresh = false, reset = false, revision } = {}) => {
     if (disposed) return Promise.resolve()
+    // A settings event can precede or follow the POST receipt. Only an exact
+    // revision match is redundant; external edits still require a fresh read.
+    if (!reset && !fresh && state.status === 'ready' && Number.isSafeInteger(revision) && revision >= 0) {
+      if (revision === state.revision) return Promise.resolve()
+      if (writer && (writer.notified === undefined || writer.notified === revision)) {
+        writer.notified = revision
+        return Promise.resolve()
+      }
+    }
     dirty = Math.max(dirty, reader?.priority ?? 0, fresh ? 1 : 0)
     dropReader()
+    // A notified snapshot is no longer safe for writes, even in the microtask
+    // before scheduleRead starts. Normal background polls stay transparent.
+    if (fenceInvalidation && !reset) {
+      if (writer) writer.invalidated = true
+      else if (state.status === 'ready' && !state.refreshing) publish({ ...state, refreshing: true })
+    }
     if (reset) {
       const previous = writer
       writer = null
@@ -132,6 +147,10 @@ function mirror({ name, initial, read, cadence, warnOnLost, timeoutMs = 25_000 }
     if (reader) dirty = Math.max(dirty, reader.priority)
     dropReader()
     const job = { controller: new AbortController(), action }
+    // Publish the receipt and its write fence together. A matching notification
+    // belongs to this write and needs neither a fence nor an additional read.
+    const waitingForRead = next => fenceInvalidation && (job.invalidated === true ||
+      (job.notified !== undefined && job.notified !== next.revision))
     writer = job
     const abort = () => job.controller.abort(signal.reason ?? abortReason())
     signal?.addEventListener('abort', abort, { once: true })
@@ -142,7 +161,7 @@ function mirror({ name, initial, read, cadence, warnOnLost, timeoutMs = 25_000 }
       const value = await bounded(job.controller, timeoutMs, operation)
       if (writer !== job || disposed) throw abortReason()
       const next = accept?.(value) ?? state
-      publish({ error: null, ...next, pending: false, refreshing: false })
+      publish({ error: null, ...next, pending: false, refreshing: waitingForRead(next) })
       clientTrace(name, action + '.settled', { enabled: value?.enabled, written: value?.counts?.written, runId: value?.state?.runId })
       return value
     } catch (error) {
@@ -150,13 +169,14 @@ function mirror({ name, initial, read, cadence, warnOnLost, timeoutMs = 25_000 }
       // invalidate a new generation, even if its rejection won the abort race.
       if (writer !== job || disposed) throw abortReason()
       const next = onError?.(error) ?? state
-      publish({ ...next, pending: false, refreshing: false })
+      publish({ ...next, pending: false, refreshing: waitingForRead(next) })
       clientTrace(name, action + '.not-confirmed', { status: error.status })
       throw error
     } finally {
       signal?.removeEventListener('abort', abort)
       if (writer === job) {
         writer = null
+        if (job.notified !== undefined && job.notified !== state.revision) dirty = Math.max(dirty, 0)
         if (dirty >= 0) void scheduleRead()
       }
       rearm()

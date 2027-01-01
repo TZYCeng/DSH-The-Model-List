@@ -1,179 +1,239 @@
-<img align="right" src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/icon.png" width="88" height="88" alt="模型目录" />
+<p align="center">
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/docs/icon-180.png" width="88" height="88" alt="" />
+</p>
 
-# DSH-The-Model-List · 模型目录
+<h1 align="center">DSH-The-Model-List · 模型目录</h1>
 
-[![CI](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml/badge.svg)](https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/dsh-the-model-list)](https://www.npmjs.com/package/dsh-the-model-list)
-[![MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-red.svg)](LICENSE)
-[![Listed on dsh-plugin.org](https://dsh-plugin.org/badges/listed.svg)](https://dsh-plugin.org/plugins/tzyceng/dsh-the-model-list)
+<p align="center">
+  把常用模型放在聊天菜单最前面，隐藏暂时不用的模型。<br />
+  同一个模型有多条线路？<a href="#选装功能">选装模型家族分类</a>，先搜模型，再选提供商。
+</p>
 
-在 DeepSeek Harness 里，把常用模型置顶，把暂时不用的从选单隐藏。需要跨提供商比较同款模型时，再安装家族分类。
+<p align="center">
+  <a href="https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml"><img src="https://github.com/TZYCeng/DSH-The-Model-List/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI · main" /></a>
+  <a href="https://registry.npmjs.org/dsh-the-model-list/latest"><img src="https://img.shields.io/npm/v/dsh-the-model-list?color=cb3837" alt="npm · latest" /></a>
+  <a href="https://api.npmjs.org/downloads/point/last-month/dsh-the-model-list"><img src="https://img.shields.io/npm/dm/dsh-the-model-list?label=npm%20downloads" alt="npm · monthly downloads" /></a>
+  <br />
+  <a href="package.json"><img src="https://img.shields.io/badge/DSH-%E2%89%A5%200.3.0--rc.1-2563eb" alt="DSH ≥ 0.3.0-rc.1" /></a>
+  <a href="package.json"><img src="https://img.shields.io/node/v/dsh-the-model-list" alt="Node.js ≥ 24" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-8250df" alt="License · MITNC-1.0" /></a>
+  <a href="https://dsh-plugin.org/plugins/tzyceng/dsh-the-model-list"><img src="https://dsh-plugin.org/badges/listed.svg" alt="Listed on DSH Plugin" /></a>
+</p>
 
-[English guide](https://github.com/TZYCeng/DSH-The-Model-List/blob/main/docs/README.en.md) · [更新与离线包](https://github.com/TZYCeng/DSH-The-Model-List/releases) · [反馈问题](https://github.com/TZYCeng/DSH-The-Model-List/issues)
+<p align="center">
+  <strong>简体中文</strong> · <a href="docs/README.en.md">English</a>
+  · <a href="https://github.com/TZYCeng/DSH-The-Model-List/releases">下载与更新</a>
+  · <a href="https://github.com/TZYCeng/DSH-The-Model-List/issues">反馈问题</a>
+</p>
 
-[快速上手](#快速上手) · [安装和升级](#安装和升级) · [顾问与媒体](#顾问与媒体) · [目录操作](#目录操作) · [常见问题](#常见问题) · [许可](#许可)
+[快速上手](#快速上手) · [整理目录](#整理目录) · [选装功能](#选装功能) · [核验能力](#核验能力) · [顾问与媒体](#顾问与媒体) · [常见问题](#常见问题) · [许可](#许可)
 
 ## 快速上手
 
-在 DSH 的 **插件 → 添加插件** 中输入 `dsh-the-model-list`。安装或更新后重启 DSH，刷新页面，进入 **设置 → 模型**。
+打开 DeepSeek Harness 的 **插件 → 添加插件**，粘贴下面的包名并安装。需要 DSH `0.3.0-rc.1` 或更高版本。
 
-1. 在 **模型目录** 置顶一个常用模型，隐藏一个暂时不用的模型。
-2. 打开聊天框下方的模型菜单检查结果。回到目录，切换到「已隐藏」即可恢复。
-3. 想按模型名比较不同线路？在 **功能模块** 安装「模型家族分类」，再从聊天模型菜单进入。整理菜单不需要调用模型。
+```text
+dsh-the-model-list
+```
+
+安装或更新后，重启 DSH 并刷新页面。先试一次可随时撤销的整理操作：
+
+1. **置顶**　进入 **设置 → 模型 → 模型目录**，搜索常用模型，点它旁边带横线的箭头。
+2. **隐藏**　选一个暂时不用的模型，将它设为隐藏。打开聊天输入框下方的模型菜单：置顶的模型排在前面，隐藏的模型不再出现。[菜单没变化？](#常见问题)
+3. **找回**　回到目录，把可见性筛选切到 **已隐藏**，将模型重新设为显示。
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/docs/visibility-filter.png" width="725" alt="模型目录的可见性筛选：在已隐藏列表里找回模型" />
+</p>
+
+> 💡 置顶和隐藏都不调用模型。隐藏只影响候选列表，不删除模型、不撤销授权，也不会切换正在进行的对话。
+
+## 整理目录
+
+在 **设置 → 模型** 里，**提供商** 管理线路，**模型目录** 整理候选列表，**模型工具** 核验能力，**功能模块** 决定安装和启用哪些功能。
+
+### 让常用模型排在前面
+
+点星标收藏。**置顶优先，其次是收藏**。同一提供商、同一优先级内，拖动手柄或按 `Alt` + `↑` / `↓` 微调顺序。
+
+可以按家族、类型、图片输入、推理、可见性或上下文区间筛选。筛选不会自动展开折叠的提供商。生图、生视频、音频和向量模型默认隐藏，可单独显示。
+
+### 批量操作前，先看按钮在哪儿
+
+| 点哪里 | 「全部显示 / 全部隐藏」影响谁 |
+| :--- | :--- |
+| 目录顶部 | 有筛选时仅处理匹配项；无筛选时处理整个目录。 |
+| 提供商标题旁 | 这家提供商的所有模型，**包括未命中筛选的模型**。 |
+
+折叠分组不缩小范围。同款模型在不同提供商下分开计数。先核对确认框中的线路和数量；若提示请求过大，请缩小范围，用目录顶部的按钮分次操作。
 
 <details>
-<summary>查看截图：可见性筛选、家族选模与手动编辑</summary>
+<summary>同步模型与导出 CSV 有什么区别？</summary>
 
-![按可见性筛选目录](docs/visibility-filter.png)
+**导出模型 CSV** 下载所有提供商的模型清单，包含可见性、类型、上下文和能力。报表仅供查阅，不能导入或恢复设置。
 
-![选装家族分类后比较线路](docs/family-results.png)
+**同步会修改提供商的模型列表**，不受目录筛选限制。只想整理聊天菜单，请用显隐操作。
 
-![编辑能力与上下文](docs/manual-edit.png)
+- 在筛选栏上方选定一家，点 **同步模型** 直接执行。默认选中所有可同步的提供商，点 **同步全部** 后先核对清单，再确认。
+- 仅支持符合条件的 DSH 原生自定义提供商，不包括内置账户和 OFM。同步会新增上游新模型，移除上游完整列表中已不存在的模型，保留其余模型的设置和相对顺序。
+- 若获取失败、列表为空或不完整，或同步期间配置变化，将跳过该提供商。
 
 </details>
 
-## 安装和升级
+## 选装功能
 
-**3.5.0 将功能分成五项默认功能和五个独立包。** 进入 **设置 → 模型 → 功能模块** 查看每项说明。安装状态与启用状态分开显示。
+只整理聊天菜单，**不用装任何分包**。主包包含模型目录、能力校验、批量设置推理档位、默认辅助模型和响应兼容。模型目录为必需项；批量设置依赖能力校验。
 
-| 默认功能 | 用途 | 选装功能 | 发布附件 |
-| --- | --- | --- | --- |
-| 模型目录 | 筛选、排序、同步和导出，必需 | 模型家族分类 | `family-picker-3.5.0.json` |
-| 能力校验 | 比对目录与校验员资料 | 子智能体模型与描述 | `subagent-descriptions-3.5.0.json` |
-| 批量设置推理档位 | 依赖能力校验，写入前可预览 | 注入指挥指令 | `command-mode-3.5.0.json` |
-| 默认辅助模型 | 使用 DSH 提供的辅助模型设置 | 顾问模式 | `advisor-mode-3.5.0.json` |
-| 响应兼容 | 解析思考与协议包装，只可开关 | 原生音视频输入 | `native-media-3.5.0.json` |
+### 🔎 同一款模型，怎么挑线路？
 
-- **在线安装**：在对应功能下点「下载并安装」。**本地安装**：从 [v3.5.0 发布附件](https://github.com/TZYCeng/DSH-The-Model-List/releases/tag/v3.5.0) 取得表中同版本文件，点「从文件安装」。不要选择主包、校验指南或其他版本的文件。
-- **升级**：旧版勾选不会自动安装独立代码。原有内置项的显式停用、卸载及子智能体描述、指挥偏好会保留。已安装的独立包需通过当前版本校验；若失效，请重新下载同版文件。
-- **生效与移除**：家族分类可即时切换，含宿主代码的包首次安装后按提示重载或重启并刷新页面。停用保留安装，卸载移除独立包。
+1. 打开 **设置 → 模型 → 功能模块**，找到 **模型家族分类**，点 **下载并安装**，确认已启用。
+2. 点聊天输入框下方的模型名，进入家族选择器。可搜索模型 ID、家族名或提供商。
+3. 选中家族，再比较各条线路。用 `↑` / `↓` 移动，`Enter` 确认，`Esc` 返回。原生「模型」入口仍可按提供商选择。
 
-安装「模型家族分类」后，可搜索模型 ID、家族或提供商名称。用 ↑ / ↓ 移动，Enter 确认，Esc 返回。下方的原生「模型」入口仍按提供商选择。
+<p align="center">
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/docs/family-results.png" width="480" alt="模型家族分类：在同一模型家族下选择不同提供商的线路" />
+</p>
+
+### 离线安装与升级
+
+在 **提供商** 页底部查看插件版本。从 [GitHub Releases](https://github.com/TZYCeng/DSH-The-Model-List/releases) 找到**与已安装主包相同的版本**，下载对应的 JSON，在功能模块中点 **从文件安装**。只选对应的单个文件，不要选主包、压缩包或校验指南。
+
+| 功能 | 文件名前缀 |
+| :--- | :--- |
+| 模型家族分类 | `family-picker` |
+| 子智能体模型与描述 | `subagent-descriptions` |
+| 注入指挥指令 | `command-mode` |
+| 顾问模式 | `advisor-mode` |
+| 原生音视频输入 | `native-media` |
+
+文件名是「前缀-版本号.json」。例如，主包 **3.5.0** 对应 `family-picker-3.5.0.json`。仓库主分支可能比已发布的版本更新，以实际安装版本为准。
+
+- **升级**：旧开关不会自动下载代码。保留手动停用、卸载的选择及子智能体描述和指挥偏好。原有分包若未通过新版校验，直接安装匹配的新文件即可。
+- **生效**：家族分类可以即时切换。包含宿主代码的功能请按提示重载或重启，再刷新页面。停用保留文件，卸载才移除分包。
+
+<details>
+<summary>子智能体该用哪些模型？如何开启指挥指令？</summary>
+
+安装 **子智能体模型与描述** 后，进入 **模型工具 → 子智能体模型与描述**。点 **+** 搜索并添加，点 **×** 移除。模型、任务描述和两个描述开关都要点 **保存** 才会提交。
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/docs/subagent-models.png" width="711" alt="为子智能体选择可用模型并填写适合的任务" />
+</p>
+
+计数旁的三角只折叠已选列表，不影响搜索或保存。DSH 0.4 在下次调用时读取授权，旧版可能需要新建会话。原生白名单和插件描述分步保存，部分失败时请按提示核对。
+
+**注入指挥指令** 是另一个选装包，默认关闭。它引导主智能体规划、委派和验收，不会给当前预设添加原本没有的工具。
+
+</details>
+
+## 核验能力
+
+目录里的能力标签是参考资料。点 **能力来源** 查看依据：「对话可选」取决于当前适配器，「目录档位」不保证你的账号或线路可用。
+
+- **只保存本地**：只改目录标注。
+- **写入提供商**：尝试修改实际配置并回读确认。清除本地标注不会撤销已经完成的写入。
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/docs/manual-edit.png" width="657" alt="手动编辑模型能力和上下文，选择仅保存在本地或写入提供商" />
+</p>
+
+<details>
+<summary>用辅助模型核验、预览批量填入和全面复写</summary>
+
+在 **模型工具** 中可以只查公开目录、让校验员补漏，或只让校验员联网。联网可能消耗搜索额度与模型 Token。**核验和批量填入都不受目录筛选限制。**
+
+1. 默认使用 DSH 辅助模型。若不可用，取消勾选并手动选择校验模型。支持辅助模型设置的 DSH 版本还可以在此选择默认模型和推理档位，由 DSH 保存；各插件仍可按任务覆盖。
+2. 建议先开启 **写入前预览**。确认开启批量填入后，可从计划中移除模型、输入类型和档位，或调整上下文。普通模式仅按精确或别名证据补空缺。
+3. 关闭预览后，确认开启即自动写入，后续核验也可能触发。停用批量填入不会撤回已提交的请求。
+4. **全面复写** 需先勾选 **全面重新查阅**。仅按本轮有效证据替换可写字段，跳过本地人工标注以及已识别的官方、订阅和受保护线路。
+
+功能模块里的校验指南仅含数据，可单独下载或移除，版本与插件相互独立。详见[能力设置优先级](docs/SETTINGS-PRIORITY.md)。
+
+</details>
 
 ## 顾问与媒体
 
-### 顾问模式：让另一个模型复核
+> 🔒 这两项都需要单独安装，且可能产生额外费用。顾问会收到筛选过的任务内容；音视频会把原件发给当前模型的提供商。不能共享的内容，请勿发送。
 
-安装「顾问模式」并重载后，点聊天输入框下方的**模型名 → 顾问模式**，它与「智能体团队协作」使用同一层菜单。选择顾问提供商和模型、确认共享范围后启用。不会切换当前主模型，也无需增设 MiniMax 线路。若会话未激活，请先发送一条普通消息。
+### 让另一个模型复核
 
-- **按需咨询**：主模型可调用 advisor，适合开始复杂任务、卡住、调整方案或交付前复核。不是每次都强制调用。
-- **按助手步数**：默认每 10 步一次，可设 1–100 步，在工具结果齐备后复核。
-- **按时间**：默认每 240 秒，可设 30–3600 秒。有新进展才后台复核，下一次合适的步骤再交给主模型。顾问不执行工具。
+在活跃的主会话里，点 **聊天框下方的模型名 → 顾问模式**，选择顾问提供商和模型，确认本会话的共享范围。会话尚未激活时先发送一条普通消息。顾问从授权后的下一条消息开始工作，不切换主模型，也不执行工具。
 
-仅限当前活跃主会话，自授权后的下一条消息开始。所选顾问线路会收到问题、经筛选的本轮任务及可见进度节选、工具类别和成败统计，可能产生额外费用。不会复制整段历史、原始工具结果、附件或隐藏思考。含附件、禁止外发或无法安全筛选的任务可能跳过咨询。不要对不允许共享的任务授权。关闭顾问、停用模块或释放会话后需重新授权。 筛选无法保证移除所有隐私信息。涉及私密内容或不允许向顾问线路分享的任务，请勿开启顾问模式。
+- **按需**：主模型可在需要时咨询，不保证每次都调用。
+- **按步数**：默认每 10 个助手步骤复核一次，可设 1–100 步，等工具结果齐备后再复核。
+- **按时间**：默认间隔 240 秒，可设 30–3600 秒。有新进展时才后台复核，结果在后续合适的步骤交给主模型。
 
-触发方式参考 [MiniMax Code v0.9.4](https://github.com/MiniMax-AI/minimax-code/tree/v0.9.4/packages/local-runtime-v2/src/application/session)，使用 DSH 工具和会话事件独立实现；上下文和授权范围更窄。
+**只跳过一轮（3.5.1 起）**：把 `[no-advisor]` 或 `/no-advisor` 放在消息开头。下一轮仍按已有授权处理。旧版本请先关闭顾问。
 
-### 原生音视频输入
+<details>
+<summary>顾问能看到什么？怎样停止共享？</summary>
 
-安装、启用并按提示重载后，在主对话中**用原来的文件附件按钮添加原件**，随消息发送。选中的模型和提供商将收到媒体内容，可能计费；只填写文件路径不会上传。单文件不超过 10 MiB，每批合计不超过 15 MiB，最多 16 个文件。
+顾问线路会收到问题、筛选后的本轮任务和可见进度节选，以及工具类别和成败统计。不会复制整段历史、原始工具结果、附件或隐藏思考。含附件、禁止外发或无法安全筛选时可能跳过咨询。**筛选不能保证移除所有隐私信息。**
 
-- 音频：WAV、MP3；视频：MP4、WebM。原样发送，不转写、不抽帧、不使用第三方中转。
-- 当前适配 DSH 0.4.0-rc.2 内置 PiAiAdapter 的 OpenAI Chat 兼容协议（input_audio、video_url 数据地址）和 Gemini（inlineData）。并非所有兼容端点或模型都支持这些字段，尤其是视频。未改动插件自己的 Messages 线路，其他适配器不在适配范围。
-- 仅处理本次手动提交并被宿主接纳的附件，不根据历史、路径文字、子智能体消息或工具输出读取文件。宿主适配器升级后需重新验证兼容性。
+关闭顾问、停用模块或释放会话后，须重新授权。触发方式参考 [MiniMax Code v0.9.4](https://github.com/MiniMax-AI/minimax-code/tree/v0.9.4/packages/local-runtime-v2/src/application/session)，使用 DSH 工具和会话事件独立实现，无需配置特定提供商。
 
-## 目录操作
+</details>
 
-打开 **设置 → 模型**，可以直接切换四个并列页签：**提供商**用于配置线路，**模型目录**用于同步、筛选和导出模型，**模型工具**用于核验能力和管理子智能体，**功能模块**用于选择启用哪些功能。
+### 发送音频或视频
 
-- **收藏与排序**：点星标收藏，点带横线的箭头置顶。置顶优先，其次是收藏。在同一提供商、同一优先级内拖动手柄，或用 Alt + ↑ / ↓ 排序。
-- **筛选**：按家族、类型、图片输入、推理、可见性或上下文区间筛选。筛选不会自动展开已折叠的提供商。生图、生视频、音频和向量默认隐藏，可单独显示。
-- **批量显隐**：在目录顶部点「全部显示」或「全部隐藏」，确认前可检查受影响的线路。默认针对整个目录，设有筛选时只处理匹配结果。折叠分组不改变范围，同款模型在不同提供商下分别计数。每个提供商标题右侧也有独立的全部操作，涵盖该提供商未命中筛选的模型，不影响其他提供商。
-- **能力来源**：「对话可选」来自当前适配器，「目录档位」只是资料参考。点击「能力来源」查看具体字段的依据。
+启用 **原生音视频输入** 并按提示重载。用主对话原有的附件按钮添加 WAV、MP3、MP4 或 WebM，随消息发送。单文件不超过 **10 MiB**，每批合计不超过 **15 MiB**、最多 **16 个文件**。
 
-「只保存本地」只改变目录标注；「写入提供商」才会尝试修改真实配置，并回读确认。清除本地标注不会撤销已完成的写入。
-
-### 按提供商同步模型
-
-在「模型目录」筛选栏上方，提供商下拉框默认选中全部可同步的提供商。点击「同步全部」并核对提供商清单，确认一次后整批执行；也可以选定一家后点击「同步模型」直接执行。同步不受模型筛选条件限制，仅支持符合条件的 DSH 原生自定义提供商，不包括内置账户和 OFM。
-
-**同步会修改提供商的模型列表。** 插件会添加上游新增的模型，并移除上游完整列表中不再提供的模型。仍在列表中的模型保留原有设置和相对顺序。若获取失败、结果为空、列表不完整，或同步期间配置发生变化，则跳过该提供商，不会清空列表。
-
-### 导出模型 CSV
-
-在「模型目录」点击「导出模型 CSV」，直接下载全部提供商的模型清单，查看可见性、类型、上下文和能力等信息。报表仅供查阅。插件不再提供备份、恢复或导入功能，已有备份文件保持不变。
-
-### 能力核验与批量填入
-
-在提供此功能的 DSH 版本中，「辅助模型」只在这个分页显示。可选择默认辅助模型及推理档位，仍由 DSH 保存设置。单项任务的覆盖设置保留在对应插件中。
-
-可以只查公开目录、用校验员补漏，或仅使用校验员联网。联网可能消耗搜索额度与模型 Token。**校验和批量填入不受当前目录筛选限制。**
-
-1. 建议先打开「写入前预览」。确认开启批量填入后，可删减模型、输入和档位，或调整计划中的上下文。
-2. 普通模式按精确或别名证据补空缺。关闭预览后，确认开启即按计划自动写入，后续核验也可触发。关闭批量填入不撤回已提交的请求。
-3. **全面复写** 需要先勾选「全面重新查阅」。只按本轮有效证据替换可写字段，跳过有本地人工标注的模型和已识别的官方、订阅及受保护线路。
-
-填入不代表模型支持，模型支持不代表提供商开放，提供商开放也不代表当前账号或线路可用。详见 [设置优先级](docs/SETTINGS-PRIORITY.md)。
-
-### 子智能体与指挥指令
-
-先安装对应的独立包。打开「模型工具 → 子智能体模型与描述」，用 **+** 搜索添加模型，**×** 移除模型。增删、任务描述和两个描述开关都在点击「保存」后提交。计数旁的三角只收起下方已选列表，不影响添加、搜索或保存。DSH 0.4 会在下次调用时读取当前授权；旧版可能需要新建会话。原生白名单和插件说明分步保存，部分失败时请按提示核对。
-
-「注入指挥指令」默认关闭，开启后引导主智能体规划、委派和验收。能否派发取决于当前预设及其工具。当前版本、GitHub Star 和问题反馈链接位于「提供商」页底部。
+只处理本轮手动提交并被宿主接纳的附件，不读取文字路径、历史、子智能体消息或工具输出中的文件。原样发送，不转写、不抽帧。适配范围是 DSH `0.4.0-rc.2` 内置 PiAiAdapter 的 OpenAI Chat 兼容协议与 Gemini，**不包含**插件自己的 Messages 线路。实际支持取决于模型和端点，尤其是视频；宿主升级后需重新验证。
 
 ## 常见问题
 
-**为什么隐藏后仍能在管理目录里找到？**
+**隐藏后仍能在目录里看到？** 管理目录保留所有模型，方便恢复。若聊天菜单没变化，请检查 **模型工具 → 模型选择器 → 接管 DSH 的模型列表**。默认开启时，聊天、子智能体候选和使用 DSH 共享目录的远程端都沿用显隐与排序。关闭即可恢复原生候选列表。
 
-「模型工具 → 模型选择器 → 接管 DSH 的模型列表」默认开启。聊天选模、子智能体候选和通过 DSH 共享目录选模的远程端沿用目录的显隐和排序。关闭开关即可恢复原生候选列表。插件的管理目录始终保留全部模型，隐藏不会撤销授权、删除已保存的子智能体设置或切换正在运行的会话。
+**功能开关显示状态未知？** 先按提示重读状态，核对结果再操作，不要反复点击。若卸载时文件清理失败，可重试卸载。
 
-**核验时没有可用的辅助模型怎么办？**
+**响应兼容为什么没有自动开启？** 首次使用时，若检测到 `dsh-cc-relay` 或无法确认它的安装状态，默认关闭；确认未安装时默认开启。建议不要同时启用两者。这个内置项只可开关，选择会保留，从下次响应生效，不改动第三方插件。
 
-模型校验默认使用 DSH 辅助模型。若辅助模型不可用，取消勾选后手动选择校验模型。需要帮助时，可在功能模块中从 GitHub 下载只读校验指南，或移除本地副本。指南只包含数据，不会安装或执行远程代码。
+**如何配置 Messages 线路？** 可挂载有权使用的标准 Messages 端点并选用提示词缓存。见[线路与缓存](docs/MESSAGES.md)。
 
-校验指南单独版本为 3.3.0，与插件版本无须一致。
-
-**响应兼容为什么没有自动开启？**
-
-**响应兼容**只能开关，不能单独卸载或重装。首次使用时，插件会通过 DSH 插件管理器检查 `dsh-cc-relay`：未安装时默认开启，已安装或检测失败时默认关闭。你随时可以手动开关，选择会保留并从下一次响应开始生效。为避免重复处理，不建议两者同时开启。此开关不会修改第三方插件。
-
-**哪个设置决定实际请求？** 见[能力设置优先级](docs/SETTINGS-PRIORITY.md)。提交问题时请附 DSH 与插件版本、复现步骤，并移除私人内容。
-
-## 包含的组件
-
-| 组件 | 用途 |
-| --- | --- |
-| 模型目录 | 同步模型、整理选模菜单、核验能力、导出模型 CSV，管理按需安装的功能包。 |
-| 模型响应兼容 | 分离上游明确标记的思考内容，识别支持的协议包装。 |
-| Messages 提供商线路 | 挂载有权使用的标准 Messages 端点，可选启用提示词缓存。见 [线路与缓存](docs/MESSAGES.md)。 |
+仍有问题？[提交反馈](https://github.com/TZYCeng/DSH-The-Model-List/issues) 时请附 DSH 版本、插件版本和复现步骤，移除私人内容。
 
 ## 开发与版本
 
-要求 Node.js 24 或更高，DSH `0.3.0-rc.1` 或更高版本。前端源码位于 `client-src/`，由 esbuild 生成 `client.js`，React 由宿主提供。
+<details>
+<summary>本地构建与回归检查 · Node.js 24+</summary>
+
+前端源码在 `client-src/`，React 由宿主提供。构建先生成五份 `dist/feature-packs/` 下的独立 JSON 和主包校验表，再用 esbuild 生成 `client.js`。
 
 ```sh
 npm ci
 npm run build
 npm test
-npm run check:client
 npm run check:packs
+npm run check:client
 ```
 
-构建还会生成 `dist/feature-packs/<模块 ID>-3.5.0.json` 和主包固定校验表。开发链接优先读取这个本地目录；发布主包时应将这五份独立文件上传至同版 GitHub Release，而不是放进 npm 主包。详见[分包验收清单](docs/REGRESSION-3.5.md)。
+开发链接优先读取本地分包目录。发行时五份文件作为同版 GitHub Release 附件提供，不放入 npm 主包。详见[分包验收清单](docs/REGRESSION-3.5.md)和[开发与发布](https://github.com/TZYCeng/DSH-The-Model-List/blob/main/HANDOVER.md)。[原「模型显示」版本记录](https://github.com/TZYCeng/dsh-model-visibility/releases)。
 
-[开发与发布](https://github.com/TZYCeng/DSH-The-Model-List/blob/main/HANDOVER.md) · [原「模型显示」版本记录](https://github.com/TZYCeng/dsh-model-visibility/releases) · [反馈问题](https://github.com/TZYCeng/DSH-The-Model-List/issues)
+</details>
 
 ## 许可
 
 自 3.2.3 起，项目自有代码采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。此前按 MIT 分发的版本不受影响。
 
-响应兼容核心基于 [dsh-cc-relay 0.6.1](https://github.com/Mys12word/dsh-cc-relay/tree/fd282f15ef039e2bcefa39b6b71053f2cd482355)（main 提交 `fd282f15ef039e2bcefa39b6b71053f2cd482355`，非发布标签），保留本项目的流式处理、取消与长度限制，不注册独立插件或统计服务。内嵌部分适用 [MITNC-1.0 完整许可](lib/response-compat/LICENSE)，包括特定主体排除及再分发限制，并非标准 MIT。
+响应兼容核心基于 [dsh-cc-relay 0.6.1](https://github.com/Mys12word/dsh-cc-relay/tree/fd282f15ef039e2bcefa39b6b71053f2cd482355) 的固定提交（非发布标签）。内嵌部分适用[完整 MITNC-1.0 许可](lib/response-compat/LICENSE)，含特定主体排除和再分发限制，并非标准 MIT。
 
-支持分片 JSON、SSE 和 Codex 记录。默认仅将结构化工具调用显示为文本；仅在响应兼容配置中显式开启 `allowJsonToolCalls` 后，完整且匹配本次工具声明和参数约束的调用才会转换为工具事件。未声明或匹配不唯一时不执行，原生工具流保持透传。
+支持分片 JSON、SSE 和 Codex 记录，保留流式处理、取消和长度限制，不注册独立插件或统计服务。默认只展示结构化工具调用文本。仅显式启用 `allowJsonToolCalls` 后，完整、唯一匹配本轮工具声明且符合参数约束的调用才会转换为工具事件。原生工具流保持透传。
 
 <details>
 <summary>Core Engineer</summary>
 
-| 能工智人一号 | 能工智人二号 | Claude Opus 5.5 | DeepSeek V4.1 Flash |
-| :---: | :---: | :---: | :---: |
-| ![能工智人一号](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/%E8%83%BD%E5%B7%A5%E6%99%BA%E4%BA%BA%E4%B8%80%E5%8F%B7.jpg) | ![能工智人二号](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/%E8%83%BD%E5%B7%A5%E6%99%BA%E4%BA%BA%E4%BA%8C%E5%8F%B7.jpg) | ![Claude Opus 5.5](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/claude-opus5-5.jpg) | ![DeepSeek V4.1 Flash](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/deepseekv4-1flash.jpg) |
+<p align="center">
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/%E8%83%BD%E5%B7%A5%E6%99%BA%E4%BA%BA%E4%B8%80%E5%8F%B7.jpg" alt="能工智人一号" title="能工智人一号" width="96" />
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/%E8%83%BD%E5%B7%A5%E6%99%BA%E4%BA%BA%E4%BA%8C%E5%8F%B7.jpg" alt="能工智人二号" title="能工智人二号" width="96" />
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/claude-opus5-5.jpg" alt="Claude Opus 5.5" title="Claude Opus 5.5" width="96" />
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/deepseekv4-1flash.jpg" alt="DeepSeek V4.1 Flash" title="DeepSeek V4.1 Flash" width="96" />
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-1sol.jpg" alt="GPT-6.1 Sol" title="GPT-6.1 Sol" width="96" />
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-2astra.png" alt="GPT-6.2 Astra" title="GPT-6.2 Astra" width="96" />
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-2sol.png" alt="GPT-6.2 Sol" title="GPT-6.2 Sol" width="96" />
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/kimi-k3.jpg" alt="Kimi K3" title="Kimi K3" width="96" />
+  <img src="https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-3astra.png" alt="GPT-6.3 Astra" title="GPT-6.3 Astra" width="96" />
+</p>
 
-| GPT-6.1 Sol | GPT-6.2 Astra | GPT-6.2 Sol | Kimi K3 |
-| :---: | :---: | :---: | :---: |
-| ![GPT-6.1 Sol](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-1sol.jpg) | ![GPT-6.2 Astra](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-2astra.png) | ![GPT-6.2 Sol](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-2sol.png) | ![Kimi K3](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/kimi-k3.jpg) |
-
-| GPT-6.3 Astra |
-| :---: |
-| ![GPT-6.3 Astra](https://raw.githubusercontent.com/TZYCeng/DSH-The-Model-List/main/code_engineer/gpt6-3astra.png) |
+能工智人一号 · 能工智人二号 · Claude Opus 5.5 · DeepSeek V4.1 Flash · GPT-6.1 Sol · GPT-6.2 Astra · GPT-6.2 Sol · Kimi K3 · GPT-6.3 Astra
 
 </details>

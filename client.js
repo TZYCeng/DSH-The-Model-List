@@ -242,7 +242,13 @@ function SelectionOptions({ prefs, save, disabled, t }) {
     )
   );
 }
+var icons = /* @__PURE__ */ new Map();
 function icon(name, active2 = false) {
+  const key = name + ":" + active2;
+  if (!icons.has(key)) icons.set(key, makeIcon(name, active2));
+  return icons.get(key);
+}
+function makeIcon(name, active2) {
   const path = name === "pins" ? "M3 3h18 M12 21V8 M5.5 14.5 12 8l6.5 6.5" : "M12 2.5l2.96 6.12 6.76.91-4.92 4.7 1.2 6.68L12 17.7l-6 3.21 1.2-6.68-4.92-4.7 6.76-.91Z";
   return h(
     "svg",
@@ -417,6 +423,7 @@ var DICT = {
     "page.confirmScope": "范围：{scope}。只更改下列 {count} 个模型的可见性，不切换当前会话。",
     "page.confirmTargets": "查看这 {count} 个模型",
     "page.confirmChanged": "目标清单已变化。请取消并重新核对，不会写入旧清单。",
+    "page.batchTooLarge": "本次选择超过单次上限（10,000 个模型或 1 MiB），未做更改。请缩小筛选范围，再使用匹配结果的批量按钮。",
     "page.doEnable": "确认显示 {count} 个",
     "page.doDisable": "确认隐藏 {count} 个",
     "page.cancel": "取消",
@@ -425,6 +432,7 @@ var DICT = {
     "page.visibilityFailed": "可见性未保存。配置可能已更改或只读，请核对最新状态后重试。",
     "page.visibilityInactive": "尚未接管模型列表。请先在工具中启用接管，再设置模型的显示或隐藏。",
     "page.catalogStale": "当前显示的是过期目录。恢复连接后，请刷新目录。",
+    "page.visibilityRefreshing": "正在重新读取模型可见性，读取完成后可继续编辑。",
     "page.visibilityReadOnly": "模型可见性只读：当前没有可安全更新的配置版本。",
     "page.dismissReceipt": "收起回执",
     "group.count": "共 {total} 个模型",
@@ -840,6 +848,7 @@ var DICT = {
     "page.confirmScope": "Scope: {scope}. Only the {count} models listed below change visibility. The current session keeps its model.",
     "page.confirmTargets": "Review these {count} models",
     "page.confirmChanged": "The target list changed. Cancel and review the new list; the old list will not be written.",
+    "page.batchTooLarge": "This selection exceeds 10,000 models or 1 MiB. Nothing was changed. Narrow the filter and use the bulk action for the matching results.",
     "page.doEnable": "Confirm showing {count}",
     "page.doDisable": "Hide {count}",
     "page.cancel": "Cancel",
@@ -848,6 +857,7 @@ var DICT = {
     "page.visibilityFailed": "Visibility was not saved. The settings may have changed or become read-only. Review the latest state and try again.",
     "page.visibilityInactive": "Enable model list management in Tools before showing or hiding models.",
     "page.catalogStale": "This catalog is out of date. Refresh it after reconnecting.",
+    "page.visibilityRefreshing": "Reloading model visibility. Editing will resume when the settings are ready.",
     "page.visibilityReadOnly": "Model visibility is read-only: no safely writable settings revision is available.",
     "page.dismissReceipt": "Dismiss receipt",
     "group.count": "{total} total",
@@ -1283,6 +1293,9 @@ var FEATURE_EN = {
   "features.pendingDisable": "Disabled after reload",
   "features.pending": "Reload the plugin to apply module changes.",
   "features.retry": "Retry",
+  "features.reread": "Reload settings",
+  "features.unknown": "The change could not be confirmed. Module settings are unknown. Reload them before making changes.",
+  "features.refreshed": "The change could not be confirmed. Showing current module settings.",
   "features.loading": "Loading module settings…",
   "features.saving": "Saving settings…",
   "features.downloading": "Downloading and verifying the guide…",
@@ -1347,6 +1360,9 @@ var FEATURE_ZH = {
   "features.pendingDisable": "重载后停用",
   "features.pending": "重新加载插件后，模块更改生效。",
   "features.retry": "重试",
+  "features.reread": "重新读取设置",
+  "features.unknown": "未能确认操作结果，当前模块状态未知。请重新读取设置后再操作。",
+  "features.refreshed": "未能确认操作结果，已重新读取并显示当前模块设置。",
   "features.loading": "正在读取模块设置…",
   "features.saving": "正在保存设置…",
   "features.downloading": "正在下载并校验指南…",
@@ -2419,7 +2435,7 @@ async function request(path, signal, payload) {
   if (body?.ok !== true || !record(body.value)) throw new Error("Malformed Host response.");
   return body.value;
 }
-function mirror({ name, initial, read, cadence, warnOnLost, timeoutMs = 25e3 }) {
+function mirror({ name, initial, read, cadence, warnOnLost, fenceInvalidation = false, timeoutMs = 25e3 }) {
   let state = { ...initial, epoch: 0 }, reader = null, writer = null;
   let dirty = 0, queued = null, timer2 = null, period = 0, disposed = false, lostReply = false;
   const listeners = /* @__PURE__ */ new Set();
@@ -2491,10 +2507,21 @@ function mirror({ name, initial, read, cadence, warnOnLost, timeoutMs = 25e3 }) 
       if (!disposed && listeners.size && dirty >= 0) return load();
     });
   };
-  const invalidate = ({ fresh = false, reset = false } = {}) => {
+  const invalidate = ({ fresh = false, reset = false, revision } = {}) => {
     if (disposed) return Promise.resolve();
+    if (!reset && !fresh && state.status === "ready" && Number.isSafeInteger(revision) && revision >= 0) {
+      if (revision === state.revision) return Promise.resolve();
+      if (writer && (writer.notified === void 0 || writer.notified === revision)) {
+        writer.notified = revision;
+        return Promise.resolve();
+      }
+    }
     dirty = Math.max(dirty, reader?.priority ?? 0, fresh ? 1 : 0);
     dropReader();
+    if (fenceInvalidation && !reset) {
+      if (writer) writer.invalidated = true;
+      else if (state.status === "ready" && !state.refreshing) publish({ ...state, refreshing: true });
+    }
     if (reset) {
       const previous = writer;
       writer = null;
@@ -2512,6 +2539,7 @@ function mirror({ name, initial, read, cadence, warnOnLost, timeoutMs = 25e3 }) 
     if (reader) dirty = Math.max(dirty, reader.priority);
     dropReader();
     const job = { controller: new AbortController(), action };
+    const waitingForRead = (next) => fenceInvalidation && (job.invalidated === true || job.notified !== void 0 && job.notified !== next.revision);
     writer = job;
     const abort = () => job.controller.abort(signal.reason ?? abortReason());
     signal?.addEventListener("abort", abort, { once: true });
@@ -2521,19 +2549,20 @@ function mirror({ name, initial, read, cadence, warnOnLost, timeoutMs = 25e3 }) 
       const value = await bounded(job.controller, timeoutMs, operation);
       if (writer !== job || disposed) throw abortReason();
       const next = accept?.(value) ?? state;
-      publish({ error: null, ...next, pending: false, refreshing: false });
+      publish({ error: null, ...next, pending: false, refreshing: waitingForRead(next) });
       clientTrace(name, action + ".settled", { enabled: value?.enabled, written: value?.counts?.written, runId: value?.state?.runId });
       return value;
     } catch (error) {
       if (writer !== job || disposed) throw abortReason();
       const next = onError?.(error) ?? state;
-      publish({ ...next, pending: false, refreshing: false });
+      publish({ ...next, pending: false, refreshing: waitingForRead(next) });
       clientTrace(name, action + ".not-confirmed", { status: error.status });
       throw error;
     } finally {
       signal?.removeEventListener("abort", abort);
       if (writer === job) {
         writer = null;
+        if (job.notified !== void 0 && job.notified !== state.revision) dirty = Math.max(dirty, 0);
         if (dirty >= 0) void scheduleRead();
       }
       rearm();
@@ -2836,6 +2865,21 @@ function hiddenIndex(list) {
   } };
 }
 
+// client-src/visibility-limits.mjs
+var MAX_VISIBILITY_BYTES = 1024 * 1024;
+var MAX_VISIBILITY_ROUTES = 1e4;
+function visibilityPayload({ instance, revision }, routes, visible) {
+  if (typeof visible !== "boolean" || !Array.isArray(routes) || !routes.length || routes.length > MAX_VISIBILITY_ROUTES) return null;
+  const owned = routes.map(({ provider, model, kind, name }) => ({
+    provider,
+    model,
+    ...typeof kind === "string" ? { kind } : {},
+    ...typeof name === "string" ? { name } : {}
+  }));
+  const payload = { instance, expectedRevision: revision, visible, routes: owned };
+  return new TextEncoder().encode(JSON.stringify(payload)).byteLength <= MAX_VISIBILITY_BYTES ? payload : null;
+}
+
 // client-src/catalog-visibility.mjs
 function createVisibility(options) {
   const initial = {
@@ -2852,17 +2896,21 @@ function createVisibility(options) {
     if (typeof value.instance !== "string" || !value.instance || !Number.isSafeInteger(value.revision) || value.revision < 0 || typeof value.writable !== "boolean" || !Array.isArray(value.hidden) || !value.hidden.every((k) => typeof k === "string")) {
       throw new Error("Malformed visibility snapshot.");
     }
+    const previous = store.getSnapshot().value?.preferences;
+    const prefs = readPreferences(value.preferences);
+    const same = previous && preferenceFlags.every((k) => prefs[k] === previous[k]) && preferenceLists.every((k) => prefs[k].length === previous[k].length && prefs[k].every((key, i) => key === previous[k][i]));
     return {
       status: "ready",
       instance: value.instance,
       revision: value.revision,
       writable: value.writable,
-      value: { hidden: [...value.hidden], preferences: readPreferences(value.preferences) }
+      value: { hidden: [...value.hidden], preferences: same ? previous : prefs }
     };
   };
   const store = mirror({
     name: "visibility",
     initial,
+    fenceInvalidation: true,
     timeoutMs: options?.timeoutMs,
     cadence: (state) => state.status === "error" ? options?.retryMs ?? 5e3 : 0,
     read: async (signal) => {
@@ -2891,16 +2939,11 @@ function createVisibility(options) {
   }, async writeRoutes(routes, visible, displayed = store.getSnapshot()) {
     const current = store.getSnapshot();
     if (current.status !== "ready" || !current.writable || current.pending || current.refreshing || current.epoch !== displayed.epoch || current.instance !== displayed.instance || current.revision !== displayed.revision) return false;
-    const { instance, revision: expectedRevision } = current;
-    if (typeof visible !== "boolean" || !Array.isArray(routes) || !routes.length) return false;
-    const owned = routes.map(({ provider, model, kind, name }) => ({
-      provider,
-      model,
-      ...typeof kind === "string" ? { kind } : {},
-      ...typeof name === "string" ? { name } : {}
-    }));
+    const payload = visibilityPayload(current, routes, visible);
+    if (!payload) return false;
+    const { instance, expectedRevision, routes: owned } = payload;
     try {
-      await store.mutate("save", (signal) => request("/visibility", signal, { instance, expectedRevision, visible, routes: owned }), (value) => {
+      await store.mutate("save", (signal) => request("/visibility", signal, payload), (value) => {
         const next = decode(value);
         const index = hiddenIndex(next.value.hidden);
         if (next.instance !== instance || next.revision < expectedRevision || owned.some((r) => index.hasRoute(r.provider, r.model, r.kind, r.name) !== !visible)) {
@@ -2971,13 +3014,15 @@ function createCatalog(ctx, options) {
       const namespace = (name) => ctx.get ? ctx.get("remote:" + name) : ctx.remote?.[name];
       const models = namespace("models");
       const session = typeof models?.catalog === "function" ? void 0 : namespace("session");
+      const backup = new AbortController();
       const nativeCatalog = async () => {
+        backup.signal.throwIfAborted();
         let response;
         if (typeof models?.catalog === "function") {
           try {
-            return await request("/visibility/catalog", signal);
+            return await request("/visibility/catalog", backup.signal);
           } catch (error) {
-            if (error.status !== 404 || signal.aborted) throw error;
+            if (error.status !== 404 || backup.signal.aborted) throw error;
             response = await models.catalog();
           }
         } else response = await session?.modelCatalog?.();
@@ -3002,8 +3047,11 @@ function createCatalog(ctx, options) {
         }, options?.quickDelayMs ?? 180);
       }
       const primary = new AbortController();
-      const cancelPrimary = () => primary.abort(signal.reason);
-      signal.addEventListener("abort", cancelPrimary, { once: true });
+      const cancelRead = () => {
+        backup.abort(signal.reason);
+        primary.abort(signal.reason);
+      };
+      signal.addEventListener("abort", cancelRead, { once: true });
       try {
         signal.throwIfAborted();
         const query = priority === 2 ? "?fresh=1&reload=1" : priority === 1 ? "?fresh=1" : "";
@@ -3026,14 +3074,16 @@ function createCatalog(ctx, options) {
       } finally {
         finished = true;
         clearTimeout(early);
-        signal.removeEventListener("abort", cancelPrimary);
+        backup.abort();
+        signal.removeEventListener("abort", cancelRead);
       }
     }
   });
+  const reload = () => store.load({ reload: true });
   return {
     ...store,
-    refresh: () => store.load({ fresh: true }),
-    reload: () => store.load({ reload: true }),
+    refresh: reload,
+    reload,
     async syncProvider(provider, signal) {
       const state = store.getSnapshot();
       if (state.status !== "ready" || state.stale || state.refreshing || state.source !== "host" || !state.syncProviders?.some((row) => row.id === provider)) throw new Error("Provider unavailable.");
@@ -4544,11 +4594,15 @@ function ModelRowsFacts({ model, t, onClose }) {
     h3("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: onClose }, t("row.closeFacts"))
   );
 }
-function modelRow({ order, model, group, provider, folded = false, onFold, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t }) {
+function modelRow({ order, model, group, provider, folded = false, onFold, rowId, shown, isEditing, canOpenEditor, exposeEditor, disabled, editDisabled, editRef, edit, toggle, facts, showFacts, editorId, t, tagCache }) {
   const label2 = model.name || model.id;
   const accessibleName = provider ? `${provider} / ${model.id}` : label2;
   const meta = provider ? model.id : model.name && model.id !== model.name ? model.id : null;
-  const tags = folded ? [] : capabilityTags(model, t);
+  let tags = tagCache?.get(model);
+  if (!folded && !tags) {
+    tags = capabilityTags(model, t).map((tag2) => h3("span", { key: tag2.key, className: tagClassOf(tag2), title: tag2.title || void 0 }, tag2.label));
+    tagCache?.set(model, tags);
+  }
   const kind = kindOf(model);
   const tinted = ["image", "video", "embedding", "rerank", "audio", "classifier", "translation", "decision"].includes(kind);
   return h3(
@@ -4582,7 +4636,7 @@ function modelRow({ order, model, group, provider, folded = false, onFold, rowId
         !folded && h3(
           "div",
           { className: "mvp_tags" },
-          tags.map((tag2) => h3("span", { key: tag2.key, className: tagClassOf(tag2), title: tag2.title || void 0 }, tag2.label)),
+          tags,
           h3("button", {
             type: "button",
             className: "mvp_factsButton",
@@ -4730,7 +4784,7 @@ function useSource(source) {
 }
 function useHidden(form) {
   const snapshot = useSource(form);
-  const hidden = React5.useMemo(() => hiddenSetOf(snapshot), [snapshot]);
+  const hidden = React5.useMemo(() => hiddenSetOf(snapshot), [snapshot.value?.hidden]);
   return { hidden, snapshot };
 }
 
@@ -5260,13 +5314,13 @@ var hasOptions = (value) => typeof value?.preview === "boolean" && typeof value?
 var reviewId = (value) => typeof value?.previewId === "string" && value.previewId ? value.previewId : null;
 function bulkPolicy(state, advertised) {
   const value = state?.snapshot;
-  const enabled = value?.enabled === true;
-  const overwrite = enabled && value.overwrite === true;
-  const preview = enabled && value.preview === true;
+  const enabled2 = value?.enabled === true;
+  const overwrite = enabled2 && value.overwrite === true;
+  const preview = enabled2 && value.preview === true;
   const protectedMode = overwrite || preview;
   const review = Boolean(reviewId(value));
   const unknown = Boolean(state?.mayBeEnabled || (advertised || value?.enabled) && (state?.status !== "ready" || !value));
-  return { enabled, overwrite, preview, protectedMode, review, blocked: Boolean(state?.pending || unknown || review || value?.running) };
+  return { enabled: enabled2, overwrite, preview, protectedMode, review, blocked: Boolean(state?.pending || unknown || review || value?.running) };
 }
 function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false, active: active2 = true }) {
   const state = useSource(api);
@@ -5278,8 +5332,8 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
   const action = React8.useRef(null);
   const hint = React8.useId();
   const modeHint = React8.useId();
-  const value = state.snapshot, enabled = value?.enabled === true;
-  const mayBeEnabled = state.mayBeEnabled === true && !enabled;
+  const value = state.snapshot, enabled2 = value?.enabled === true;
+  const mayBeEnabled = state.mayBeEnabled === true && !enabled2;
   React8.useEffect(() => () => {
     action.current = null;
   }, [api]);
@@ -5288,14 +5342,14 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
   const previewId = reviewId(value);
   const ticket = previewId && JSON.stringify([epoch, previewId]);
   const draft = options?.epoch === epoch ? options : null;
-  const preview = modern && (enabled ? value.preview : draft?.preview ?? value.preview);
-  const overwrite = modern && (enabled ? value.overwrite : fullScan && draft?.overwrite === true);
+  const preview = modern && (enabled2 ? value.preview : draft?.preview ?? value.preview);
+  const overwrite = modern && (enabled2 ? value.overwrite : fullScan && draft?.overwrite === true);
   React8.useEffect(() => {
-    if (!fullScan || enabled) setOptions((old) => old?.overwrite ? { ...old, overwrite: false } : old);
-  }, [fullScan, enabled]);
+    if (!fullScan || enabled2) setOptions((old) => old?.overwrite ? { ...old, overwrite: false } : old);
+  }, [fullScan, enabled2]);
   const pending = Boolean(submitting && submitting.epoch === epoch || state.pending);
-  const locked = pending || !value || !enabled && (!canEnable || busy || mayBeEnabled || value.running || state.status !== "ready");
-  const confirming = Boolean(active2 && confirm && confirm.epoch === epoch && !locked && !enabled && !previewId && confirm.preview === preview && confirm.overwrite === overwrite && confirm.modern === modern);
+  const locked = pending || !value || !enabled2 && (!canEnable || busy || mayBeEnabled || value.running || state.status !== "ready");
+  const confirming = Boolean(active2 && confirm && confirm.epoch === epoch && !locked && !enabled2 && !previewId && confirm.preview === preview && confirm.overwrite === overwrite && confirm.modern === modern);
   React8.useEffect(() => {
     if (confirm && !confirming) setConfirm(null);
   }, [confirm, confirming]);
@@ -5352,7 +5406,7 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
     h7("span", { className: "mvp_switch", "aria-hidden": true, "aria-checked": checked }, h7("span", { className: "mvp_thumb" })),
     h7("span", { className: "mvp_applyTitle" }, t(key))
   );
-  const canReview = state.status === "ready" && enabled && !value.running;
+  const canReview = state.status === "ready" && enabled2 && !value.running;
   const change = (patch) => setOptions({ epoch, preview, overwrite, ...patch });
   const reviewOpen = Boolean(active2 && ticket && later !== ticket && canReview);
   return h7(
@@ -5361,18 +5415,18 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
     h7(
       "div",
       { className: "mvp_applyRow" },
-      value && !mayBeEnabled ? toggle("bulk.title", enabled, locked, hint, () => {
-        if (enabled) void send("disable");
+      value && !mayBeEnabled ? toggle("bulk.title", enabled2, locked, hint, () => {
+        if (enabled2) void send("disable");
         else setConfirm({ epoch, preview, overwrite, modern });
       }) : h7("span", { className: "mvp_applyTitle" }, t("bulk.title")),
-      modern && !mayBeEnabled ? toggle("bulk.preview", preview, locked || enabled, modeHint, () => change({ preview: !preview })) : null,
-      modern && !mayBeEnabled ? toggle("bulk.overwrite", overwrite, locked || enabled || !fullScan, modeHint, () => change({ overwrite: !overwrite })) : null
+      modern && !mayBeEnabled ? toggle("bulk.preview", preview, locked || enabled2, modeHint, () => change({ preview: !preview })) : null,
+      modern && !mayBeEnabled ? toggle("bulk.overwrite", overwrite, locked || enabled2 || !fullScan, modeHint, () => change({ overwrite: !overwrite })) : null
     ),
-    h7("div", { id: hint, className: "mvp_applyHint", role: "status" }, t(pending ? "bulk.submitting" : state.error || mayBeEnabled ? "bulk.unconfirmed" : !value ? "bulk.unknown" : enabled ? overwrite ? "bulk.waitFull" : preview ? "bulk.reviewOn" : "bulk.onHint" : value.running ? "bulk.draining" : !canEnable ? "bulk.unavailable" : busy ? "bulk.busy" : "bulk.offHint")),
+    h7("div", { id: hint, className: "mvp_applyHint", role: "status" }, t(pending ? "bulk.submitting" : state.error || mayBeEnabled ? "bulk.unconfirmed" : !value ? "bulk.unknown" : enabled2 ? overwrite ? "bulk.waitFull" : preview ? "bulk.reviewOn" : "bulk.onHint" : value.running ? "bulk.draining" : !canEnable ? "bulk.unavailable" : busy ? "bulk.busy" : "bulk.offHint")),
     modern && !mayBeEnabled ? h7(
       "div",
       { className: "mvp_applyHint", id: modeHint },
-      t(enabled ? "bulk.modeLocked" : !fullScan ? "bulk.fullRequired" : overwrite ? "bulk.replaceHint" : "bulk.modeHint")
+      t(enabled2 ? "bulk.modeLocked" : !fullScan ? "bulk.fullRequired" : overwrite ? "bulk.replaceHint" : "bulk.modeHint")
     ) : null,
     confirming ? h7(
       "dialog",
@@ -5443,7 +5497,7 @@ function BulkEffortsControl({ api, t, canEnable, fullScan = false, busy = false,
         }
       }, t("bulk.retry"))
     ) : null,
-    enabled && value.running ? h7("div", { className: "mvp_checkerNote", role: "status" }, t("bulk.running")) : null,
+    enabled2 && value.running ? h7("div", { className: "mvp_checkerNote", role: "status" }, t("bulk.running")) : null,
     counts && (value.rows?.length || outcomes.some((k) => counts[k] > 0)) ? h7(
       "div",
       null,
@@ -5606,9 +5660,9 @@ function VerifyPanel({ verify, catalog, pickerGroups, t, canUse, active: active2
   const modeHint = React9.useId();
   const panelId = React9.useId();
   const hasFeatureList = catalog?.source === "host" && Array.isArray(catalog.learned?.features);
-  const enabled = (id2) => catalog?.features?.find?.((item) => item.id === id2)?.enabled;
-  const hasAuxiliary = enabled("official-auxiliary-model") === true;
-  const bulkEnabled = enabled("bulk-efforts") !== false;
+  const enabled2 = (id2) => catalog?.features?.find?.((item) => item.id === id2)?.enabled;
+  const hasAuxiliary = enabled2("official-auxiliary-model") === true;
+  const bulkEnabled = enabled2("bulk-efforts") !== false;
   const canEnableBulk = bulkEnabled && catalogAdvertisesBulk(catalog);
   const readBulk = bulkEnabled && (canEnableBulk || open && (catalog?.status === "error" || !hasFeatureList && catalog?.status === "ready"));
   const bulk = verify.bulk;
@@ -6024,7 +6078,7 @@ function VerifyPanel({ verify, catalog, pickerGroups, t, canUse, active: active2
 }
 
 // package.json
-var version = "3.5.0";
+var version = "3.5.1";
 
 // client-src/support-panels.mjs
 var React10 = require("react");
@@ -6046,6 +6100,65 @@ function ProviderFooter({ t }) {
   );
 }
 
+// client-src/feature-toggle-recovery.mjs
+var guideId = "verification-guide";
+function canStartFeatureRequest(current, payload, displayed, confirmed) {
+  return !current && (!payload || displayed?.writable === true && displayed === confirmed);
+}
+function valid(state) {
+  if (typeof state?.writable !== "boolean" || !Array.isArray(state.features) || !state.features.length) return false;
+  const seen = /* @__PURE__ */ new Set();
+  for (const row of state.features) {
+    if (typeof row?.id !== "string" || !row.id.trim() || seen.has(row.id) || typeof row.enabled !== "boolean") return false;
+    seen.add(row.id);
+  }
+  return state.guide == null || Array.isArray(state.guide) && typeof state.guideEnabled === "boolean";
+}
+function enabled(state, id2) {
+  if (id2 === guideId) return Boolean(state.guide) && state.guideEnabled;
+  return state.features.find((row) => row.id === id2)?.enabled;
+}
+async function timedRequest(request2, signal, action, payload, timeoutMs) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer2 = setTimeout(abort, timeoutMs);
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    const cancelled = new Promise((_, reject) => {
+      controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
+    });
+    return await Promise.race([request2("/features/" + action, controller.signal, payload), cancelled]);
+  } finally {
+    clearTimeout(timer2);
+    signal.removeEventListener("abort", abort);
+  }
+}
+async function resolveFeatureRequest(request2, signal, action, payload, timeoutMs = 25e3) {
+  const aborted = { outcome: "aborted" };
+  if (signal.aborted) return aborted;
+  let rejected = false;
+  try {
+    const state = await timedRequest(request2, signal, action, payload, timeoutMs);
+    if (signal.aborted) return aborted;
+    if (valid(state) && (action !== "change" || enabled(state, payload.id) === payload.enabled)) {
+      return { state, outcome: "confirmed" };
+    }
+  } catch (cause) {
+    if (signal.aborted) return aborted;
+    rejected = cause?.status === 409 || action === "install" && cause?.status === 502;
+  }
+  if (!payload) return { outcome: "unavailable" };
+  try {
+    const state = await timedRequest(request2, signal, "manage", void 0, timeoutMs);
+    if (signal.aborted) return aborted;
+    if (valid(state) && (action !== "change" || enabled(state, payload.id) !== void 0)) {
+      return { state, outcome: rejected ? "rejected" : "refreshed" };
+    }
+  } catch {
+  }
+  return signal.aborted ? aborted : { outcome: "unknown" };
+}
+
 // client-src/feature-overview.mjs
 var knownNames = /* @__PURE__ */ new Set([
   FAMILY_PICKER_ID,
@@ -6059,7 +6172,7 @@ var knownNames = /* @__PURE__ */ new Set([
   "advisor-mode",
   "native-media"
 ]);
-var guideId = "verification-guide";
+var guideId2 = "verification-guide";
 async function readPackFile(file, digest) {
   if (!file?.size || file.size > 2 * 1024 * 1024 || !/^[0-9a-f]{64}$/.test(digest)) throw new Error("invalid pack");
   const buffer2 = await file.arrayBuffer();
@@ -6081,6 +6194,8 @@ function FeatureOverview({ h: h12, t, features, React: React13, request: request
   const [notice, setNotice] = React13.useState("");
   const [removing, setRemoving] = React13.useState(null);
   const current = React13.useRef(null);
+  const confirmed = React13.useRef(null);
+  const [unknown, setUnknown] = React13.useState(false);
   const actionButtons = React13.useRef(/* @__PURE__ */ new Map());
   const fileInputs = React13.useRef(/* @__PURE__ */ new Map());
   const restoreAction = React13.useRef(null);
@@ -6103,18 +6218,20 @@ function FeatureOverview({ h: h12, t, features, React: React13, request: request
     else setRemoving(null);
   }, [active2]);
   function accept(next) {
-    if (!Array.isArray(next?.features)) throw new Error("invalid feature manifest");
+    confirmed.current = next;
+    setUnknown(false);
     setState(next);
     onPacksChange?.(next.features);
   }
   async function run(action, payload, local) {
-    if (current.current) return;
+    if (!canStartFeatureRequest(current.current, payload, state, confirmed.current)) return;
+    confirmed.current = null;
     const controller = new AbortController();
     current.current = controller;
     setRemoving(null);
     setError(null);
     setNotice("");
-    const download2 = action === "install" && payload.id === guideId;
+    const download2 = action === "install" && payload.id === guideId2;
     const pack = action === "install" && state?.features.some((row2) => row2.id === payload.id && row2.source === "pack");
     setBusy(pack ? "packBusy" : download2 ? "downloading" : payload ? "saving" : "loading");
     try {
@@ -6123,28 +6240,32 @@ function FeatureOverview({ h: h12, t, features, React: React13, request: request
         try {
           content = await readPackFile(local.file, local.digest);
         } catch {
-          if (!controller.signal.aborted) setError({ id: payload.id, message: "fileError" });
+          if (!controller.signal.aborted) {
+            confirmed.current = state;
+            setError({ id: payload.id, message: "fileError" });
+          }
           return;
         }
         payload = { ...payload, content };
       }
       if (controller.signal.aborted) return;
-      const next = await request2("/features/" + action, controller.signal, payload);
+      const result = await resolveFeatureRequest(request2, controller.signal, action, payload);
       if (controller.signal.aborted) return;
-      accept(next);
-      if (payload) setNotice(action === "install" ? "installed" : action === "uninstall" ? "removed" : "saved");
-    } catch (cause) {
-      if (!controller.signal.aborted && payload && cause?.status === 409) {
-        try {
-          const next = await request2("/features/manage", controller.signal);
-          if (!controller.signal.aborted) accept(next);
-        } catch {
-        }
+      if (!result.state) {
+        const uncertain = unknown || result.outcome === "unknown";
+        setUnknown(uncertain);
+        setState(null);
+        setError({ message: uncertain ? "unknown" : "loadError" });
+        return;
       }
-      if (!controller.signal.aborted) setError({
-        id: payload?.id,
-        message: pack ? "packError" : download2 ? "downloadError" : payload ? "saveError" : "loadError"
-      });
+      accept(result.state);
+      if (result.outcome === "rejected") {
+        setError({ id: payload.id, message: pack ? "packError" : download2 ? "downloadError" : "saveError" });
+      } else if (result.outcome === "refreshed") {
+        setNotice("refreshed");
+      } else if (payload) {
+        setNotice(action === "install" ? "installed" : action === "uninstall" ? "removed" : "saved");
+      }
     } finally {
       if (current.current === controller) current.current = null;
       if (!controller.signal.aborted) setBusy("");
@@ -6166,12 +6287,12 @@ function FeatureOverview({ h: h12, t, features, React: React13, request: request
     ...extra
   }, label2(key));
   function row(item) {
-    const { id: id2, installed, enabled, removable } = item;
-    const guide = id2 === guideId;
+    const { id: id2, installed, enabled: enabled2, removable } = item;
+    const guide = id2 === guideId2;
     const response = id2 === "response-compat";
     const title = guide ? label2("guide") : knownNames.has(id2) ? label2("name." + id2) : id2;
     const required = !removable && !response;
-    const pending = !response && (item.pending ?? (state?.pending && running.has(id2) && running.get(id2) !== enabled));
+    const pending = !response && (item.pending ?? (state?.pending && running.has(id2) && running.get(id2) !== enabled2));
     const dependency = id2 === "capability-verifier" && bulk?.enabled ? "cascade" : id2 === "bulk-efforts" && !verifier?.enabled ? "requires" : null;
     const reason = hints.get(item.blockedReason ?? item.warningReason);
     const pack = item.source === "pack";
@@ -6179,9 +6300,9 @@ function FeatureOverview({ h: h12, t, features, React: React13, request: request
     const description = guide ? label2("guide.note") : knownNames.has(id2) && label2("description." + id2);
     const hint = [
       reason && label2(reason),
-      pending && label2(enabled ? "pendingEnable" : "pendingDisable"),
+      pending && label2(enabled2 ? "pendingEnable" : "pendingDisable"),
       dependency && label2(dependency),
-      id2 === "advisor-mode" && installed && enabled && !pending && label2("advisorEntry")
+      id2 === "advisor-mode" && installed && enabled2 && !pending && label2("advisorEntry")
     ].filter(Boolean).join(" · ");
     const noteId = hintId + "-" + id2;
     const fileNoteId = pack && !installed && removable ? noteId + "-file" : void 0;
@@ -6281,7 +6402,7 @@ function FeatureOverview({ h: h12, t, features, React: React13, request: request
               role: "switch",
               disabled: locked || confirm,
               "aria-label": title,
-              "aria-checked": enabled,
+              "aria-checked": enabled2,
               "aria-describedby": descriptionId,
               ref: (node) => {
                 const key = "switch:" + id2;
@@ -6290,7 +6411,7 @@ function FeatureOverview({ h: h12, t, features, React: React13, request: request
               },
               onClick: () => {
                 restoreAction.current = "switch:" + id2;
-                return run("change", { id: id2, enabled: !enabled });
+                return run("change", { id: id2, enabled: !enabled2 });
               }
             }, h12("span", { className: "mvp_thumb", "aria-hidden": true }))
           )
@@ -6303,7 +6424,7 @@ function FeatureOverview({ h: h12, t, features, React: React13, request: request
         button("cancel", title, dismiss),
         button("confirmRemove", title, () => commit("uninstall"), { disabled: locked })
       ),
-      guide && enabled && state.guide?.map((entry) => h12(
+      guide && enabled2 && state.guide?.map((entry) => h12(
         "details",
         { className: "mvp_details", key: entry.key },
         h12("summary", null, entry[locale].title),
@@ -6311,7 +6432,7 @@ function FeatureOverview({ h: h12, t, features, React: React13, request: request
       ))
     );
   }
-  if (state) models.push({ id: guideId, installed: Boolean(state.guide), enabled: Boolean(state.guide) && state.guideEnabled !== false, removable: true });
+  if (state) models.push({ id: guideId2, installed: Boolean(state.guide), enabled: Boolean(state.guide) && state.guideEnabled !== false, removable: true });
   const feedback = [notice && label2(notice), state?.pending && label2("pending")].filter(Boolean).join(" ");
   return h12(
     "div",
@@ -6327,10 +6448,14 @@ function FeatureOverview({ h: h12, t, features, React: React13, request: request
       "div",
       { role: "alert", className: "mvp_featureRow" },
       label2(error.message),
-      h12("button", { type: "button", className: "mvp_button", onClick: () => run("manage") }, label2("retry"))
+      h12(
+        "button",
+        { type: "button", className: "mvp_button", onClick: () => run("manage") },
+        label2(error.message === "unknown" ? "reread" : "retry")
+      )
     ),
     state && !state.writable && note(label2("readOnly")),
-    h12(
+    !unknown && h12(
       "div",
       { className: "mvp_featureGroups", "aria-busy": Boolean(busy) },
       [...groups].map(([id2, items]) => items.length > 0 && h12(
@@ -6382,6 +6507,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, optional) {
   function ModelDirectory({ t, state, features, active: active2, directoryId }) {
     const { hidden, snapshot } = useHidden(visibilityStore);
     const overrideState = useSource(overrides);
+    const tagCache = React11.useMemo(() => /* @__PURE__ */ new WeakMap(), [state.groups, t, t("row.facts")]);
     const [operation, setOperation] = React11.useState(null);
     const [writeError, setError] = React11.useState(null);
     const writeEpoch = snapshot.epoch;
@@ -6417,7 +6543,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, optional) {
         focusFirstAvailable(...targets, searchInput.current);
       }
     }, [confirm, editing?.id]);
-    const prefs = React11.useMemo(() => readPreferences(snapshot.value?.preferences), [snapshot.value]);
+    const prefs = React11.useMemo(() => readPreferences(snapshot.value?.preferences), [snapshot.value?.preferences]);
     const [onlyFavorites, setOnlyFavorites] = React11.useState(false);
     const drag = React11.useRef(null);
     React11.useEffect(() => () => finishRowDrag(drag), [active2, state.epoch, snapshot.revision, state.groups, filter, visibility, family, contextRange, query, onlyFavorites, multimodalOnly, reasoningOnly]);
@@ -6610,15 +6736,22 @@ function makeSection(visibilityStore, catalog, overrides, verify, optional) {
         "aria-label": label2,
         title: label2,
         disabled: bulkBlocked || !routes.length,
-        onClick: (event) => startConfirm({
-          kind: "visibility",
-          visible,
-          routes,
-          provider,
-          filterKey,
-          visibilityEpoch: snapshot.epoch,
-          scope
-        }, event)
+        onClick: (event) => {
+          if (!visibilityPayload(snapshot, routes, visible)) {
+            setError({ epoch: writeEpoch, message: t("page.batchTooLarge") });
+            return;
+          }
+          setError(null);
+          startConfirm({
+            kind: "visibility",
+            visible,
+            routes,
+            provider,
+            filterKey,
+            visibilityEpoch: snapshot.epoch,
+            scope
+          }, event);
+        }
       }, t(visible ? "page.showAll" : "page.hideAll"));
     };
     const rows = [];
@@ -6692,6 +6825,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, optional) {
           rowId: id2,
           editorId,
           t,
+          tagCache,
           shown,
           disabled: visibilityDisabled,
           onFold: byModel ? () => fold([{ rows: [row] }], true) : void 0,
@@ -6888,6 +7022,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, optional) {
         )
       ),
       rankHint ? h10("div", { role: "status", className: "mvp_cardNote" }, rankHint) : null,
+      snapshot.refreshing && snapshot.status === "ready" && !refreshing ? banner(t("page.visibilityRefreshing")) : null,
       !hiddenWritable && !snapshot.refreshing && !snapshot.pending && snapshot.status !== "loading" && snapshot.status !== "idle" ? banner(t("page.visibilityReadOnly")) : null,
       failed.length ? banner(t("page.probeFailures", { names: failed.map((entry) => entry.name || entry.id).join(" · ") }), true) : null,
       state.source === "catalog" && state.detailsError ? banner(t("page.metaFallback")) : null,
@@ -7137,11 +7272,11 @@ function createOptionalClients({ ctx, React: React13, visibility, load = request
     readFailed = false;
     for (const id2 of ids) {
       const row = rows.find((value) => value?.id === id2);
-      const enabled = row?.enabled === true && row.installed === true && (id2 === "family-picker" || row.pending !== true);
+      const enabled2 = row?.enabled === true && row.installed === true && (id2 === "family-picker" || row.pending !== true);
       const prior = active2.get(id2);
-      if (prior && enabled && prior.digest === row.digest && !prior.failed) continue;
+      if (prior && enabled2 && prior.digest === row.digest && !prior.failed) continue;
       remove(id2);
-      if (!enabled) continue;
+      if (!enabled2) continue;
       const controller = new AbortController();
       const item = { digest: row.digest, controller, dispose: () => controller.abort() };
       active2.set(id2, item);
@@ -7237,10 +7372,12 @@ function apply(ctx) {
           optional.onModels();
         }));
       }
-      disposers.push(ctx.remote.$on("settings/document-updated", (namespace) => {
-        void catalog.invalidate();
-        void visibility.invalidate();
-        void verify.bulk.invalidate();
+      disposers.push(ctx.remote.$on("settings/document-updated", (namespace, revision) => {
+        if (namespace !== ENTRY) {
+          void catalog.invalidate();
+          void verify.bulk.invalidate();
+        }
+        void visibility.invalidate(namespace === ENTRY ? { revision } : void 0);
         optional.onSettings(namespace);
       }));
       for (const event of ["credentials/record-updated", "credentials/reference-updated"]) {

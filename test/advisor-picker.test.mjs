@@ -163,6 +163,34 @@ test('reads and writes only the session advisor endpoint, serializes writes, and
   close(); dispose()
 })
 
+test('temporary catalog failure keeps selection, consumes consent and suppresses duplicate writes', async () => {
+  let writes = 0
+  const channel = advisorChannel({ active: new Set(), available: () => true,
+    directory: { store: { getSnapshot: () => ({ groups }) } },
+    async request(path, signal, payload) {
+      if (payload.action === 'get') return off
+      if (++writes === 1) throw { code: 'advisor/catalog' }
+      return tool
+    } })
+  const close = channel.subscribe(() => {})
+  await next()
+  const draft = { ...enabled }
+  const first = channel.save(draft)
+  assert.equal(channel.save(draft), undefined)
+  assert.equal(await first, 'catalogRetry')
+  const state = channel.getSnapshot()
+  assert.equal(state.status, 'ready')
+  assert.deepEqual(state.saved, off)
+  assert.deepEqual(state.retry, { ...draft, consent: false })
+  assert.equal(channel.save(state.retry), 'consent')
+  assert.equal(channel.save(draft), 'consent')
+  assert.equal(writes, 1)
+  await channel.save({ ...state.retry, consent: true })
+  assert.deepEqual(channel.getSnapshot().saved, tool)
+  assert.equal(writes, 2)
+  close()
+})
+
 test('stale or uncertain replies require a fresh read, never retry writes on their own', async () => {
   for (const [code, expected] of [['advisor/stale', 'stale'], ['advisor/policy', 'policy'], [null, 'unconfirmed']]) {
     let count = 0

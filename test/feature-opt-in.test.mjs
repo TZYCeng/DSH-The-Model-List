@@ -11,7 +11,7 @@ import { readPackFile } from '../client-src/feature-overview.mjs'
 
 const get = (manifest, id) => manifest.features.find(row => row.id === id)
 const list = manifest => manifest.features.filter(row => row.installed).map(row => row.id)
-const artifact = id => readFile(new URL(`../dist/feature-packs/${id}-3.5.0.json`, import.meta.url), 'utf8')
+const artifact = id => readFile(new URL(`../dist/feature-packs/${id}-3.5.1.json`, import.meta.url), 'utf8')
 
 async function sandbox(t) {
   const dir = await mkdtemp(join(tmpdir(), 'tml-opt-in-'))

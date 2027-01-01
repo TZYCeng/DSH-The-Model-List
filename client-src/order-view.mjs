@@ -61,7 +61,14 @@ export function SelectionOptions({ prefs, save, disabled, t }) {
       h('span', { className: 'mvp_thumb', 'aria-hidden': true }))))
 }
 
+// Five immutable SVG trees are shared by every row, including during saves.
+const icons = new Map()
 function icon(name, active = false) {
+  const key = name + ':' + active
+  if (!icons.has(key)) icons.set(key, makeIcon(name, active))
+  return icons.get(key)
+}
+function makeIcon(name, active) {
   const path = name === 'pins' ? 'M3 3h18 M12 21V8 M5.5 14.5 12 8l6.5 6.5' :
     'M12 2.5l2.96 6.12 6.76.91-4.92 4.7 1.2 6.68L12 17.7l-6 3.21 1.2-6.68-4.92-4.7 6.76-.91Z'
   return h('svg', { viewBox:'0 0 24 24', 'aria-hidden':true, focusable:false, width:16, height:16,

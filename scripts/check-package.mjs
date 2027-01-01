@@ -11,7 +11,7 @@ if (pack?.name !== manifest.name || pack?.version !== manifest.version || !Array
 const paths = new Set(pack.files.map(file => file.path))
 // Both runtimes use these pure helpers. Do not ship the rest of the client sources.
 const shared = new Set([
-  'kind-policy', 'model-kinds', 'visibility-codec', 'selection-preferences', 'constants', 'selector-models',
+  'kind-policy', 'model-kinds', 'visibility-codec', 'visibility-limits', 'selection-preferences', 'constants', 'selector-models',
 ].map(name => `client-src/${name}.mjs`))
 const forbidden = [...paths].filter(file => /^(?:HANDOVER|HANDOFF)\.md$/i.test(file) ||
   /^(?:code_engineer|node_modules|test|dist|feature-packs|\.dsh-local|\.github)(?:\/|$)/i.test(file) ||

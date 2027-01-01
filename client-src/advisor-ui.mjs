@@ -1,5 +1,7 @@
 export const DICT = {
   zh: {
+    advice: '最近一次自动审查：有建议', clear: '最近一次自动审查：无建议',
+    failed: '最近一次自动审查失败，尚未完成。', cancelled: '最近一次自动审查已取消。',
     title: '顾问模式', off: '关闭', tool: '按需咨询', steps: '按助手步数', time: '按时间',
     scope: '启用后从你的下一条消息开始，仅限本次活跃会话。主模型不变。', current: '当前', trigger: '触发方式',
     toolHint: '主模型自行判断何时咨询顾问。', stepsHint: '工作中每隔指定的助手步数自动审查。', timeHint: '工作中按设定的秒数间隔自动审查。',
@@ -14,9 +16,12 @@ export const DICT = {
     unavailable: '无法读取顾问设置，请重试。', unknown: '状态未知', retry: '重新读取',
     stale: '顾问设置已在别处更改。请重新读取后再确认。', disabled: '顾问功能已停用。',
     session: '会话尚未激活。请先发送一条消息，再设置顾问。', policy: '当前策略不允许启用此顾问。',
+    catalogRetry: '暂时无法核对顾问线路，未保存。已保留选择，请重新勾选同意后再试。',
     routeLost: '顾问线路不可用。请重新读取后选择其他线路。', unconfirmed: '未能确认保存结果。请重新读取并核对当前状态。',
   },
   en: {
+    advice: 'Last automatic review: suggestions', clear: 'Last automatic review: no concerns',
+    failed: 'Last automatic review failed and is incomplete.', cancelled: 'Last automatic review cancelled.',
     title: 'Advisor mode', off: 'Off', tool: 'On demand', steps: 'By step', time: 'By time',
     scope: 'Starts with your next message and lasts only while this session is active. Your main model stays the same.', current: 'Current', trigger: 'Trigger',
     toolHint: 'The main model decides when to ask the advisor.', stepsHint: 'Review work automatically every N assistant steps.', timeHint: 'Review work automatically every N seconds.',
@@ -31,6 +36,7 @@ export const DICT = {
     unavailable: 'Could not load advisor settings. Please try again.', unknown: 'Unknown', retry: 'Reload',
     stale: 'Settings changed elsewhere. Reload and review before confirming.', disabled: 'The advisor feature is disabled.',
     session: 'This session is inactive. Send a message first, then set up the advisor.', policy: 'Current policy does not allow this advisor.',
+    catalogRetry: 'The catalog check failed. Nothing was saved. Review your retained selection and confirm consent again to retry.',
     routeLost: 'Advisor route unavailable. Reload and choose another route.', unconfirmed: 'Save not confirmed. Reload to verify the current settings.',
   },
 }
@@ -104,11 +110,12 @@ export function advisorViews({ React, key, limits, advisorDraft, advisorChange }
       h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': true, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6 },
         h('path', { d: 'M6 3.5 10.5 8 6 12.5' })))
   }
-  function Editor({ channel, saved, updated, saving, locked, t, dismiss, reportFailure }) {
+  function Editor({ channel, saved, retry, updated, saving, locked, t, dismiss, reportFailure }) {
     const store = channel.directory.store
     const snapshot = React.useSyncExternalStore(fn => store.subscribe(fn), () => store.getSnapshot())
     const groups = snapshot.groups.filter(g => g.models.length)
-    const [draft, setDraft] = React.useState(() => advisorDraft(saved))
+    const [draft, setDraft] = React.useState(() => retry ?? advisorDraft(saved))
+    React.useEffect(() => { if (retry) setDraft(retry) }, [retry])
     const mounted = React.useRef(false)
     React.useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
     const disabled = locked || saving
@@ -127,7 +134,7 @@ export function advisorViews({ React, key, limits, advisorDraft, advisorChange }
     const submit = async next => {
       if (disabled) return
       const message = await channel.save(next)
-      if (message && mounted.current) reportFailure?.(t(message))
+      if (message && message !== 'catalogRetry' && mounted.current) reportFailure?.(t(message))
     }
     const choice = (field, values) => h('label', null, t(field === 'mode' ? 'trigger' : field),
       h('select', { disabled: disabled || !values.length, value: values.some(row => row.id === draft[field]) ? draft[field] : '', autoFocus: field === 'mode',
@@ -138,6 +145,7 @@ export function advisorViews({ React, key, limits, advisorDraft, advisorChange }
     return h(React.Fragment, null,
       h('div', { role: 'status' }, saved.mode === 'off' && updated && !dirty ? status : `${status} · ${summary(t, saved)}`,
         enabled && h('div', null, h('small', null, `${saved.provider} / ${saved.model}`))),
+      saved.lastReview && h('small', { role: 'status' }, t(saved.lastReview)),
       h('small', null, t('scope')),
       quickRevoke && h('button', { type: 'button', disabled, onClick: () => void submit(advisorDraft(saved, { mode: 'off' })) }, t('revoke')),
       choice('mode', ['off', 'tool', 'steps', 'time'].map(id => ({ id, text: t(id) }))),
@@ -151,6 +159,7 @@ export function advisorViews({ React, key, limits, advisorDraft, advisorChange }
         choice('model', models.map(m => ({ id: m.id, text: m.name && m.id !== m.name ? `${m.name} (${m.id})` : m.id }))),
         hint && h('small', { role: hint === 'directoryLoading' || hint === 'route' ? 'status' : 'alert' }, t(hint)),
         h('small', null, t('notice')),
+        retry && draft === retry && h('small', { role: 'alert' }, t('catalogRetry')),
         dirty && h('label', { className: 'tml_advConsent' }, h('input', { type: 'checkbox', disabled: disabled || Boolean(hint) || !body && error !== 'consent',
           checked: draft.consent, onChange: e => setDraft({ ...draft, consent: e.currentTarget.checked }) }), t('consent'))),
       saving && h('progress', { 'aria-label': t('saving') }),
@@ -161,10 +170,15 @@ export function advisorViews({ React, key, limits, advisorDraft, advisorChange }
   }
   function Detail({ channel, ...props }) {
     const { t } = props
-    const { saved, status, updated, message } = React.useSyncExternalStore(channel.subscribe, channel.getSnapshot)
+    const { saved, status, updated, retry, message } = React.useSyncExternalStore(channel.subscribe, channel.getSnapshot)
+    // The menu may already be mounted when a background review completes.
+    React.useEffect(() => {
+      const current = channel.getSnapshot()
+      if (current.status === 'ready' && !current.retry) void channel.reload()
+    }, [channel])
     const busy = status === 'loading' || status === 'saving'
     return h('div', { className: 'tml_advPane', 'aria-busy': busy }, style(),
-      saved ? h(Editor, { ...props, channel, saved, key: saved.revision, updated, saving: status === 'saving' }) :
+      saved ? h(Editor, { ...props, channel, saved, retry, key: saved.revision, updated, saving: status === 'saving' }) :
         status === 'error' ? h(React.Fragment, null, h('div', { role: 'alert' }, t(message)),
           h('button', { type: 'button', autoFocus: true, onClick: channel.reload }, t('retry'))) :
           h(React.Fragment, null, h('div', { role: 'status' }, t('loading')), h('progress', { 'aria-label': t('loading') })))

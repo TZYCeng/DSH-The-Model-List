@@ -12,14 +12,16 @@ export function createCatalog(ctx, options) {
       const namespace = name => ctx.get ? ctx.get('remote:' + name) : ctx.remote?.[name]
       const models = namespace('models')
       const session = typeof models?.catalog === 'function' ? undefined : namespace('session')
+      const backup = new AbortController()
       const nativeCatalog = async () => {
+        backup.signal.throwIfAborted()
         let response
         if (typeof models?.catalog === 'function') {
           // The RPC is now a picker view. Prefer its unprojected management
           // counterpart; only a previous Host does not have this endpoint.
-          try { return await request('/visibility/catalog', signal) }
+          try { return await request('/visibility/catalog', backup.signal) }
           catch (error) {
-            if (error.status !== 404 || signal.aborted) throw error
+            if (error.status !== 404 || backup.signal.aborted) throw error
             response = await models.catalog()
           }
         } else response = await session?.modelCatalog?.()
@@ -41,8 +43,11 @@ export function createCatalog(ctx, options) {
         }, options?.quickDelayMs ?? 180)
       }
       const primary = new AbortController()
-      const cancelPrimary = () => primary.abort(signal.reason)
-      signal.addEventListener('abort', cancelPrimary, { once: true })
+      const cancelRead = () => {
+        backup.abort(signal.reason)
+        primary.abort(signal.reason)
+      }
+      signal.addEventListener('abort', cancelRead, { once: true })
       try {
         signal.throwIfAborted()
         const query = priority === 2 ? '?fresh=1&reload=1' : priority === 1 ? '?fresh=1' : ''
@@ -60,11 +65,15 @@ export function createCatalog(ctx, options) {
       } finally {
         finished = true
         clearTimeout(early)
-        signal.removeEventListener('abort', cancelPrimary)
+        // Abort a losing cold projection even when its transport ignores cancellation.
+        backup.abort()
+        signal.removeEventListener('abort', cancelRead)
       }
     },
   })
-  return { ...store, refresh: () => store.load({ fresh: true }), reload: () => store.load({ reload: true }),
+  // Manual refresh must supersede both the local reader and the Host sweep.
+  const reload = () => store.load({ reload: true })
+  return { ...store, refresh: reload, reload,
     async syncProvider(provider, signal) {
       const state = store.getSnapshot()
       if (state.status !== 'ready' || state.stale || state.refreshing || state.source !== 'host' || !state.syncProviders?.some(row => row.id === provider)) throw new Error('Provider unavailable.')

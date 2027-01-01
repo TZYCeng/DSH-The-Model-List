@@ -77,7 +77,7 @@ test('module page loads on mount, applies switches and manages the guide without
   const removed = new Set()
   const request = async (path, signal, body) => {
     calls.push({ path, body })
-    if (body?.id === 'command-mode') throw new Error('storage unavailable')
+    if (body?.id === 'command-mode') throw Object.assign(new Error('storage unavailable'), { status: 502 })
     if (body?.id === 'verification-guide') {
       if (path === '/features/install') guide = [{ key: 'checks', zh: { title: '校验说明', text: '说明内容' } }]
       if (path === '/features/uninstall') guide = null
@@ -109,7 +109,7 @@ test('module page loads on mount, applies switches and manages the guide without
   const cleanup = mount()
   onActive()
   assert.ok(render().some(n => n.type === 'progress'))
-  await Promise.resolve()
+  await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(calls, [{ path: '/features/manage', body: undefined }])
   assert.ok(!render().some(n => n.type === 'details'))
   assert.deepEqual(render().filter(n => n.type === 'h4').map(n => n.children[0]), ['模型与校验', '代理与命令'])
@@ -172,7 +172,7 @@ test('module page loads on mount, applies switches and manages the guide without
   assert.equal(button('响应兼容').props['aria-checked'], false)
   await button('响应兼容').props.onClick()
   responseWarning = 'dsh-cc-relay'
-  onActive(); await Promise.resolve()
+  onActive(); await new Promise(resolve => setImmediate(resolve))
   assert.equal(button('响应兼容').props.disabled, false)
   assert.equal(button('响应兼容').props['aria-checked'], true)
   assert.ok(render().some(n => n.children[0] === FEATURE_ZH['features.relayConflict']))

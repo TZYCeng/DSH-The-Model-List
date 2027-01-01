@@ -94,31 +94,42 @@ test('both locales show a package install action and notify only after confirmat
     const buttons = []
     const features = [row(createFeatureManifest())]
     const next = row(createFeatureManifest([id], { installedPacks: [id] }))
-    let first = true
+    let mount, cursor = 0, writes = 0
+    const values = []
     const React = {
       useState(initial) {
-        const value = first ? { features, writable: true } : initial
-        first = false
-        return [value, () => {}]
+        const i = cursor++
+        if (values.length <= i) values.push(initial)
+        return [values[i], value => { values[i] = value }]
       },
-      useRef: current => ({ current }),
-      useLayoutEffect(effect) { dispose = effect() },
-      useEffect() {},
+      useRef(initial) { return values[cursor++] ??= { current: initial } },
+      useLayoutEffect(effect) { dispose ??= effect() },
+      useEffect(effect, deps) { if (deps.length === 1) mount = effect },
       useId: () => 'overview',
     }
-    FeatureOverview({ React, features, t: key => messages[key],
-      h(type, props, ...children) {
-        if (type === 'button') buttons.push({ props, label: children[0] })
-      },
-      async request(path, signal, payload) {
-        if (path === '/features/manage') return { features: [] }
-        assert.equal(path, '/features/install')
-        assert.deepEqual(payload, { id })
-        if (conflict) throw Object.assign(new Error('feature unavailable'), { status: 409 })
-        return { features: [next] }
-      },
-      onPacksChange: items => changes.push(items.find(row => row.id === id)),
-    })
+    const render = () => {
+      cursor = 0
+      buttons.length = 0
+      FeatureOverview({ React, features, t: key => messages[key],
+        h(type, props, ...children) {
+          if (type === 'button') buttons.push({ props, label: children[0] })
+        },
+        async request(path, signal, payload) {
+          if (path === '/features/manage') return { writable: true, features: conflict ? createFeatureManifest().features.filter(item => item.id !== id) : features }
+          writes++
+          assert.equal(path, '/features/install')
+          assert.deepEqual(payload, { id })
+          if (conflict) throw Object.assign(new Error('feature unavailable'), { status: 409 })
+          return { writable: true, features: [next] }
+        },
+        onPacksChange: items => changes.push(items.find(row => row.id === id)),
+      })
+    }
+    render(); mount()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(changes, [features[0]])
+    changes.length = 0
+    render()
     assert.ok(messages['features.localFile'] && messages['features.name.family-picker'])
     const install = buttons.find(button => button.label === messages['features.install'])
     assert.ok(install.props['aria-label'].includes(messages['features.name.family-picker']))
@@ -127,15 +138,28 @@ test('both locales show a package install action and notify only after confirmat
     assert.equal(changes.length, 0)
     await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(changes, [next])
-    conflict = true
-    install.props.onClick()
+    assert.equal(writes, 1)
+    await install.props.onClick()
+    assert.equal(writes, 1, 'stale handler must not post a second write')
+    // Simulate another window removing the pack before the next install.
+    render(); mount()
     await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(changes, [next, undefined])
+    assert.deepEqual(changes, [next, features[0]])
+    render()
+    const fresh = buttons.find(button => button.label === messages['features.install'])
+    conflict = true
+    await fresh.props.onClick()
+    assert.equal(writes, 2)
+    assert.deepEqual(changes, [next, features[0], undefined])
     // A completed request can still deliver its result after the settings tree unmounts.
     conflict = false
-    install.props.onClick()
-    dispose()
+    render(); mount()
     await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(changes, [next, undefined])
+    render()
+    const pending = buttons.find(button => button.label === messages['features.install']).props.onClick()
+    dispose()
+    await pending
+    assert.equal(writes, 3)
+    assert.deepEqual(changes, [next, features[0], undefined, features[0]])
   }
 })

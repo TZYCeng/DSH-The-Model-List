@@ -200,7 +200,7 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
       body: { appendChild() {}, removeChild() {} },
       querySelector: () => null,
     },
-    URL, AbortController, AbortSignal, DOMException,
+    URL, AbortController, AbortSignal, DOMException, TextEncoder,
     console,
     setTimeout,
     clearTimeout,
@@ -417,6 +417,21 @@ test('one pair of count-free toolbar actions confirms exact routes and cancels w
   assert.equal(ui.writes.length, 1)
   assert.deepEqual(plain(ui.writes[0].value), editHiddenRoutes(['missing-provider/keep-this'], expected, true))
   ui.render(); assert.equal(toggleFor(ui, 'gpt-image-2').props['aria-checked'], true)
+})
+
+test('oversized visibility selection explains the limit before confirming or writing', async () => {
+  const catalog = structuredClone(CATALOG)
+  const models = Array.from({ length: 1800 }, (_, i) => ({ id: String(i), name: '模'.repeat(210), kind: 'chat' }))
+  catalog.value.groups = [{ id: 'large', name: 'Large', models }]
+  const ui = await loaded({ catalog, formValue: { hidden: [] }, collapsed: ['large'] })
+  const hide = globalBulk(ui, 'page.hideAll')
+  assert.equal(hide.props.disabled, false)
+  hide.props.onClick(); ui.render()
+  assert.equal(byRole(ui, 'SettingsConfirm'), undefined)
+  assert.ok(byText(ui, 'page.batchTooLarge'))
+  await pause(); ui.render()
+  assert.equal(byRole(ui, 'SettingsConfirm'), undefined)
+  assert.deepEqual(ui.writes, [])
 })
 
 test('filtering to two of 239 hidden routes never presents a global reset or writes a nonmatch', async () => {
@@ -851,7 +866,7 @@ async function renderVerifyPanel(verifyValue, { pick, extraFeatures = [] } = {})
       body: { appendChild() {}, removeChild() {} },
       querySelector: () => null,
     },
-    URL, AbortController, AbortSignal, DOMException,
+    URL, AbortController, AbortSignal, DOMException, TextEncoder,
     console,
     setTimeout,
     clearTimeout,

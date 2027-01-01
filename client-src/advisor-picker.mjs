@@ -13,11 +13,13 @@ function validInterval(mode, value) {
   return Number.isInteger(value) && value >= min && value <= max
 }
 
-function readSettings({ mode, provider, model, interval, revision }) {
+function readSettings({ mode, provider, model, interval, revision, lastReview }) {
   if (!Number.isSafeInteger(revision) || revision < 0 || !validInterval(mode, interval) ||
       typeof provider !== 'string' || typeof model !== 'string' ||
       (mode === 'off' ? provider || model : !provider || !model)) throw new Error('Invalid advisor settings')
-  return { mode, provider, model, interval, revision }
+  const settings = { mode, provider, model, interval, revision }
+  if (['advice', 'clear', 'failed', 'cancelled'].includes(lastReview)) settings.lastReview = lastReview
+  return settings
 }
 
 // A change to the destination or cadence always requires a fresh affirmative action.
@@ -50,6 +52,7 @@ function failure(error, writing) {
     case 'advisor/session': return 'session'
     case 'advisor/policy': return 'policy'
     case 'advisor/route': return 'routeLost'
+    case 'advisor/catalog': return 'catalogRetry'
     case 'advisor/consent': return 'consent'
     default: return writing ? 'unconfirmed' : 'unavailable'
   }
@@ -59,6 +62,7 @@ function failure(error, writing) {
 // both have unmounted and the last write has settled. Never replay a failed set.
 export function advisorChannel({ sessionId, directory, available, request, active }) {
   let state = LOADING, pending = null
+  const consumed = new WeakSet()
   const listeners = new Set()
   const publish = next => {
     state = next
@@ -75,7 +79,7 @@ export function advisorChannel({ sessionId, directory, available, request, activ
     state = LOADING
     active.delete(channel)
   }
-  async function sync(body) {
+  async function sync(body, draft) {
     if (!listeners.size || pending) return
     if (!available()) { publish({ status: 'error', message: 'session' }); return 'session' }
     const controller = pending = new AbortController()
@@ -97,7 +101,12 @@ export function advisorChannel({ sessionId, directory, available, request, activ
     } catch (error) {
       if (pending !== controller) return
       const message = failure(error, Boolean(body))
-      publish({ status: 'error', message })
+      if (body && message === 'catalogRetry') {
+        // The host rejected this before committing. Keep this revision editable,
+        // but never reuse the approval attached to the failed operation.
+        consumed.add(draft)
+        publish({ status: 'ready', saved: state.saved, message, retry: { ...body, consent: false } })
+      } else publish({ status: 'error', message })
       return message
     } finally {
       clearTimeout(timer)
@@ -117,11 +126,12 @@ export function advisorChannel({ sessionId, directory, available, request, activ
     reload: () => sync(),
     save(draft) {
       if (state.status !== 'ready') return
+      if (consumed.has(draft)) return 'consent'
       if (!available()) { publish({ status: 'error', message: 'session' }); return 'session' }
       const snapshot = draft.mode === 'off' ? { groups: [] } : directory.store.getSnapshot()
       if (snapshot.status === 'loading' || snapshot.status === 'error' || snapshot.status === 'failed') return 'directoryError'
       const { body, error } = advisorChange(state.saved, draft, snapshot.groups)
-      if (body) return sync(body)
+      if (body) return sync(body, draft)
       return error
     },
     reset() { cancel(); state = LOADING; release(); void sync() },

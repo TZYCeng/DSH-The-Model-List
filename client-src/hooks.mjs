@@ -18,7 +18,7 @@ function useSource(source) {
 
 function useHidden(form) {
   const snapshot = useSource(form)
-  const hidden = React.useMemo(() => hiddenSetOf(snapshot), [snapshot])
+  const hidden = React.useMemo(() => hiddenSetOf(snapshot), [snapshot.value?.hidden])
   return { hidden, snapshot }
 }
 
