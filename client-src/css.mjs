@@ -18,13 +18,15 @@ export const MODELS_CSS = `
     display: none;
   }
   /* Keep the original React controls, including the save, retry and menu state. */
-  :scope:not(:has(.mvp_modelNav[data-mvp-model-view="tools"])) > :is(${AUXILIARY_CARD}, ${auxiliaryError}) {
+  :scope:not(:has(.mvp_toolsNav[data-mvp-tool-view="tools"])) > :is(${AUXILIARY_CARD}, ${auxiliaryError}) {
     display: none;
   }
   :scope:has(> [data-slot="settings.models.footer"] .mvp_modelNav[data-mvp-model-view="tools"]) {
     row-gap: var(--mvp-tools-gap);
-    & > [data-slot="settings.models.footer"] .mvp_modelNav { margin-block: calc(24px - var(--mvp-tools-gap)); }
+    & > [data-slot="settings.models.footer"] .mvp_modelNav { margin-block-start: calc(24px - var(--mvp-tools-gap)); }
     & > [data-slot="settings.models.footer"] .mvp_page { margin-block-start: 0; }
+  }
+  :scope:has(> [data-slot="settings.models.footer"] .mvp_toolsNav[data-mvp-tool-view="tools"]) {
     /* The shared picker relies on the section’s own read-only notice. */
     & > div:first-child:has(> h2) + p:not([role]),
     & > ${auxiliaryError} { display: block; }
@@ -60,6 +62,35 @@ export const MODELS_CSS = `
     background: var(--dsw-alias-settings-card-fill);
     border: 1px solid var(--dsw-alias-settings-card-stroke);
     border-radius: var(--dsw-radius-sm, 8px);
+  }
+  /* Both navigation rows precede the native picker; DOM order keeps the main row first. */
+  :scope > [data-slot="settings.models.footer"] .mvp_toolsNav {
+    order: -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-block-end: 1px solid var(--dsw-alias-border-l1);
+  }
+  .mvp_toolsNav > button {
+    min-block-size: 32px;
+    padding: 5px 8px;
+    border: 0;
+    border-block-end: 2px solid transparent;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .mvp_toolsNav > button:hover { background: var(--dsw-alias-bg-layer-2); }
+  .mvp_toolsNav > button[aria-pressed="true"] {
+    border-block-end-color: var(--mvp-we-accent, var(--dsw-alias-brand-primary));
+    color: var(--dsw-alias-label-primary);
+    font-weight: 600;
+  }
+  .mvp_toolsNav > button:focus-visible {
+    outline: 2px solid var(--dsw-alias-brand-primary);
+    outline-offset: -2px;
   }
   .mvp_modelNav > button {
     flex: 1 1 auto;
@@ -102,6 +133,9 @@ export const CSS = `
 .mvp_features progress{display:block;width:100%;height:4px;margin-block-start:6px;accent-color:var(--dsw-alias-brand-primary)}
 .mvp_featureGroups{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));margin-block-start:10px}
 .mvp_featureGroup{min-inline-size:0;border-block-start:1px solid var(--dsw-alias-border-l1);padding-block-start:8px;font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.mvp_featureHeading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.mvp_features > .mvp_featureGroup{margin-block-start:10px}
+.mvp_featureRow .mvp_button{max-inline-size:100%;height:auto;min-height:26px;white-space:normal;overflow-wrap:anywhere}
 .mvp_featureGroup ul{margin:0;padding:0;list-style:none}
 .mvp_featureRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding-block:5px;font-size:12px;overflow-wrap:anywhere}
 .mvp_featureRow > div{flex:1 1 130px;min-inline-size:0}
@@ -109,7 +143,7 @@ export const CSS = `
 .mvp_featureGroup .mvp_details{margin-block:4px}
 .mvp_commandModeRow{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
 .mvp_commandModeActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
-:scope[hidden],.mvp_directory[hidden],.mvp_modelTools[hidden],.mvp_editor[hidden]{display:none}
+:scope[hidden],.mvp_directory[hidden],.mvp_modelTools[hidden],.mvp_modules[hidden],.mvp_editor[hidden]{display:none}
 :scope .mvp_supportAbout{margin:0}
 .mvp_supportAbout summary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .mvp_sad_head{cursor:pointer;line-height:20px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}

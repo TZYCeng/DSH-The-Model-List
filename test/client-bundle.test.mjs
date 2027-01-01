@@ -107,8 +107,10 @@ test('only Model tools exposes the native auxiliary picker and its retry state, 
   const footer = '[data-slot="settings.models.footer"]'
   assert.equal(AUXILIARY_CARD, `section[aria-label][aria-busy]:not([data-plugin-models]):has(+ ${footer})`)
   const error = `p[role="alert"]:has(+ ${footer})`
-  const guard = `:scope:not(:has(.mvp_modelNav[data-mvp-model-view="tools"])) > :is(${AUXILIARY_CARD}, ${error})`
+  const toolView = '.mvp_toolsNav[data-mvp-tool-view="tools"]'
+  const guard = `:scope:not(:has(${toolView})) > :is(${AUXILIARY_CARD}, ${error})`
   assert.ok(MODELS_CSS.includes(guard + ' {\n    display: none;'))
+  assert.ok(MODELS_CSS.includes(`:scope:has(> ${footer} ${toolView}) {`))
   assert.ok(MODELS_CSS.includes(`& > ${error} { display: block; }`))
   assert.ok(MODELS_CSS.includes('div:has(button[aria-haspopup="menu"])'))
   assert.ok(WALLPAPER_MODELS_CSS.includes(`:scope > ${AUXILIARY_CARD} > div:first-child > h3::before`))

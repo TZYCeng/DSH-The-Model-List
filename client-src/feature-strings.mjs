@@ -1,7 +1,8 @@
 // Registered with the rest of the plugin locale catalog.
 export const FEATURE_EN = {
+  'features.sections': 'Model tool categories',
   'features.title': 'Feature modules',
-  'features.intro': 'Features are grouped by purpose. Each lists its source. Reload the plugin to apply switches; install or remove the guide independently.',
+  'features.intro': 'Download and install the guide here. Reload the plugin after enabling or disabling optional modules.',
   'features.group.core': 'Core',
   'features.group.models': 'Model services',
   'features.group.verification': 'Capability checks',
@@ -29,6 +30,8 @@ export const FEATURE_EN = {
   'features.independent': 'Separate plugin',
   'features.enabled': 'Enabled',
   'features.disabled': 'Disabled',
+  'features.pendingEnable': 'Enabled after reload',
+  'features.pendingDisable': 'Disabled after reload',
   'features.enable': 'Enable',
   'features.disable': 'Disable',
   'features.pending': 'Some changes are pending. Reload the plugin to apply them.',
@@ -48,8 +51,9 @@ export const FEATURE_EN = {
 }
 
 export const FEATURE_ZH = {
+  'features.sections': '模型工具分类',
   'features.title': '功能模块',
-  'features.intro': '按功能分组，来源标在各项下方。内置模块可启停，重载插件后生效；校验指南可单独安装和移除。',
+  'features.intro': '可在这里下载、安装或移除校验指南。启用或停用可选模块后，请重新加载插件。',
   'features.group.core': '基础功能',
   'features.group.models': '模型服务',
   'features.group.verification': '模型能力校验',
@@ -77,6 +81,8 @@ export const FEATURE_ZH = {
   'features.independent': '独立入口',
   'features.enabled': '已启用',
   'features.disabled': '已停用',
+  'features.pendingEnable': '重载后启用',
+  'features.pendingDisable': '重载后停用',
   'features.enable': '启用',
   'features.disable': '停用',
   'features.pending': '有待生效的更改，请重新加载插件。',

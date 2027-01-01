@@ -20,7 +20,7 @@ import { VerifyPanel } from './checker-view.mjs'
 import { AboutPanel } from './support-panels.mjs'
 import { SubagentDescriptions } from './subagent-view.mjs'
 import { CommandModeSettings } from './command-mode-view.mjs'
-import { renderFeatureOverview } from './feature-overview.mjs'
+import { FeatureOverview } from './feature-overview.mjs'
 import { clientTrace } from './diagnostic-events.mjs'
 const featureEnabled = (state, id) => state?.features?.find?.(item => item.id === id)?.enabled !== false
 
@@ -370,15 +370,18 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
   }
 
   function ModelVisibilitySection({ t, state }) {
-    const [view, setView] = React.useState({ active: 'providers', catalog: false, tools: false })
+    const [view, setView] = React.useState({ active: 'providers', catalog: false, tools: false, toolPage: 'tools', modules: false })
     const directoryId = React.useId()
     const toolsId = React.useId()
+    const modulesId = React.useId()
     const featuresKnown = state.source === 'host' && Array.isArray(state.learned?.features)
     const features = featuresKnown ? state.learned.features : EMPTY
     const canSetSourceMode = features.includes('verifySourceModes')
     const supportsVerify = canSetSourceMode || features.includes('verifyWeb')
     const observeVerify = !featuresKnown || features.includes('verify') || supportsVerify
-    const activeTools = view.active === 'tools'
+    const inTools = view.active === 'tools'
+    const activeTools = inTools && view.toolPage === 'tools'
+    const activeModules = inTools && view.toolPage === 'modules'
     const vis = useSource(visibilityStore)
     const [pickerError,setPickerError] = React.useState(false)
     // These tools have their own versioned, read-before-write APIs. Don't wait
@@ -392,15 +395,15 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         disabled:!vis.writable || vis.status !== 'ready' || vis.refreshing || vis.pending,
         save:async prefs=>{setPickerError(false);try{if(!await visibilityStore.savePreferences(prefs,vis))setPickerError(true)}catch{setPickerError(true)}}}),
       pickerError ? h('p',{key:'picker-error',role:'alert',className:'mvp_cardNote'},t('page.visibilityFailed')) : null,
-      state?.features ? h(React.Fragment, { key: 'feature-overview' }, renderFeatureOverview({ h, t, React, request, features: state.features })) : null,
-      activeTools && featureEnabled(state, 'command-mode') && commandMode && (!featuresKnown || features.includes('commandMode')) ? h(CommandModeSettings, { key: 'command', api: commandMode, t }) : null,
+      inTools && featureEnabled(state, 'command-mode') && commandMode && (!featuresKnown || features.includes('commandMode')) ? h(CommandModeSettings, { key: 'command', api: commandMode, t }) : null,
       subagentDescriptions && keepNotes ? h('div', { key: 'notes', hidden: !canReadNotes }, h(SubagentDescriptions, { api: subagentDescriptions, catalog: state, t })) : null,
       !canReadNotes && keepNotes ? h('p', { key: 'notes-paused', className: 'mvp_cardNote', role: 'status' }, t('directory.notesUnavailable')) : null,
       featureEnabled(state, 'capability-verifier') && h(VerifyPanel, { key: 'verify', active: activeTools, verify, catalog: state, t, observeVerify, canUse: featuresKnown && state.status === 'ready' && supportsVerify, onFinished: catalog.afterChange,
         canFullScan: supportsVerify && features.includes('verifyFullScan'), canSetMode: features.includes('verifyModes'), canSetSourceMode }),
       h(AboutPanel, { key: 'about:' + state.epoch, t, features, active: activeTools }),
     ] : null)
-    const sections = [['providers', 'page.providers'], ['catalog', 'page.title', directoryId], ['tools', 'page.tools', toolsId]]
+    const sections = [['providers', 'page.providers'], ['catalog', 'page.title', directoryId], ['tools', 'page.tools', view.toolPage === 'modules' ? modulesId : toolsId]]
+    const toolPages = [['tools', 'page.tools', toolsId], ['modules', 'features.title', modulesId]]
     return h(React.Fragment, null,
       h('nav', { className: 'mvp_modelNav', 'aria-label': t('page.sections'), 'data-mvp-model-view': view.active },
         sections.map(([id, label, panel]) => h('button', {
@@ -408,9 +411,17 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           onClick: () => setView(previous => ({ ...previous, active: id, [id]: true })),
         }, t(label))),
       ),
+      inTools && h('nav', { className: 'mvp_toolsNav', 'aria-label': t('features.sections'), 'data-mvp-tool-view': view.toolPage },
+        toolPages.map(([id, label, panel]) => h('button', {
+          key: id, type: 'button', 'aria-pressed': id === view.toolPage, 'aria-controls': panel,
+          onClick: () => setView(previous => ({ ...previous, toolPage: id, [id]: true })),
+        }, t(label))),
+      ),
       h('div', { className: 'mvp_page', hidden: view.active === 'providers' },
         view.catalog ? h(ModelDirectory, { t, state, features, active: view.active === 'catalog', directoryId }) : h('section', { id: directoryId, hidden: true }),
-        tools),
+        tools,
+        h('section', { className: 'mvp_modules', id: modulesId, 'aria-label': t('features.title'), hidden: !activeModules },
+          view.modules && h(FeatureOverview, { h, t, React, request, features: state.features }))),
     )
   }
   return function HostModelVisibilitySection({ t }) {

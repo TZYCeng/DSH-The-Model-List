@@ -1487,8 +1487,9 @@ var DICT = {
 
 // client-src/feature-strings.mjs
 var FEATURE_EN = {
+  "features.sections": "Model tool categories",
   "features.title": "Feature modules",
-  "features.intro": "Features are grouped by purpose. Each lists its source. Reload the plugin to apply switches; install or remove the guide independently.",
+  "features.intro": "Download and install the guide here. Reload the plugin after enabling or disabling optional modules.",
   "features.group.core": "Core",
   "features.group.models": "Model services",
   "features.group.verification": "Capability checks",
@@ -1516,6 +1517,8 @@ var FEATURE_EN = {
   "features.independent": "Separate plugin",
   "features.enabled": "Enabled",
   "features.disabled": "Disabled",
+  "features.pendingEnable": "Enabled after reload",
+  "features.pendingDisable": "Disabled after reload",
   "features.enable": "Enable",
   "features.disable": "Disable",
   "features.pending": "Some changes are pending. Reload the plugin to apply them.",
@@ -1534,8 +1537,9 @@ var FEATURE_EN = {
   "features.saved": "Settings saved."
 };
 var FEATURE_ZH = {
+  "features.sections": "模型工具分类",
   "features.title": "功能模块",
-  "features.intro": "按功能分组，来源标在各项下方。内置模块可启停，重载插件后生效；校验指南可单独安装和移除。",
+  "features.intro": "可在这里下载、安装或移除校验指南。启用或停用可选模块后，请重新加载插件。",
   "features.group.core": "基础功能",
   "features.group.models": "模型服务",
   "features.group.verification": "模型能力校验",
@@ -1563,6 +1567,8 @@ var FEATURE_ZH = {
   "features.independent": "独立入口",
   "features.enabled": "已启用",
   "features.disabled": "已停用",
+  "features.pendingEnable": "重载后启用",
+  "features.pendingDisable": "重载后停用",
   "features.enable": "启用",
   "features.disable": "停用",
   "features.pending": "有待生效的更改，请重新加载插件。",
@@ -1918,13 +1924,15 @@ var MODELS_CSS = `
     display: none;
   }
   /* Keep the original React controls, including the save, retry and menu state. */
-  :scope:not(:has(.mvp_modelNav[data-mvp-model-view="tools"])) > :is(${AUXILIARY_CARD}, ${auxiliaryError}) {
+  :scope:not(:has(.mvp_toolsNav[data-mvp-tool-view="tools"])) > :is(${AUXILIARY_CARD}, ${auxiliaryError}) {
     display: none;
   }
   :scope:has(> [data-slot="settings.models.footer"] .mvp_modelNav[data-mvp-model-view="tools"]) {
     row-gap: var(--mvp-tools-gap);
-    & > [data-slot="settings.models.footer"] .mvp_modelNav { margin-block: calc(24px - var(--mvp-tools-gap)); }
+    & > [data-slot="settings.models.footer"] .mvp_modelNav { margin-block-start: calc(24px - var(--mvp-tools-gap)); }
     & > [data-slot="settings.models.footer"] .mvp_page { margin-block-start: 0; }
+  }
+  :scope:has(> [data-slot="settings.models.footer"] .mvp_toolsNav[data-mvp-tool-view="tools"]) {
     /* The shared picker relies on the section’s own read-only notice. */
     & > div:first-child:has(> h2) + p:not([role]),
     & > ${auxiliaryError} { display: block; }
@@ -1960,6 +1968,35 @@ var MODELS_CSS = `
     background: var(--dsw-alias-settings-card-fill);
     border: 1px solid var(--dsw-alias-settings-card-stroke);
     border-radius: var(--dsw-radius-sm, 8px);
+  }
+  /* Both navigation rows precede the native picker; DOM order keeps the main row first. */
+  :scope > [data-slot="settings.models.footer"] .mvp_toolsNav {
+    order: -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-block-end: 1px solid var(--dsw-alias-border-l1);
+  }
+  .mvp_toolsNav > button {
+    min-block-size: 32px;
+    padding: 5px 8px;
+    border: 0;
+    border-block-end: 2px solid transparent;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .mvp_toolsNav > button:hover { background: var(--dsw-alias-bg-layer-2); }
+  .mvp_toolsNav > button[aria-pressed="true"] {
+    border-block-end-color: var(--mvp-we-accent, var(--dsw-alias-brand-primary));
+    color: var(--dsw-alias-label-primary);
+    font-weight: 600;
+  }
+  .mvp_toolsNav > button:focus-visible {
+    outline: 2px solid var(--dsw-alias-brand-primary);
+    outline-offset: -2px;
   }
   .mvp_modelNav > button {
     flex: 1 1 auto;
@@ -2001,6 +2038,9 @@ var CSS = `
 .mvp_features progress{display:block;width:100%;height:4px;margin-block-start:6px;accent-color:var(--dsw-alias-brand-primary)}
 .mvp_featureGroups{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));margin-block-start:10px}
 .mvp_featureGroup{min-inline-size:0;border-block-start:1px solid var(--dsw-alias-border-l1);padding-block-start:8px;font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.mvp_featureHeading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.mvp_features > .mvp_featureGroup{margin-block-start:10px}
+.mvp_featureRow .mvp_button{max-inline-size:100%;height:auto;min-height:26px;white-space:normal;overflow-wrap:anywhere}
 .mvp_featureGroup ul{margin:0;padding:0;list-style:none}
 .mvp_featureRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding-block:5px;font-size:12px;overflow-wrap:anywhere}
 .mvp_featureRow > div{flex:1 1 130px;min-inline-size:0}
@@ -2008,7 +2048,7 @@ var CSS = `
 .mvp_featureGroup .mvp_details{margin-block:4px}
 .mvp_commandModeRow{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
 .mvp_commandModeActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
-:scope[hidden],.mvp_directory[hidden],.mvp_modelTools[hidden],.mvp_editor[hidden]{display:none}
+:scope[hidden],.mvp_directory[hidden],.mvp_modelTools[hidden],.mvp_modules[hidden],.mvp_editor[hidden]{display:none}
 :scope .mvp_supportAbout{margin:0}
 .mvp_supportAbout summary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .mvp_sad_head{cursor:pointer;line-height:20px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
@@ -7127,24 +7167,26 @@ var knownNames = /* @__PURE__ */ new Set([
   "command-mode",
   "backup"
 ]);
-function renderFeatureOverview(props) {
-  if (!props.features?.length && !props.features?.features?.length) return null;
-  return props.h(FeatureOverview, props);
-}
 function FeatureOverview({ h: h15, t, features, React: React16, request: request3 }) {
   const label2 = (key) => t("features." + key);
   const [state, setState] = React16.useState(null);
   const [busy, setBusy] = React16.useState("");
-  const [error, setError] = React16.useState("");
+  const [error, setError] = React16.useState(null);
   const [notice, setNotice] = React16.useState("");
   const current = React16.useRef(null);
   const hintId = React16.useId();
-  React16.useEffect(() => () => current.current?.abort(), []);
+  React16.useEffect(() => {
+    void run("manage");
+    return () => {
+      current.current?.abort();
+      current.current = null;
+    };
+  }, []);
   async function run(action, payload2) {
     if (current.current) return;
     const controller = new AbortController();
     current.current = controller;
-    setError("");
+    setError(null);
     setNotice("");
     setBusy(action === "install" ? "downloading" : payload2 ? "saving" : "loading");
     try {
@@ -7154,13 +7196,18 @@ function FeatureOverview({ h: h15, t, features, React: React16, request: request
       setState(next);
       if (payload2) setNotice(action === "install" ? "installed" : payload2.id === "verification-guide" ? "removed" : "saved");
     } catch {
-      if (!controller.signal.aborted) setError(action === "install" ? "downloadError" : payload2 ? "saveError" : "loadError");
+      if (!controller.signal.aborted) setError({
+        id: payload2?.id,
+        message: action === "install" ? "downloadError" : payload2 ? "saveError" : "loadError"
+      });
     } finally {
-      current.current = null;
+      if (current.current === controller) current.current = null;
       if (!controller.signal.aborted) setBusy("");
     }
   }
   const groups = groupFeatures(state?.features ?? features);
+  const running = new Map(normalizeFeatureManifest(features).map((item) => [item.id, item.enabled]));
+  const rowError = (id2) => error?.id === id2 && h15("div", { role: "alert", className: "mvp_editorError" }, label2(error.message));
   const verification = groups.get("verification");
   const enabled = (id2) => verification.some((item) => item.id === id2 && item.enabled);
   const disabled = Boolean(busy) || !state?.writable;
@@ -7177,6 +7224,8 @@ function FeatureOverview({ h: h15, t, features, React: React16, request: request
     const title = knownNames.has(item.id) ? label2("name." + item.id) : item.id;
     const source = ["bundled", "official", "github"].includes(item.source) ? item.source : "other";
     const fixed = item.id === "response-compat" ? "independent" : "required";
+    const pending = state?.pending && running.has(item.id) && running.get(item.id) !== item.enabled;
+    const status = pending ? item.enabled ? "pendingEnable" : "pendingDisable" : item.enabled ? "enabled" : "disabled";
     const hint = item.id === "capability-verifier" && enabled("bulk-efforts") ? "cascade" : item.id === "bulk-efforts" && !enabled("capability-verifier") ? "requires" : null;
     return h15(
       "li",
@@ -7185,8 +7234,9 @@ function FeatureOverview({ h: h15, t, features, React: React16, request: request
         "div",
         null,
         h15("span", null, title),
-        note([label2("source." + source), item.removable ? label2(item.enabled ? "enabled" : "disabled") : label2(fixed)].join(" · ")),
-        hint && note(label2(hint), `${hintId}-${item.id}`)
+        note([label2("source." + source), label2(item.removable ? status : fixed)].join(" · ")),
+        hint && note(label2(hint), `${hintId}-${item.id}`),
+        rowError(item.id)
       ),
       item.removable && button2(
         item.enabled ? "disable" : "enable",
@@ -7198,17 +7248,17 @@ function FeatureOverview({ h: h15, t, features, React: React16, request: request
   }
   const locale = label2("guide.locale") === "zh" ? "zh" : "en";
   const payload = { id: "verification-guide" };
-  const guide = h15(
+  const guide = state && h15(
     "section",
     { className: "mvp_featureGroup" },
     h15("h4", { className: "mvp_cardTitle" }, label2("source.github")),
-    state && h15(
+    h15(
       "div",
       { className: "mvp_featureRow" },
-      h15("div", null, label2("guide"), note(label2(state?.guide ? "installed" : "guide.note"))),
-      state?.guide ? button2("uninstall", label2("guide"), () => run("change", { ...payload, enabled: false })) : button2("install", label2("guide"), () => run("install", payload))
+      h15("div", null, label2("guide"), note(label2(state.guide ? "installed" : "guide.note")), rowError(payload.id)),
+      state.guide ? button2("uninstall", label2("guide"), () => run("change", { ...payload, enabled: false })) : button2("install", label2("guide"), () => run("install", payload))
     ),
-    state?.guide?.map((entry) => h15(
+    state.guide?.map((entry) => h15(
       "details",
       { className: "mvp_details", key: entry.key },
       h15("summary", null, entry[locale].title),
@@ -7216,19 +7266,13 @@ function FeatureOverview({ h: h15, t, features, React: React16, request: request
     ))
   );
   return h15(
-    "details",
-    {
-      className: "mvp_card mvp_features",
-      onToggle: (event) => {
-        if (event.currentTarget.open && !state) void run("manage");
-      }
-    },
+    "div",
+    { className: "mvp_card mvp_features" },
     h15(
-      "summary",
-      { className: "mvp_sad_head" },
-      h15("strong", null, label2("title")),
-      h15("span", { className: "mvp_sad_status" }, `${label2("source.github")} · ${label2("guide")}`),
-      state?.pending && h15("span", { className: "mvp_sad_status" }, label2("restart"))
+      "div",
+      { className: "mvp_featureHeading" },
+      h15("h3", { className: "mvp_cardTitle" }, label2("title")),
+      state?.pending && h15("span", { className: "mvp_badge" }, label2("restart"))
     ),
     note(label2("intro")),
     busy && h15(
@@ -7237,11 +7281,11 @@ function FeatureOverview({ h: h15, t, features, React: React16, request: request
       label2(busy),
       h15("progress", { "aria-label": label2(busy) })
     ),
-    error && h15(
+    error && !state && h15(
       "div",
       { role: "alert", className: "mvp_featureRow" },
-      label2(error),
-      !state && h15("button", { type: "button", className: "mvp_button", onClick: () => run("manage") }, label2("retry"))
+      label2(error.message),
+      h15("button", { type: "button", className: "mvp_button", onClick: () => run("manage") }, label2("retry"))
     ),
     state && !state.writable && note(label2("readOnly")),
     h15(
@@ -7249,6 +7293,7 @@ function FeatureOverview({ h: h15, t, features, React: React16, request: request
       { role: "status", className: "mvp_cardNote" },
       [notice && label2(notice), state?.pending && label2("pending")].filter(Boolean).join(" ")
     ),
+    guide,
     h15(
       "div",
       { className: "mvp_featureGroups", "aria-busy": Boolean(busy) },
@@ -7257,8 +7302,7 @@ function FeatureOverview({ h: h15, t, features, React: React16, request: request
         { key: id2, className: "mvp_featureGroup" },
         h15("h4", { className: "mvp_cardTitle" }, label2("group." + id2)),
         h15("ul", null, items.map(row))
-      ) : null),
-      guide
+      ) : null)
     )
   );
 }
@@ -7786,15 +7830,18 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     );
   }
   function ModelVisibilitySection({ t, state }) {
-    const [view, setView] = React14.useState({ active: "providers", catalog: false, tools: false });
+    const [view, setView] = React14.useState({ active: "providers", catalog: false, tools: false, toolPage: "tools", modules: false });
     const directoryId = React14.useId();
     const toolsId = React14.useId();
+    const modulesId = React14.useId();
     const featuresKnown = state.source === "host" && Array.isArray(state.learned?.features);
     const features = featuresKnown ? state.learned.features : EMPTY2;
     const canSetSourceMode = features.includes("verifySourceModes");
     const supportsVerify = canSetSourceMode || features.includes("verifyWeb");
     const observeVerify = !featuresKnown || features.includes("verify") || supportsVerify;
-    const activeTools = view.active === "tools";
+    const inTools = view.active === "tools";
+    const activeTools = inTools && view.toolPage === "tools";
+    const activeModules = inTools && view.toolPage === "modules";
     const vis = useSource(visibilityStore);
     const [pickerError, setPickerError] = React14.useState(false);
     const canReadNotes = featureEnabled(state, "subagent-descriptions") && (!featuresKnown || features.includes("subagentDescriptions"));
@@ -7820,8 +7867,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         }
       }),
       pickerError ? h13("p", { key: "picker-error", role: "alert", className: "mvp_cardNote" }, t("page.visibilityFailed")) : null,
-      state?.features ? h13(React14.Fragment, { key: "feature-overview" }, renderFeatureOverview({ h: h13, t, React: React14, request: request2, features: state.features })) : null,
-      activeTools && featureEnabled(state, "command-mode") && commandMode && (!featuresKnown || features.includes("commandMode")) ? h13(CommandModeSettings, { key: "command", api: commandMode, t }) : null,
+      inTools && featureEnabled(state, "command-mode") && commandMode && (!featuresKnown || features.includes("commandMode")) ? h13(CommandModeSettings, { key: "command", api: commandMode, t }) : null,
       subagentDescriptions && keepNotes ? h13("div", { key: "notes", hidden: !canReadNotes }, h13(SubagentDescriptions, { api: subagentDescriptions, catalog: state, t })) : null,
       !canReadNotes && keepNotes ? h13("p", { key: "notes-paused", className: "mvp_cardNote", role: "status" }, t("directory.notesUnavailable")) : null,
       featureEnabled(state, "capability-verifier") && h13(VerifyPanel, {
@@ -7839,7 +7885,8 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       }),
       h13(AboutPanel, { key: "about:" + state.epoch, t, features, active: activeTools })
     ] : null);
-    const sections = [["providers", "page.providers"], ["catalog", "page.title", directoryId], ["tools", "page.tools", toolsId]];
+    const sections = [["providers", "page.providers"], ["catalog", "page.title", directoryId], ["tools", "page.tools", view.toolPage === "modules" ? modulesId : toolsId]];
+    const toolPages = [["tools", "page.tools", toolsId], ["modules", "features.title", modulesId]];
     return h13(
       React14.Fragment,
       null,
@@ -7854,11 +7901,27 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           onClick: () => setView((previous) => ({ ...previous, active: id2, [id2]: true }))
         }, t(label2)))
       ),
+      inTools && h13(
+        "nav",
+        { className: "mvp_toolsNav", "aria-label": t("features.sections"), "data-mvp-tool-view": view.toolPage },
+        toolPages.map(([id2, label2, panel]) => h13("button", {
+          key: id2,
+          type: "button",
+          "aria-pressed": id2 === view.toolPage,
+          "aria-controls": panel,
+          onClick: () => setView((previous) => ({ ...previous, toolPage: id2, [id2]: true }))
+        }, t(label2)))
+      ),
       h13(
         "div",
         { className: "mvp_page", hidden: view.active === "providers" },
         view.catalog ? h13(ModelDirectory, { t, state, features, active: view.active === "catalog", directoryId }) : h13("section", { id: directoryId, hidden: true }),
-        tools
+        tools,
+        h13(
+          "section",
+          { className: "mvp_modules", id: modulesId, "aria-label": t("features.title"), hidden: !activeModules },
+          view.modules && h13(FeatureOverview, { h: h13, t, React: React14, request: request2, features: state.features })
+        )
       )
     );
   }

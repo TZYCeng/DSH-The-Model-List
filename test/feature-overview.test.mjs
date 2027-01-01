@@ -39,15 +39,16 @@ test('registry resolves dependencies, rejects cycles, and protects active regist
   assert.throws(() => cyclic.manifest(), /cycle/)
 })
 
-test('feature panel loads lazily, distinguishes pending changes and prevents false success on error', async () => {
-  const { renderFeatureOverview } = await import('../client-src/feature-overview.mjs')
+test('module page loads on mount, applies switches and manages the guide without another disclosure', async () => {
+  const { FeatureOverview } = await import('../client-src/feature-overview.mjs')
   const { FEATURE_ZH, FEATURE_EN } = await import('../client-src/feature-strings.mjs')
   assert.deepEqual(Object.keys(FEATURE_EN), Object.keys(FEATURE_ZH))
   const h = (type, props, ...children) => ({ type, props, children })
   const values = []
-  let cursor = 0
+  const current = { current: null }
+  let cursor = 0, mount
   const React = {
-    useId: () => 'overview', useEffect() {}, useRef: () => ({ current: null }),
+    useId: () => 'overview', useEffect(effect) { mount = effect }, useRef: () => current,
     useState(initial) {
       const i = cursor++
       if (values.length <= i) values.push(initial)
@@ -55,15 +56,16 @@ test('feature panel loads lazily, distinguishes pending changes and prevents fal
     },
   }
   const calls = []
-  const features = createFeatureManifest().features
+  let selected = normalizeFeatureSelection(), guide = null
   const request = async (path, signal, body) => {
-    calls.push(path)
+    calls.push({ path, body })
     if (body?.id === 'backup') throw new Error('storage unavailable')
-    return { features, writable: true, pending: !!body, guide: null }
+    if (body?.id === 'verification-guide') {
+      guide = path === '/features/install' ? [{ key: 'checks', zh: { title: '校验说明', text: '说明内容' } }] : null
+    } else if (body) selected = changeFeatureSelection(selected, body.id, body.enabled)
+    return { ...createFeatureManifest(selected), writable: true, pending: !selected.includes('capability-verifier'), guide }
   }
   const t = key => { assert.ok(FEATURE_ZH[key], key); return FEATURE_ZH[key] }
-  assert.equal(renderFeatureOverview({ h, t }), null)
-  const view = renderFeatureOverview({ h, t, features, React, request })
   const render = () => {
     cursor = 0
     const rows = []
@@ -73,21 +75,38 @@ test('feature panel loads lazily, distinguishes pending changes and prevents fal
       rows.push(node)
       node.children.forEach(visit)
     }
-    visit(view.type(view.props))
+    visit(FeatureOverview({ h, t, React, request, features: createFeatureManifest().features }))
     return rows
   }
   const button = name => render().find(n => n.type === 'button' && n.props['aria-label'] === name)
   assert.equal(button('下载并安装 · 能力校验指南'), undefined)
   assert.deepEqual(calls, [])
-  render()[0].props.onToggle({ currentTarget: { open: true } })
+  const cleanup = mount()
+  assert.ok(render().some(n => n.type === 'progress'))
   await Promise.resolve()
-  assert.deepEqual(calls, ['/features/manage'])
+  assert.deepEqual(calls, [{ path: '/features/manage', body: undefined }])
+  assert.ok(!render().some(n => n.type === 'details'))
+  const install = button('下载并安装 · 能力校验指南').props.onClick
+  const downloading = install()
+  assert.equal(button('停用 · 能力校验').props.disabled, true)
+  await install(); await downloading
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls.at(-1), { path: '/features/install', body: { id: 'verification-guide' } })
+  assert.ok(render().some(n => n.type === 'summary' && n.children.includes('校验说明')))
+  await button('移除 · 能力校验指南').props.onClick()
+  assert.deepEqual(calls.at(-1), { path: '/features/change', body: { id: 'verification-guide', enabled: false } })
   assert.ok(button('下载并安装 · 能力校验指南'))
   const check = button('停用 · 能力校验')
   assert.ok(render().some(n => n.props?.id === check.props['aria-describedby'] && n.children[0] === FEATURE_ZH['features.cascade']))
   await check.props.onClick()
   assert.ok(render().some(n => n.children.includes(FEATURE_ZH['features.restart'])))
+  assert.equal(render().filter(n => n.type === 'p' && n.children[0]?.includes('重载后停用')).length, 2)
+  assert.ok(button('启用 · 能力校验'))
+  await button('启用 · 批量设置推理档位').props.onClick()
+  assert.ok(button('停用 · 能力校验'))
+  assert.ok(!render().some(n => n.children.includes(FEATURE_ZH['features.restart'])))
   await button('停用 · 备份与恢复').props.onClick()
   assert.ok(render().some(n => n.props?.role === 'alert' && n.children[0] === FEATURE_ZH['features.saveError']))
   assert.ok(!render().some(n => n.children.some(text => typeof text === 'string' && text.includes(FEATURE_ZH['features.saved']))))
+  cleanup()
 })
