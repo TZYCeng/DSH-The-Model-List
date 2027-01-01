@@ -57,9 +57,9 @@ function marked(model, suffix) {
 }
 
 /** Build once per visibility or override list, not once per model or session. */
-export function makeProjection(value, entries = EMPTY) {
+export function createVisibilityPolicy(value, entries = EMPTY) {
   const preferences = value?.preferences
-  if (preferences?.takeover === false) return catalog => catalog
+  if (preferences?.takeover === false) return null
   const hidden = hiddenIndex(value?.[FIELD])
   const rank = ranking(preferences)
   // Native Session rows usually lack kind. Use the exact manual fact only
@@ -68,20 +68,34 @@ export function makeProjection(value, entries = EMPTY) {
   for (const entry of entries) {
     if (MODEL_KINDS.includes(entry?.kind)) kinds.set(keyOf(entry.provider, entry.model), entry.kind)
   }
-  return (catalog, current = catalog?.current ?? catalog?.default) => {
+  return {
+    rank,
+    visible(provider, id, kind, name) {
+      const override = kinds.size ? kinds.get(keyOf(provider, id)) : undefined
+      return !hidden.hasRoute(provider, id, override ?? kind, name)
+    },
+  }
+}
+
+// Host sends the ordered rows without decoration. Browser-only marks are never
+// serialized into another client's catalog or written back as adapter names.
+// A selected model remains a valid route, not an exception to menu visibility.
+export function makeProjection(value, entries, { decorate = true } = {}) {
+  const policy = createVisibilityPolicy(value, entries)
+  if (!policy) return catalog => catalog
+  const { rank } = policy
+  return catalog => {
     if (!Array.isArray(catalog?.groups)) return catalog
     let changed = false
     const groups = []
     for (const group of catalog.groups) {
-      if (!Array.isArray(group?.models)) return catalog
+      if (typeof group?.id !== 'string' || !Array.isArray(group.models)) return catalog
       const visible = []
       for (const row of group.models) {
+        if (typeof row?.id !== 'string') return catalog
         const model = originals.get(row) ?? row
-        const key = kinds.size || !rank.empty ? keyOf(group.id, model.id) : undefined
-        if (!matches(current, group.id, model.id) && !matches(catalog.pending, group.id, model.id) &&
-            !matches(catalog.default, group.id, model.id) &&
-            hidden.hasRoute(group.id, model.id, kinds.get(key) ?? model.kind, model.name)) continue
-        visible.push(marked(row, rank.empty ? '' : rank.suffix(key)))
+        if (!policy.visible(group.id, model.id, model.kind, model.name)) continue
+        visible.push(decorate ? marked(row, rank.empty ? '' : rank.suffix(keyOf(group.id, model.id))) : model)
       }
       const models = sorted(visible, group.id, rank)
       if (models.length === group.models.length && models.every((m, i) => m === group.models[i])) groups.push(group)

@@ -197,7 +197,7 @@ function component(React, form) {
   }
   return function FamilyPicker(props) {
     const preferences = React.useSyncExternalStore(fn => form.subscribe(fn), () => form.getSnapshot()?.value?.preferences)
-    return props.picker ? h(Choices, { ...props, preferences }) : null
+    return props.picker && preferences?.takeover !== false ? h(Choices, { ...props, preferences }) : null
   }
 }
 

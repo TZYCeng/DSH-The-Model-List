@@ -76,7 +76,7 @@ function routeLabel(checker) {
 const noSubscription = () => () => {}
 const noBulk = () => null
 
-export function VerifyPanel({ verify, catalog, t, canUse, active = true, observeVerify = true, canFullScan = false, canSetMode = false, canSetSourceMode = false, onFinished }) {
+export function VerifyPanel({ verify, catalog, pickerGroups, t, canUse, active = true, observeVerify = true, canFullScan = false, canSetMode = false, canSetSourceMode = false, onFinished }) {
   const cachedVerify = verify.getSnapshot()
   const keepVerify = cachedVerify.pending || cachedVerify.snapshot?.state?.running || cachedVerify.snapshot?.state?.pendingWrite
   const state = React.useSyncExternalStore(observeVerify || keepVerify ? verify.subscribe : noSubscription, verify.getSnapshot)
@@ -125,11 +125,14 @@ export function VerifyPanel({ verify, catalog, t, canUse, active = true, observe
   const needsFull = policy.overwrite && !selectedFull
   const writeBack = usesChecker && !policy.protectedMode && pick.writeBack
   const groups = catalog?.groups
-  const routeOptions = React.useMemo(() => checkerRoutesOf(groups), [groups])
+  // The checker is selected from the visible catalog. Its work still covers
+  // all managed models, and an in-flight checker keeps its original identity.
+  const choices = running ? groups : pickerGroups ?? groups
+  const routeOptions = React.useMemo(() => checkerRoutesOf(choices), [choices])
   const selectedRoute = running && progress?.checker ? progress.checker : pick
   const route = routeOptions.find((entry) => entry.id === selectedRoute.provider) ?? null
-  const models = React.useMemo(() => checkerModelsOf((groups ?? []).find((group) => group.id === selectedRoute.provider)),
-    [groups, selectedRoute.provider])
+  const models = React.useMemo(() => checkerModelsOf((choices ?? []).find((group) => group.id === selectedRoute.provider)),
+    [choices, selectedRoute.provider])
   const validModel = models.some((model) => model.id === selectedRoute.model)
   const auxiliary = usesChecker && hasAuxiliary && pick.auxiliary && !running
   const missingChecker = usesChecker && !auxiliary && (route === null || !validModel)
@@ -272,12 +275,14 @@ export function VerifyPanel({ verify, catalog, t, canUse, active = true, observe
   )
 
   return h('div', { className: 'mvp_card mvp_checker' },
+    h('strong', { className: 'mvp_cardTitle mvp_checkerTitle', id: panelId + '-title' }, t('checker.title')),
     h('div', { className: 'mvp_checkerBar' },
-      h('button', { type: 'button', className: 'mvp_checkerHead', 'aria-expanded': open, 'aria-controls': open ? panelId : undefined, onClick: () => setOpen((previous) => !previous) },
+      h('button', { type: 'button', className: 'mvp_checkerHead', 'aria-labelledby': panelId + '-title ' + panelId + '-summary',
+        'aria-describedby': errors.length ? panelId + '-badge' : undefined,
+        'aria-expanded': open, 'aria-controls': open ? panelId : undefined, onClick: () => setOpen((previous) => !previous) },
         h('span', { className: 'mvp_chevron', 'aria-hidden': true }),
-        h('span', { className: 'mvp_checkerTitle' }, t('checker.title')),
-        h('span', { className: 'mvp_checkerSummary', 'aria-live': 'polite', 'aria-atomic': true }, summary),
-        errors.length > 0 ? h('span', { className: 'mvp_badge' }, t('checker.errorBadge', { count: errors.length })) : null,
+        h('span', { className: 'mvp_checkerSummary', id: panelId + '-summary', 'aria-live': 'polite', 'aria-atomic': true }, summary),
+        errors.length > 0 ? h('span', { className: 'mvp_badge', id: panelId + '-badge' }, t('checker.errorBadge', { count: errors.length })) : null,
       ),
       running ? h('button', { type: 'button', className: 'mvp_button', disabled: cancelLocked,
         title: t(!runId ? 'checker.stopNoId' : 'checker.cancelTitle'), onClick: cancel }, t(stopping ? 'checker.stopping' : 'checker.cancel')) : null,

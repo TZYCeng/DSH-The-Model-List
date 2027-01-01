@@ -143,6 +143,23 @@ function renderPanel(progress = {}, options = {}) {
   }
 }
 
+test('checker title stays in the card heading; the summary toggles the linked control panel', () => {
+  const panel = renderPanel()
+  const heading = () => panel.byClass('mvp_checkerTitle')[0]
+  const toggle = () => panel.byClass('mvp_checkerHead')[0]
+  assert.equal(heading().type, 'strong')
+  assert.equal(panel.text(heading()), panel.t('checker.title'))
+  assert.equal(toggle().type, 'button')
+  assert.equal(toggle().props['aria-expanded'], false)
+  assert.equal(toggle().props['aria-labelledby'].split(' ')[0], heading().props.id)
+  panel.open()
+  assert.equal(toggle().props['aria-expanded'], true)
+  assert.ok(toggle().props['aria-controls'])
+  assert.equal(panel.findAll(n => n.props.id === toggle().props['aria-controls']).length, 1)
+  panel.open()
+  assert.equal(toggle().props['aria-expanded'], false)
+})
+
 const RUNNING = {
   running: true,
   phase: 'verifying',

@@ -16,17 +16,19 @@ If the picker saved you a few clicks, [star the repository on GitHub](https://gi
 
 ## Manage models
 
-**Settings → Models** has four tabs: **Providers**, **Model directory**, **Model tools**, and **Feature modules**.
+**Settings → Models** has four tabs: **Providers**, **Model directory**, **Model tools**, and **Feature modules**. Find the version and GitHub links below the providers.
+
+**Model tools → Model pickers → Manage DSH model lists** applies your visibility and sorting choices to chat, subagent candidates and remote pickers that use the DSH catalog. Turn it off to restore native choices. Your full directory, saved subagent settings and model permissions remain intact.
 
 In **Model directory**:
 
 - **Sync models.** The provider dropdown above the filters defaults to all eligible providers. Choose **Sync all**, review the provider list and confirm once for the batch. For a single provider, select it and click **Sync models** to update it directly. Model filters do not limit sync. Only supported DSH custom providers are included, not built-in accounts or OFM.
-- **Show or hide a group.** Each action counts only matching routes that would change. If three out of ten matching routes are hidden, you can show three or hide seven. Collapsing the group does not change those counts. Different providers count separately even for the same model.
+- **Show all or hide all.** The buttons apply to the entire directory or just the matching routes when filters are set. Check the affected routes before confirming. Collapsing a group does not change the scope. Each provider counts separately, even for the same model.
 - **Export models CSV.** Download a report of model visibility and capabilities across all providers. The report is for reference only. Backup, restore and import are no longer available. Existing backup files are left untouched.
 
 **Sync changes the provider’s model list.** It adds new models and removes models missing from a complete upstream list. Models that remain keep their settings and relative order. If the request fails, the response is empty or incomplete, or the configuration changes during sync, the plugin skips that provider without clearing its list.
 
-**Model tools** and **Feature modules** share two groups: **Models and checks** and **Agents and commands**. Use the tools on the first page and choose which modules are active on the second. After changing them, reload the plugin or restart DSH and refresh the page. Enabling a module enables its prerequisites; disabling a prerequisite also disables its dependents. Manage the separate response compatibility plugin in DSH’s plugin manager.
+**Model tools** and **Feature modules** share two groups: **Models and checks** and **Agents and commands**. The model directory is required. Optional modules can be disabled or uninstalled and reinstalled from their row. Bundled code stays on disk. Enabling a module restores its prerequisites; disabling or removing one affects its dependents. Reload the plugin or restart DSH when prompted. **Response compatibility** has a switch only. Installing `dsh-cc-relay` automatically suspends this bundle’s response processing without modifying that plugin or discarding your preference.
 
 Verification uses the DSH auxiliary model by default. If it is unavailable, clear the option and choose a checker manually. You can download the read-only verification guide from GitHub on demand or remove the local copy. The guide contains data only; no remote code is installed or executed.
 

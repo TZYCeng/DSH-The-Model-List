@@ -25,7 +25,7 @@ test('simple keys are unchanged; exact route tags are injective and disjoint fro
   assert.equal(routeFields('a/b/c'), null, 'ambiguous legacy route keys must not be split')
 })
 
-test('old slash blankets retain all baseline routes even across partial catalogs; current selection alone is retained', () => {
+test('old slash blankets hide every ambiguous candidate while preserving current selection metadata', () => {
   const old = ['gone/m', 'a/b/c', 'future-metadata']
   assert.deepEqual(states(old), [true, true, false])
   const partial = editHiddenRoutes(old, [left], true) // only one of the routes was even present in this editor
@@ -37,8 +37,10 @@ test('old slash blankets retain all baseline routes even across partial catalogs
   const store = { getSnapshot: () => base }; let base = { groups, current: left }
   const record = patchDirectoryStore(store, form)
   const ids = () => store.getSnapshot().groups.flatMap(g => g.models.map(m => [g.id,m.id]))
-  assert.deepEqual(ids(), [['a/b','c'],['other','m']])
-  base = { ...base, current: right }; assert.deepEqual(ids(), [['a','b/c'],['other','m']])
+  assert.deepEqual(ids(), [['other','m']])
+  assert.equal(store.getSnapshot().current, left)
+  base = { ...base, current: right }; assert.deepEqual(ids(), [['other','m']])
+  assert.equal(store.getSnapshot().current, right)
   hidden = partial; base = { ...base, current: null }; assert.deepEqual(ids(), [['a/b','c'],['other','m']])
   assert.deepEqual(toModelListCsv({ groups }, { hidden }).trim().split('\r\n').slice(1).map(row => row.split(',')[2]), ['0','1','0'])
   record.restore(); assert.equal(store.getSnapshot(), base)

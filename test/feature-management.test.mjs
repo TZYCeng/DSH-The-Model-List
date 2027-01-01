@@ -29,7 +29,11 @@ test('changes are serialized and affect live registrations only on reload', asyn
   assert.equal(reloaded.status().pending, false)
   for (const id of ['bulk-efforts', 'capability-verifier', 'command-mode']) assert.equal(enabled(reloaded.manifest(), id), false)
   await assert.rejects(reloaded.change({ id: 'model-catalog', enabled: false }))
-  await assert.rejects(reloaded.change({ id: 'response-compat', enabled: false }))
+  await assert.rejects(reloaded.uninstall({ id: 'response-compat' }))
+  const responseOff = await reloaded.change({ id: 'response-compat', enabled: false })
+  assert.equal(enabled(responseOff, 'response-compat'), false)
+  assert.equal(enabled(createFeatureManager({ file }).manifest(), 'response-compat'), false)
+  assert.equal(responseOff.pending, false, 'response compatibility can change without a reload')
   assert.equal((await reloaded.change({ id: 'bulk-efforts', enabled: true })).pending, true)
   assert.equal(enabled(reloaded.status(), 'capability-verifier'), true)
 })
@@ -43,9 +47,12 @@ test('retired choices are ignored on load without resetting or rewriting other p
   assert.equal(enabled(manager.manifest(), 'backup'), undefined)
   assert.equal(enabled(manager.manifest(), 'command-mode'), true)
   assert.equal(enabled(manager.manifest(), 'capability-verifier'), false)
+  assert.equal(enabled(manager.manifest(), 'response-compat'), true, 'upgrading a legacy selection retains compatibility')
   assert.equal(await readFile(file, 'utf8'), previous)
   await manager.change({ id: 'subagent-descriptions', enabled: true })
-  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).selected, ['model-catalog', 'command-mode', 'subagent-descriptions'])
+  const stored = JSON.parse(await readFile(file, 'utf8'))
+  assert.equal(stored.responseEnabled, true)
+  assert.deepEqual(stored.selected.filter(id => id !== 'response-compat'), ['model-catalog', 'command-mode', 'subagent-descriptions'])
 })
 
 test('fixed release asset is verified and can be removed without a Host restart', async t => {
@@ -68,7 +75,15 @@ test('fixed release asset is verified and can be removed without a Host restart'
   const next = createFeatureManager({ file })
   assert.deepEqual(next.status().guide, first.guide)
   await next.change({ id: GUIDE_ID, enabled: false })
+  const paused = createFeatureManager({ file, download })
+  assert.deepEqual(paused.status().guide, first.guide)
+  assert.equal(paused.status().guideEnabled, false)
+  assert.equal((await paused.change({ id: GUIDE_ID, enabled: true })).guideEnabled, true)
+  assert.equal(calls, 1, 'toggling a local guide never downloads it again')
+  await paused.uninstall({ id: GUIDE_ID })
   assert.equal(createFeatureManager({ file }).status().guide, null)
+  assert.deepEqual((await paused.install({ id: GUIDE_ID })).guide, first.guide)
+  assert.equal(calls, 2)
 })
 
 test('invalid downloaded data does not replace settings; unreadable files stay intact', async t => {
@@ -101,6 +116,13 @@ test('management routes expose only validated changes and the fixed guide', asyn
   assert.equal(change.status, 200)
   assert.equal((await change.json()).value.pending, true)
   assert.equal((await call('install', { id: GUIDE_ID })).status, 200)
+  assert.equal((await call('uninstall', { id: GUIDE_ID })).status, 200)
+  for (const id of ['model-catalog', 'response-compat', 'unlisted']) {
+    assert.equal((await call('uninstall', { id })).status, 400)
+  }
+  const row = async (action, id) => (await (await call(action, { id })).json()).value.features.find(item => item.id === id)
+  assert.equal((await row('uninstall', 'command-mode')).installed, false)
+  assert.equal((await row('install', 'command-mode')).installed, true)
 })
 
 test('release download follows the asset host and validates the exact release content', async () => {

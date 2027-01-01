@@ -58,10 +58,14 @@ test('module page loads on mount, applies switches and manages the guide without
   assert.deepEqual(Object.keys(FEATURE_EN), Object.keys(FEATURE_ZH))
   const h = (type, props, ...children) => ({ type, props, children })
   const values = []
-  const current = { current: null }
-  let cursor = 0, mount
+  let cursor = 0, mount, onActive
   const React = {
-    useId: () => 'overview', useEffect(effect) { mount = effect }, useRef: () => current,
+    useId: () => 'overview',
+    useEffect(effect, deps) {
+      if (!deps.length) mount = effect
+      else if (deps.length === 1) onActive = effect
+    },
+    useRef(initial) { return values[cursor++] ??= { current: initial } },
     useState(initial) {
       const i = cursor++
       if (values.length <= i) values.push(initial)
@@ -69,14 +73,22 @@ test('module page loads on mount, applies switches and manages the guide without
     },
   }
   const calls = []
-  let selected = normalizeFeatureSelection(), guide = null
+  let selected = normalizeFeatureSelection(), guide = null, guideEnabled = false, responseBlock = null
+  const removed = new Set()
   const request = async (path, signal, body) => {
     calls.push({ path, body })
     if (body?.id === 'command-mode') throw new Error('storage unavailable')
     if (body?.id === 'verification-guide') {
-      guide = path === '/features/install' ? [{ key: 'checks', zh: { title: '校验说明', text: '说明内容' } }] : null
-    } else if (body) selected = changeFeatureSelection(selected, body.id, body.enabled)
-    return { ...createFeatureManifest(selected), writable: true, pending: !selected.includes('capability-verifier'), guide }
+      if (path === '/features/install') guide = [{ key: 'checks', zh: { title: '校验说明', text: '说明内容' } }]
+      if (path === '/features/uninstall') guide = null
+      guideEnabled = Boolean(guide) && body.enabled !== false
+    } else if (body) {
+      if (path === '/features/uninstall') removed.add(body.id)
+      if (path === '/features/install') removed.delete(body.id)
+      selected = changeFeatureSelection(selected, body.id, path === '/features/change' ? body.enabled : path === '/features/install')
+    }
+    return { ...createFeatureManifest(selected, { removed, responseBlock }), writable: true,
+      pending: !selected.includes('capability-verifier'), guide, guideEnabled }
   }
   const t = key => { assert.ok(FEATURE_ZH[key], key); return FEATURE_ZH[key] }
   const render = () => {
@@ -95,15 +107,20 @@ test('module page loads on mount, applies switches and manages the guide without
   assert.equal(button('下载并安装 · 能力校验指南'), undefined)
   assert.deepEqual(calls, [])
   const cleanup = mount()
+  onActive()
   assert.ok(render().some(n => n.type === 'progress'))
   await Promise.resolve()
   assert.deepEqual(calls, [{ path: '/features/manage', body: undefined }])
   assert.ok(!render().some(n => n.type === 'details'))
   assert.deepEqual(render().filter(n => n.type === 'h4').map(n => n.children[0]), ['模型与校验', '代理与命令'])
   const switches = render().filter(n => n.props?.role === 'switch')
-  assert.deepEqual(switches.map(n => n.props['aria-label']), ['能力校验', '批量设置推理档位', '默认辅助模型', '子代理模型说明', '命令模式'])
+  assert.deepEqual(switches.map(n => n.props['aria-label']), ['能力校验', '批量设置推理档位', '默认辅助模型', '响应兼容', '子智能体模型与描述', '注入指挥指令'])
   assert.ok(switches.every(n => n.props['aria-checked'] === true && !n.props.disabled))
-  assert.ok(render().some(n => n.type === 'p' && n.children[0].includes('模型目录') && n.children[0].includes('响应兼容')))
+  assert.ok(render().some(n => n.props?.className === 'mvp_featureName' && n.children.includes('模型目录')))
+  assert.ok(render().some(n => n.type === 'span' && n.children.includes(FEATURE_ZH['features.required'])))
+  assert.equal(button('模型目录'), undefined)
+  for (const title of ['模型目录', '响应兼容']) assert.equal(button('卸载 · ' + title), undefined)
+  for (const title of ['能力校验', '批量设置推理档位', '默认辅助模型', '子智能体模型与描述', '注入指挥指令']) assert.ok(button('卸载 · ' + title))
   const install = button('下载并安装 · 能力校验指南').props.onClick
   const downloading = install()
   assert.equal(button('能力校验').props.disabled, true)
@@ -111,9 +128,44 @@ test('module page loads on mount, applies switches and manages the guide without
   assert.equal(calls.length, 2)
   assert.deepEqual(calls.at(-1), { path: '/features/install', body: { id: 'verification-guide' } })
   assert.ok(render().some(n => n.type === 'summary' && n.children.includes('校验说明')))
-  await button('移除 · 能力校验指南').props.onClick()
+  await button('能力校验指南').props.onClick()
   assert.deepEqual(calls.at(-1), { path: '/features/change', body: { id: 'verification-guide', enabled: false } })
+  assert.equal(button('能力校验指南').props['aria-checked'], false)
+  assert.equal(button('下载并安装 · 能力校验指南'), undefined)
+  assert.equal(render().some(n => n.type === 'summary' && n.children.includes('校验说明')), false)
+  button('卸载 · 能力校验指南').props.onClick()
+  assert.equal(button('能力校验指南').props.disabled, true)
+  button('取消 · 能力校验指南').props.onClick()
+  assert.equal(calls.length, 3)
+  button('卸载 · 能力校验指南').props.onClick()
+  await button('确认卸载 · 能力校验指南').props.onClick()
+  assert.deepEqual(calls.at(-1), { path: '/features/uninstall', body: { id: 'verification-guide' } })
   assert.ok(button('下载并安装 · 能力校验指南'))
+  button('卸载 · 默认辅助模型').props.onClick()
+  let prevented = false, stopped = false
+  const row = render().find(n => n.type === 'li' && n.props.key === 'official-auxiliary-model')
+  row.props.onKeyDown({ key: 'Escape', preventDefault() { prevented = true }, stopPropagation() { stopped = true } })
+  assert.ok(prevented && stopped)
+  assert.equal(button('确认卸载 · 默认辅助模型'), undefined)
+  assert.equal(button('默认辅助模型').props.disabled, false)
+  assert.equal(calls.length, 4, 'Escape does not commit a removal')
+  button('卸载 · 默认辅助模型').props.onClick()
+  await button('确认卸载 · 默认辅助模型').props.onClick()
+  assert.deepEqual(calls.at(-1), { path: '/features/uninstall', body: { id: 'official-auxiliary-model' } })
+  assert.equal(button('默认辅助模型'), undefined)
+  await button('重新安装 · 默认辅助模型').props.onClick()
+  assert.deepEqual(calls.at(-1), { path: '/features/install', body: { id: 'official-auxiliary-model' } })
+  assert.equal(button('默认辅助模型').props['aria-checked'], true)
+  await button('响应兼容').props.onClick()
+  assert.deepEqual(calls.at(-1), { path: '/features/change', body: { id: 'response-compat', enabled: false } })
+  assert.equal(button('响应兼容').props['aria-checked'], false)
+  await button('响应兼容').props.onClick()
+  responseBlock = 'dsh-cc-relay'
+  onActive(); await Promise.resolve()
+  assert.equal(button('响应兼容').props.disabled, true)
+  assert.equal(button('响应兼容').props['aria-checked'], false)
+  assert.ok(render().some(n => n.children[0] === FEATURE_ZH['features.relayConflict']))
+  assert.equal(button('能力校验').props.disabled, false)
   const check = button('能力校验')
   assert.ok(render().some(n => n.props?.id === check.props['aria-describedby'] && n.children[0] === FEATURE_ZH['features.cascade']))
   await check.props.onClick()
@@ -127,8 +179,8 @@ test('module page loads on mount, applies switches and manages the guide without
   await bulk.props.onClick()
   assert.equal(button('能力校验').props['aria-checked'], true)
   assert.equal(status(), FEATURE_ZH['features.saved'])
-  await button('命令模式').props.onClick()
-  assert.equal(button('命令模式').props['aria-checked'], true)
+  await button('注入指挥指令').props.onClick()
+  assert.equal(button('注入指挥指令').props['aria-checked'], true)
   assert.ok(render().some(n => n.props?.role === 'alert' && n.children[0] === FEATURE_ZH['features.saveError']))
   assert.ok(!render().some(n => n.children.some(text => typeof text === 'string' && text.includes(FEATURE_ZH['features.saved']))))
   cleanup()

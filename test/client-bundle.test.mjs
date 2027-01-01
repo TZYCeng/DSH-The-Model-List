@@ -63,8 +63,7 @@ test('client.js registers under the exact package name', () => {
 test('client.js factory returns a usable module', () => {
   const { exported } = loadClient()
   assert.ok(Array.isArray(exported.inject))
-  assert.ok(exported.inject.includes('slots'))
-  assert.ok(exported.inject.includes('locale'))
+  assert.deepEqual(Array.from(exported.inject), ['slots', 'locale', 'remote'])
   assert.equal(typeof exported.apply, 'function')
 })
 
@@ -114,7 +113,9 @@ test('only Model tools exposes the native auxiliary picker and its retry state, 
   assert.ok(MODELS_CSS.includes(`:scope:has(> ${footer} ${toolView}) {`))
   assert.ok(MODELS_CSS.includes(`& > ${error} { display: block; }`))
   assert.ok(MODELS_CSS.includes('div:has(button[aria-haspopup="menu"])'))
-  assert.ok(WALLPAPER_MODELS_CSS.includes(`:scope > ${AUXILIARY_CARD} > div:first-child > h3::before`))
+  const heading = `:scope > ${AUXILIARY_CARD} > div:first-child > h3::before`
+  assert.ok(MODELS_CSS.includes(`${heading},\n  .mvp_page :is(.mvp_title, .mvp_cardTitle)::before`))
+  assert.ok(!WALLPAPER_MODELS_CSS.includes(heading), 'theme-specific styles must not duplicate the shared heading')
 })
 
 test('Wallpaper Engine styles stay in Models and leave the settings backdrop to DSH', () => {

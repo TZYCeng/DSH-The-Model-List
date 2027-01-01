@@ -17,7 +17,11 @@ export function normalizeFeatureManifest(value) {
       version: typeof row.version === 'string' ? row.version : null,
       enabled: row.enabled !== false,
       defaultEnabled: row.defaultEnabled !== false,
-      removable: row.removable !== false,
+      installed: row.installed !== false,
+      locked: row.locked === true,
+      blockedReason: typeof row.blockedReason === 'string' ? row.blockedReason : null,
+      pending: typeof row.pending === 'boolean' ? row.pending : undefined,
+      removable: id !== 'model-catalog' && id !== 'response-compat' && row.removable !== false,
       requires: Array.isArray(row.requires) ? row.requires.filter(item => typeof item === 'string') : [],
     })
   }

@@ -19,7 +19,8 @@ import { makeSection } from './settings-section.mjs'
 import { installComposerFilter } from './composer-filter.mjs'
 import { SUBAGENT_DICT } from './subagent-view.mjs'
 
-const inject = ['slots', 'locale', 'remote', 'remote.session']
+// Settings uses same-origin routes. The native model RPC is an optional fallback.
+const inject = ['slots', 'locale', 'remote']
 
 function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, {

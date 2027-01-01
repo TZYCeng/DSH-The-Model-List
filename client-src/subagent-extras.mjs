@@ -1,7 +1,7 @@
 export const SUBAGENT_CSS = `
-.mvp_sad_select{display:flex;align-items:center;gap:8px}
-.mvp_sad_select>button:first-child{flex:1;justify-content:flex-start;text-align:start}
-.mvp_sad_select>button:first-child::before{margin-inline-end:6px}
+.mvp_sad_head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;cursor:default}
+.mvp_sad_head .mvp_sad_status{margin-inline-start:0}
+.mvp_sad_select{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 .mvp_sad_picker{display:grid;gap:6px;min-inline-size:0}
 .mvp_sad_candidates{display:grid;max-block-size:min(30vh,240px);overflow:auto;gap:2px;overscroll-behavior:contain}
 .mvp_sad_candidates .mvp_button{justify-content:space-between;gap:8px;min-inline-size:0;height:auto;padding-block:6px;text-align:start;overflow-wrap:anywhere;white-space:normal}

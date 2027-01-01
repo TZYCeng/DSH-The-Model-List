@@ -25,13 +25,20 @@ test('manual kinds are exact, outrank native and inferred kinds, and never repla
     [['a', local.model, 'b/c'], ['b', local.model], ['a/b', 'c']])
 })
 
-test('current, default and pending routes are protected even from manual non-chat kinds', () => {
+test('manual non-chat kinds hide even current, default and pending candidates without changing route metadata', () => {
   const [current, fallback, pending, other] = ['one', 'two', 'three', 'four'].map(model => ({ provider: 'p', model }))
   const routes = [current, fallback, pending, other]
   const base = { groups: [{ id: 'p', models: routes.map(({ model }) => ({ id: model })) }], current, default: fallback, pending }
   const project = makeProjection({ hidden: ['p/one'] }, routes.map(route => ({ ...route, kind: 'video' })))
-  assert.deepEqual(ids(project(base)), [['p', 'one', 'two', 'three']])
-  assert.deepEqual(ids(project({ ...base, pending: null })), [['p', 'one', 'two']])
+  const hidden = project(base)
+  assert.deepEqual(ids(hidden), [])
+  assert.equal(hidden.current, current)
+  assert.equal(hidden.default, fallback)
+  assert.equal(hidden.pending, pending)
+  const idle = project({ ...base, pending: null })
+  assert.deepEqual(ids(idle), [])
+  assert.equal(idle.pending, null)
+  assert.deepEqual(ids(base), [['p', 'one', 'two', 'three', 'four']])
 })
 
 test('a mounted directory and opt-in projection follow cold load, edits, clearing, restore and Host reset', async t => {

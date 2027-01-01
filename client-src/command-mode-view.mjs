@@ -32,7 +32,7 @@ export function CommandModeSettings({ api, t }) {
       h('button', { type: 'button', role: 'switch', className: 'mvp_switch', 'aria-labelledby': titleId,
         'aria-describedby': helpId, 'aria-checked': snapshot?.enabled === true, disabled, onClick: toggle },
       h('span', { className: 'mvp_thumb' }))),
-    h('span', { id: helpId, hidden: true }, t('commandMode.help')),
+    h('p', { id: helpId, className: 'mvp_cardNote' }, t('commandMode.description')),
     status ? h('p', { className: 'mvp_cardNote', role: 'status' }, t(status)) : null,
     snapshot && !snapshot.writable ? h('p', { className: 'mvp_cardNote' }, t('commandMode.readOnly')) : null,
     failed ? h('div', { className: 'mvp_commandModeActions', role: 'alert' },

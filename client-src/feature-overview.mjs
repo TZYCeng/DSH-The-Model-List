@@ -4,39 +4,68 @@ const knownNames = new Set([
   'model-catalog', 'official-auxiliary-model', 'response-compat', 'capability-verifier',
   'bulk-efforts', 'subagent-descriptions', 'command-mode',
 ])
+const guideId = 'verification-guide'
+const locks = new Map([
+  ['dsh-cc-relay', 'relayConflict'], ['relay-status-unknown', 'relayUnknown'],
+  ['response-disabled', 'responseDisabled'],
+])
 
-export function FeatureOverview({ h, t, features, React, request }) {
+export function FeatureOverview({ h, t, features, React, request, active = true }) {
   const label = key => t('features.' + key)
   const [state, setState] = React.useState(null)
   const [busy, setBusy] = React.useState('')
   const [error, setError] = React.useState(null)
   const [notice, setNotice] = React.useState('')
+  const [removing, setRemoving] = React.useState(null)
   const current = React.useRef(null)
+  const actionButtons = React.useRef(new Map())
+  const restoreAction = React.useRef(null)
   const hintId = React.useId()
   React.useEffect(() => {
-    void run('manage')
-    return () => {
-      current.current?.abort()
-      current.current = null
-    }
+    if (!active) restoreAction.current = null
+    if (removing || busy || !restoreAction.current) return
+    const target = actionButtons.current.get(restoreAction.current)
+    restoreAction.current = null
+    const doc = target?.ownerDocument
+    if (doc && !target.disabled && (!doc.activeElement || doc.activeElement === doc.body)) target.focus()
+  }, [removing, busy, active])
+  React.useEffect(() => () => {
+    current.current?.abort()
+    current.current = null
   }, [])
+  React.useEffect(() => {
+    // Recheck the independent response plugin when returning to this tab.
+    // Leaving the tab must not abort a write that may have reached the Host.
+    if (active) void run('manage')
+    else setRemoving(null)
+  }, [active])
 
   async function run(action, payload) {
     if (current.current) return
     const controller = new AbortController()
     current.current = controller
+    setRemoving(null)
     setError(null)
     setNotice('')
-    setBusy(action === 'install' ? 'downloading' : payload ? 'saving' : 'loading')
+    const download = action === 'install' && payload.id === guideId
+    setBusy(download ? 'downloading' : payload ? 'saving' : 'loading')
     try {
       const next = await request('/features/' + action, controller.signal, payload)
       if (controller.signal.aborted) return
       if (!Array.isArray(next?.features)) throw new Error('invalid feature manifest')
       setState(next)
-      if (payload) setNotice(action === 'install' ? 'installed' : payload.id === 'verification-guide' ? 'removed' : 'saved')
-    } catch {
+      if (payload) setNotice(action === 'install' ? 'installed' : action === 'uninstall' ? 'removed' : 'saved')
+    } catch (cause) {
+      // The processing entry or relay can change while the settings tab stays open.
+      // A conflict is not a successful write: fetch current locks without replaying it.
+      if (!controller.signal.aborted && payload && cause?.status === 409) {
+        try {
+          const next = await request('/features/manage', controller.signal)
+          if (!controller.signal.aborted && Array.isArray(next?.features)) setState(next)
+        } catch { /* Keep the last confirmed state and show the save error below. */ }
+      }
       if (!controller.signal.aborted) setError({
-        id: payload?.id, message: action === 'install' ? 'downloadError' : payload ? 'saveError' : 'loadError',
+        id: payload?.id, message: download ? 'downloadError' : payload ? 'saveError' : 'loadError',
       })
     } finally {
       if (current.current === controller) current.current = null
@@ -46,63 +75,73 @@ export function FeatureOverview({ h, t, features, React, request }) {
 
   const groups = groupFeatures(state?.features ?? features)
   const running = new Map(normalizeFeatureManifest(features).map(item => [item.id, item.enabled]))
-  const enabled = id => groups.get('models').some(item => item.id === id && item.enabled)
-  const disabled = Boolean(busy) || !state?.writable
-  const name = item => knownNames.has(item.id) ? label('name.' + item.id) : item.id
+  const models = groups.get('models')
+  const verifier = models.find(item => item.id === 'capability-verifier')
+  const bulk = models.find(item => item.id === 'bulk-efforts')
+  const disabled = Boolean(busy || !state?.writable || (error && !error.id))
   const note = (text, id) => h('p', { className: 'mvp_cardNote', id }, text)
-  const rowError = id => error?.id === id && h('div', { role: 'alert', className: 'mvp_editorError' }, label(error.message))
+  const button = (key, title, onClick, extra = {}) => h('button', {
+    type: 'button', className: 'mvp_button', disabled, 'aria-label': `${label(key)} · ${title}`, onClick, ...extra,
+  }, label(key))
 
   function row(item) {
-    const title = name(item)
-    const pending = state?.pending && running.has(item.id) && running.get(item.id) !== item.enabled
-    const dependency = item.id === 'capability-verifier' && enabled('bulk-efforts') ? 'cascade'
-      : item.id === 'bulk-efforts' && !enabled('capability-verifier') ? 'requires' : null
-    const hint = [pending && label(item.enabled ? 'pendingEnable' : 'pendingDisable'), dependency && label(dependency)].filter(Boolean).join(' · ')
-    const descriptionId = hint ? `${hintId}-${item.id}` : undefined
-    return h('li', { key: item.id, className: 'mvp_featureRow' },
-      h('div', null, title, hint && note(hint, descriptionId), rowError(item.id)),
-      h('button', {
-        type: 'button', className: 'mvp_switch', role: 'switch', disabled,
-        'aria-label': title, 'aria-checked': item.enabled, 'aria-describedby': descriptionId,
-        onClick: () => run('change', { id: item.id, enabled: !item.enabled }),
-      }, h('span', { className: 'mvp_thumb', 'aria-hidden': true })))
-  }
-
-  function guide() {
+    const { id, installed, enabled, removable } = item
+    const guide = id === guideId
+    const response = id === 'response-compat'
+    const title = guide ? label('guide') : knownNames.has(id) ? label('name.' + id) : id
+    const required = !removable && !response
+    const pending = !response && (item.pending ?? (state?.pending && running.has(id) && running.get(id) !== enabled))
+    const dependency = id === 'capability-verifier' && bulk?.enabled ? 'cascade'
+      : id === 'bulk-efforts' && !verifier?.enabled ? 'requires' : null
+    const reason = locks.get(item.blockedReason)
+    const hint = [reason && label(reason), guide && !installed && label('guide.note'),
+      pending && label(enabled ? 'pendingEnable' : 'pendingDisable'), dependency && label(dependency),
+    ].filter(Boolean).join(' · ')
+    const descriptionId = hint ? `${hintId}-${id}` : undefined
+    const locked = disabled || item.locked || Boolean(reason)
+    const confirm = removing === id
+    const ref = node => { if (node) actionButtons.current.set(id, node); else actionButtons.current.delete(id) }
+    const dismiss = () => { restoreAction.current = id; setRemoving(null) }
+    const commit = action => { restoreAction.current = id; void run(action, { id }) }
     const locale = label('guide.locale') === 'zh' ? 'zh' : 'en'
-    const payload = { id: 'verification-guide' }
-    const action = label(state.guide ? 'uninstall' : 'install')
-    return h('div', null,
+    return h('li', { key: id, onKeyDown: event => {
+      if (confirm && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss() }
+    } },
       h('div', { className: 'mvp_featureRow' },
-        h('div', null, label('guide'), !state.guide && note(label('guide.note'), `${hintId}-guide`), rowError(payload.id)),
-        h('button', {
-          type: 'button', className: 'mvp_button', disabled, 'aria-label': `${action} · ${label('guide')}`,
-          'aria-describedby': state.guide ? undefined : `${hintId}-guide`,
-          onClick: () => state.guide ? run('change', { ...payload, enabled: false }) : run('install', payload),
-        }, action)),
-      state.guide?.map(entry => h('details', { className: 'mvp_details', key: entry.key },
+        h('div', { className: 'mvp_featureName' }, title, hint && note(hint, descriptionId),
+          error?.id === id && h('div', { role: 'alert', className: 'mvp_editorError' }, label(error.message))),
+        h('div', { className: 'mvp_featureControls' },
+          required ? h('span', { className: 'mvp_summary' }, label('required'))
+            : !installed && removable ? button(guide ? 'install' : 'reinstall', title, () => commit('install'), { ref, disabled: locked })
+              : h(React.Fragment, null,
+                removable && button('uninstall', title, () => confirm ? dismiss() : setRemoving(id), {
+                  ref, className: 'mvp_button mvp_button--quiet', disabled: locked, 'aria-expanded': confirm,
+                }),
+                h('button', {
+                  type: 'button', className: 'mvp_switch', role: 'switch', disabled: locked || confirm,
+                  'aria-label': title, 'aria-checked': enabled, 'aria-describedby': descriptionId,
+                  onClick: () => run('change', { id, enabled: !enabled }),
+                }, h('span', { className: 'mvp_thumb', 'aria-hidden': true }))))),
+      confirm && h('div', { className: 'mvp_featureConfirm', role: 'group', 'aria-label': title },
+        h('span', { role: 'status' }, label(guide ? 'removeGuide' : id === 'capability-verifier' && bulk?.installed ? 'removeCascade' : 'removeHint')),
+        button('cancel', title, dismiss),
+        button('confirmRemove', title, () => commit('uninstall'), { disabled: locked })),
+      guide && enabled && state.guide?.map(entry => h('details', { className: 'mvp_details', key: entry.key },
         h('summary', null, entry[locale].title), note(entry[locale].text))))
   }
 
-  const fixed = [...groups.values()].flat().filter(item => !item.removable)
+  if (state) models.push({ id: guideId, installed: Boolean(state.guide), enabled: Boolean(state.guide) && state.guideEnabled !== false, removable: true })
   const feedback = [notice && label(notice), state?.pending && label('pending')].filter(Boolean).join(' ')
   return h('div', { className: 'mvp_card mvp_features' },
     h('div', { className: 'mvp_featureHeading' },
       h('h3', { className: 'mvp_cardTitle' }, label('title')),
       h('span', { role: 'status', className: 'mvp_summary' }, busy ? label(busy) : feedback)),
     busy && h('progress', { 'aria-label': label(busy) }),
-    error && !state && h('div', { role: 'alert', className: 'mvp_featureRow' }, label(error.message),
+    error && !error.id && h('div', { role: 'alert', className: 'mvp_featureRow' }, label(error.message),
       h('button', { type: 'button', className: 'mvp_button', onClick: () => run('manage') }, label('retry'))),
     state && !state.writable && note(label('readOnly')),
     h('div', { className: 'mvp_featureGroups', 'aria-busy': Boolean(busy) },
-      [...groups].map(([id, items]) => {
-        const switches = items.filter(item => item.removable)
-        const showGuide = id === 'models' && state
-        if (!switches.length && !showGuide) return null
-        return h('section', { key: id, className: 'mvp_featureGroup' },
-          h('h4', { className: 'mvp_cardTitle' }, label('group.' + id)),
-          switches.length > 0 && h('ul', null, switches.map(row)),
-          showGuide && guide())
-      })),
-    fixed.length > 0 && note(fixed.map(item => `${name(item)} (${label(item.id === 'response-compat' ? 'independent' : 'required')})`).join(' · ')))
+      [...groups].map(([id, items]) => items.length > 0 && h('section', { key: id, className: 'mvp_featureGroup' },
+        h('h4', { className: 'mvp_cardTitle' }, label('group.' + id)),
+        h('ul', null, items.map(row))))))
 }

@@ -40,6 +40,7 @@ import { createBulkEffortService } from './lib/bulk-efforts.js'
 import { profileDataFile } from './lib/profile-store.js'
 import { withStoreLock } from './lib/store-lock.js'
 import { registerVisibilityRoute } from './lib/visibility-route.js'
+import { registerVisibleCatalog } from './lib/visible-catalog.js'
 import { createFeatureRegistry } from './lib/feature-registry.js'
 import { DEFAULT_FEATURE_IDS, FEATURE_DEFINITIONS } from './lib/feature-catalog.js'
 import { createFeatureManager } from './lib/feature-manager.js'
@@ -135,7 +136,7 @@ export function apply(ctx, config) {
   let featureFile
   try { featureFile = profileDataFile('features.json', { importLegacy: false }) }
   catch { logger.warn?.('Feature preferences unavailable; using configured defaults.') }
-  const manager = createFeatureManager({ selected: config.features, file: featureFile })
+  const manager = createFeatureManager({ ctx, selected: config.features, file: featureFile })
   const featureManifest = manager.manifest()
   const enabled = id => featureManifest.features.some(feature => feature.id === id && feature.enabled)
   const auxiliarySlot = enabled('official-auxiliary-model') ? createAuxiliarySlot(ctx) : null
@@ -144,14 +145,26 @@ export function apply(ctx, config) {
   ctx.inject(['settings'], (child) => {
     child.effect(() => child.settings.configure({ auto: false }, ctx.fiber))
   })
-  const optedIn = field => {
+  const readField = field => {
     const value = config?.[field]
-    return (typeof value?.get === 'function' ? value.get() : value) === true
+    return typeof value?.get === 'function' ? value.get() : value
   }
+  const optedIn = field => readField(field) === true
   if (enabled('command-mode')) ctx.inject(['systemPrompt'], scope => {
     registerCommandModePrompt(scope, () => optedIn(COMMAND_MODE_FIELD))
   })
+  // Register discovery before adding optional subagent notes, so both use
+  // the same snapshot policy without modifying DSH's authorization service.
+  const diagnostics = createDebugTrace()
+  const { trace } = diagnostics
+  ctx.effect(() => () => diagnostics.dispose(), 'the-model-list: debug journal')
+  const overrides = createOverrideStore({ file: profileDataFile('overrides.json'), logger, trace })
+  const liveList = () => asKeyList(readField(FIELD))
+  const { createRouteFilter, readCatalog } = registerVisibleCatalog(ctx, {
+    liveList, overrides, getPreferences: () => readField('pickerPreferences'),
+  })
   const descriptionServices = scope => ({
+    createRouteFilter,
     getSettings: () => scope.settings, namespace: ENTRY, tools: scope.tools, sessionProjections: scope.sessionProjections,
     getSubagentModelSelection: () => scope.get('subagentModelSelection'),
   })
@@ -164,13 +177,6 @@ export function apply(ctx, config) {
     })
   })
 
-  // Manual capability overrides live in their own file: they are structured,
-  // change independently of the hidden list, and never patch a model. See `lib/model-overrides.js`.
-  const diagnostics = createDebugTrace()
-  const { trace } = diagnostics
-  ctx.effect(() => () => diagnostics.dispose(), 'the-model-list: debug journal')
-  const overrides = createOverrideStore({ file: profileDataFile('overrides.json'), logger, trace })
-
   // The learned capability snapshot replaces the abandoned static catalog:
   // the online verification run seeds it, and every same-named model served
   // later resolves against the cached rows. See `lib/learned-catalog.js`.
@@ -180,14 +186,6 @@ export function apply(ctx, config) {
     if (learned !== null) return learned
     learned = createLearnedCatalog({ file: profileDataFile('learned.json'), logger, trace })
     return learned
-  }
-  /** Current hidden keys, read through the stable volatile reference. */
-  const liveList = () => {
-    const value = config?.[FIELD]
-    const current = value !== null && typeof value === 'object' && typeof value.get === 'function'
-      ? value.get()
-      : value
-    return asKeyList(current)
   }
 
   let written
@@ -329,7 +327,7 @@ export function apply(ctx, config) {
       overrides, readCatalog: service.peek, onBatchApplied: refreshAfterWrite, trace }) : null
 
     const traced = wrapConnection(connection, trace)
-    registerVisibilityRoute(scope, { connection: traced, settings, namespace: ENTRY })
+    registerVisibilityRoute(scope, { connection: traced, settings, namespace: ENTRY, readCatalog })
     if (enabled('command-mode')) registerCommandModeRoute(scope, { connection: traced, namespace: ENTRY, getSettings: () => scope.get?.('settings') })
     if (enabled('subagent-descriptions')) registerSubagentDescriptionsRoute(scope, {
       connection: traced, namespace: ENTRY, getEntry: () => ctx.fiber?.entry,

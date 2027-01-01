@@ -2,12 +2,16 @@ import { preferenceKey, moveRoute, toggleRoute } from './selection-preferences.m
 const React = require('react')
 const h = React.createElement
 export const ORDER_ZH = {
-  'order.selectors':'模型选择器', 'order.takeover':'同步其他选模列表', 'order.takeoverHint':'让使用 DSH 共享目录的工具遵循显隐和排序。',
+  'order.failed':'模型列表接管设置未保存，请核对最新状态后重试。',
+  'order.readOnly':'暂时无法更新模型选择器设置，请刷新目录后重试。',
+  'order.selectors':'模型选择器', 'order.takeover':'接管 DSH 的模型列表', 'order.takeoverHint':'开启后，子智能体和远程端等使用 DSH 共享目录的模型列表将沿用这里的显隐和排序。',
   'order.favorite':'收藏', 'order.pin':'置顶', 'order.drag':'拖动排序，或按 Alt + ↑ / ↓ 移动同组模型', 'order.only':'仅收藏',
   'order.removeFavorite':'取消收藏', 'order.unpin':'取消置顶', 'order.rankHint':'置顶优先，其次是收藏；同一层级内可拖动排序。',
 }
 export const ORDER_EN = {
-  'order.selectors':'Model pickers', 'order.takeover':'Sync other model pickers', 'order.takeoverHint':'Apply visibility and order to tools using the shared DSH catalog.',
+  'order.failed':'The model list preference was not saved. Check the current setting and try again.',
+  'order.readOnly':'Model picker settings are read-only. Refresh the directory and try again.',
+  'order.selectors':'Model pickers', 'order.takeover':'Manage DSH model lists', 'order.takeoverHint':'Apply this visibility and order to pickers that use the shared DSH catalog, including subagents and remote clients.',
   'order.favorite':'Favorite', 'order.pin':'Pin', 'order.drag':'Drag or use Alt + ↑ / ↓ to reorder in the same group', 'order.only':'Favorites',
   'order.removeFavorite':'Remove favorite', 'order.unpin':'Unpin', 'order.rankHint':'Pinned first, then favorites. Drag to reorder within each tier.',
 }
@@ -18,8 +22,8 @@ export const ORDER_CSS = `
 .mvp_orderIcon:hover:not(:disabled),.mvp_orderIcon[aria-pressed=true]{color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-interactive-bg-hover)}
 .mvp_orderIcon[disabled]{opacity:.42;cursor:default}.mvp_orderIcon[draggable=true]{cursor:grab;user-select:none}.mvp_orderIcon[draggable=true]:active{cursor:grabbing}
 .mvp_orderIcon:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
-.mvp_pickerOption{display:flex;align-items:center;gap:8px;font-size:13px;line-height:1.5;margin:8px 0 0}
-.mvp_pickerOption input{accent-color:var(--dsw-alias-brand-primary)}
+.mvp_pickerOption{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;line-height:1.5;margin:8px 0 0;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.mvp_pickerOption:not(:has(:disabled)){cursor:pointer}
 .mvp_pickerOption small{display:block;font-size:12px;line-height:1.4;color:var(--dsw-alias-label-secondary)}
 /* An intrinsically wide tag must never push visibility below the name. */
 .mvp_directory .mvp_row{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;justify-content:stretch;gap:3px 10px;position:relative;padding:7px 0 8px 6px;min-width:0}
@@ -45,12 +49,16 @@ export const ORDER_CSS = `
 `
 
 export function SelectionOptions({ prefs, save, disabled, t }) {
+  const labelId = React.useId(), hintId = React.useId()
+  const checked = prefs.takeover !== false
   return h('section', { className: 'mvp_card', 'aria-label': t('order.selectors') },
     h('strong', { className: 'mvp_cardTitle' }, t('order.selectors')),
     h('label', { className: 'mvp_pickerOption' },
-      h('input', { type: 'checkbox', role: 'switch', 'aria-checked': prefs.takeover, checked: prefs.takeover, disabled,
-        onChange: event => save({ ...prefs, takeover: event.target.checked }) }),
-      h('span', null, t('order.takeover'), h('small', null, t('order.takeoverHint')))))
+      h('span', null, h('span', { id: labelId }, t('order.takeover')), h('small', { id: hintId }, t('order.takeoverHint'))),
+      h('button', { type: 'button', className: 'mvp_switch', role: 'switch', 'aria-checked': checked, disabled,
+        'aria-labelledby': labelId, 'aria-describedby': hintId,
+        onClick: () => { if (!disabled) save({ ...prefs, takeover: !checked }) } },
+      h('span', { className: 'mvp_thumb', 'aria-hidden': true }))))
 }
 
 function icon(name, active = false) {

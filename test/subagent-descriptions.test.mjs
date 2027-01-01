@@ -191,7 +191,7 @@ async function panel(t, initial) {
       if (!(index in hooks)) hooks[index] = value
       return [hooks[index], update => { hooks[index] = typeof update === 'function' ? update(hooks[index]) : update }]
     },
-    useCallback: fn => fn, useId: () => `field-${cursor++}`, useRef: () => ({ current: null }),
+    useCallback: fn => fn, useMemo: fn => fn(), useId: () => `field-${cursor++}`, useRef: () => ({ current: null }),
     useSyncExternalStore(subscribe, get) { unsubscribe ??= subscribe(() => {}); return get() },
   }
   const old = globalThis.require
@@ -220,7 +220,7 @@ async function panel(t, initial) {
   const toggle = () => elements.filter(el => el.role === 'switch')
   const type = (el, value) => { el.onChange({ currentTarget: { value } }); render() }
   const click = el => { assert.ok(!el.disabled); const pending = el.onClick(); render(); return pending }
-  render().onToggle({ currentTarget: { open: true } })
+  assert.equal(render().type, 'section')
   await api.load(); render()
   return { api, render, click, byLabel, byText, type, toggle, writes, elements,
     async reconnect(next) { target = next; await api.invalidate({ reset: true }); render() } }
@@ -229,8 +229,9 @@ async function panel(t, initial) {
 test('the card stages the whole draft, retries only unconfirmed notes and scopes every edit to the Host', async t => {
   const h = host({ routes: [A, B], descriptions: [note(A, 'keep'), note(D, 'restore'), note(C, 'retired')] })
   const { api, render, click, byLabel, byText, type, toggle, writes, elements, reconnect } = await panel(t, h)
-  assert.equal(byText('subagent.models')['aria-expanded'], false)
-  click(byText('subagent.models'))
+  assert.equal(byText('subagent.models').type, 'span')
+  assert.equal(byText('subagent.models').onClick, undefined)
+  assert.equal(byLabel('subagent.description', A).value, 'keep')
   click(byLabel('subagent.removeModel', A))
   click(byLabel('subagent.add'))
   type(byLabel('subagent.search'), 'ONE/relay designer')
@@ -407,7 +408,7 @@ test('submissions are bounded, validate exact route edits, and do not claim a sa
 })
 
 function discovery({ routes = [A, B, C, D], policy = [A, B, C], share = true, prompt, nativeEnabled = true, ver = 1,
-  nativeVisible = true, delegationAvailable = true, live = false, ptc = false,
+  nativeVisible = true, delegationAvailable = true, live = false, ptc = false, createRouteFilter,
   descriptions = [note(A, 'read exact uppercase'), note(B, 'other provider'), note(C, 'lower case'), note(D, 'new route')],
 } = {}) {
   const h = host({ routes, nativeEnabled, descriptions, share, prompt })
@@ -428,7 +429,7 @@ function discovery({ routes = [A, B, C, D], policy = [A, B, C], share = true, pr
   h.controls.withdraw = name => definitions.delete(name)
   h.controls.selection = { allowedRoutes: () => [A] }
   const services = {
-    namespace, getSettings: () => h.settings,
+    namespace, getSettings: () => h.settings, createRouteFilter,
     getSubagentModelSelection: () => h.controls.selection,
     tools: { get(name, scope, current) {
       assert.equal(scope, agent); assert.equal(current, live ? undefined : toolSet)
@@ -486,6 +487,35 @@ test('prompt notes use exact current routes and captured authorization, without 
   }
   d.controls.own({ [injectIntoPrompt]: false })
   assert.equal(d.assemble(), '')
+})
+
+test('hidden model notes disappear from both discovery and prompts without rewriting native availability', async () => {
+  const allowed = Object.freeze([A, C])
+  const native = [modelLine(A, 'A'), modelLine(C, 'C')].join('\n')
+  const decision = Object.freeze({ kind: 'accept', value: native })
+  let visible = () => false
+  const d = discovery({ live: true, prompt: true, createRouteFilter: () => visible })
+  d.controls.selection = { allowedRoutes: () => allowed }
+  const query = () => d.call({ provider: A.provider }, native, { decision })
+  assert.equal(d.assemble(), '')
+  assert.equal(await query(), decision)
+  visible = (provider, model) => provider === C.provider && model === C.model
+  const result = await query()
+  assert.ok(result.value.startsWith(native))
+  for (const text of [d.assemble(), result.value]) {
+    assert.ok(text.includes('lower case'))
+    assert.ok(!text.includes('read exact uppercase'))
+    assert.ok(!text.includes('other provider'))
+  }
+  visible = null
+  for (const text of [d.assemble(), (await query()).value]) {
+    assert.ok(text.includes('read exact uppercase'))
+    assert.ok(text.includes('lower case'))
+    assert.ok(!text.includes('new route'))
+  }
+  assert.equal(d.controls.selection.allowedRoutes(), allowed)
+  assert.deepEqual(allowed, [A, C])
+  d.dispose()
 })
 
 test('live policy rechecks each channel on the same step and never reuses stale or malformed grants', async () => {

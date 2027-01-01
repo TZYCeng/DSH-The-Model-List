@@ -1,4 +1,5 @@
 import { editHiddenRoutes } from '../client-src/visibility-codec.mjs'
+import { createFeatureManifest } from '../lib/feature-catalog.js'
 /**
  * Rendering smoke test for the shipped bundle.
  *
@@ -87,7 +88,7 @@ const CATALOG = {
  *   handler that threw (which the test asserts is empty).
  */
 function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-model'], applyInput: true }, writable = true, revision = 7,
-  overrideRead, overrideWrite, versionRead, versionCheck, subagentRequest, commandModeRequest, catalogRead, providerSync, collapsed = [] } = {}) {
+  overrideRead, overrideWrite, subagentRequest, commandModeRequest, catalogRead, providerSync, featureRequest, collapsed = [] } = {}) {
   const postedOverrides = []
   const editorState = []
   let slots
@@ -198,6 +199,7 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
     clearInterval: () => {},
     fetch: async (url, init) => {
       fetches.push(String(url))
+      if (featureRequest && String(url).includes('/features/')) return featureRequest(String(url).split('/').at(-1), init)
       if (String(url).endsWith('/sync-provider')) return providerSync(init)
       if (String(url).endsWith('/visibility')) {
         if (init?.method === 'POST') {
@@ -213,8 +215,6 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
       }
       if (String(url).endsWith('/subagent-descriptions')) return subagentRequest(init)
       if (String(url).endsWith('/command-mode')) return commandModeRequest(init)
-      if (String(url).endsWith('/version')) return versionRead?.() ?? Response.json({ ok: true, value: { current: '2.0.0-dev.1', latest: null, error: null } })
-      if (String(url).endsWith('/version?check=1')) return versionCheck()
       if (String(url).endsWith('/overrides') && init?.method === 'POST') {
         const body = JSON.parse(init.body)
         postedOverrides.push(body)
@@ -252,7 +252,14 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
     if (directory) directory.type(directory.props)
     return tree
   }
-  const aboutFrame = []
+  const featureFrame = []
+  const renderFeatures = () => {
+    render()
+    const panel = elements.find(node => node.type?.name === 'FeatureOverview')
+    assert.ok(panel)
+    slots = featureFrame; cursor = 0; elements.length = 0
+    return panel.type(panel.props)
+  }
   const notesFrame = []
   const providerFrame = []
   const renderProviders = () => {
@@ -277,11 +284,6 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
     slots = notesFrame; cursor = 0; elements.length = 0
     return panel.type(panel.props)
   }
-  const renderAbout = () => {
-    render(); const about = elements.find(node => node.type?.name === 'AboutPanel'); assert.ok(about)
-    slots = aboutFrame; cursor = 0; elements.length = 0
-    return about.type(about.props)
-  }
   const renderEditor = () => {
     render()
     const editor = elements.find((node) => node.type.name === 'ModelOverrideEditor')
@@ -301,7 +303,7 @@ function createHarness({ catalog = CATALOG, formValue = { hidden: ['relay/plain-
         element.props.disabled !== true,
     )
 
-  return { render, renderEditor, renderAbout, renderNotes, renderCommandMode, renderProviders, effects, elements, controls, writes, postedOverrides, exported, formState, t, remoteEvents, lifecycleEvents, fetches }
+  return { render, renderEditor, renderNotes, renderFeatures, renderCommandMode, renderProviders, effects, elements, controls, writes, postedOverrides, exported, formState, t, remoteEvents, lifecycleEvents, fetches }
 }
 
 /** Run data effects so the section sees a loaded catalog. */
@@ -371,28 +373,30 @@ test('the per-model switch commits an explicit, revisioned visibility edit (the 
   assert.deepEqual(plain(ui.writes), [{ field: 'hidden', expectedRevision: 7, value: ['relay/plain-model', 'relay/grok-4.7'] }])
 })
 
-test('both group and page-level changes list affected identities and can be cancelled without writing', async () => {
+test('one pair of count-free toolbar actions confirms exact routes and cancels without writing', async () => {
   const ui = await loaded({ formValue: { hidden: ['relay/plain-model', 'missing-provider/keep-this'] } })
   const expected = [
     { provider: 'relay', model: 'plain-model', kind: 'chat', name: 'plain-model' },
     { provider: 'relay', model: 'gpt-image-2', kind: 'image', name: 'gpt-image-2' },
   ]
-  const { enabled, total, hidden } = JSON.parse(byText(ui, 'group.count').props.children[0].slice('group.count:'.length))
-  assert.equal(enabled + hidden, total)
-  assert.equal(hidden, expected.length)
-  assert.equal(enabled, 2)
-  assert.match(byText(ui, 'group.hideAll').props.children[0], /"count":2/)
-  byText(ui, 'group.hideAll').props.onClick(); ui.render()
+  assert.deepEqual(JSON.parse(byText(ui, 'group.count').props.children[0].slice('group.count:'.length)), { total: 4 })
+  assert.equal(byText(ui, 'group.showAll'), undefined)
+  assert.equal(byText(ui, 'group.hideAll'), undefined)
+  for (const key of ['page.hideAll', 'page.showAll']) {
+    const buttons = ui.elements.filter(n => n.type === 'button' && n.props.children.includes(key))
+    assert.equal(buttons.length, 1)
+    assert.ok(buttons[0].props['aria-describedby'])
+    assert.ok(ui.elements.some(n => n.props.id === buttons[0].props['aria-describedby']))
+  }
+  byText(ui, 'page.hideAll').props.onClick(); ui.render()
   const hide = byRole(ui, 'SettingsConfirm')
   assert.deepEqual(plain(hide.props.targets).map(route => route.model), ['grok-4.7', 'glm-5.3'])
   hide.props.onCancel(); ui.render()
-  for (const button of ['group.showAll', 'page.showAll']) {
-    assert.match(byText(ui, button).props.children[0], /"count":2/)
-    byText(ui, button).props.onClick(); ui.render()
-    const dialog = byRole(ui, 'SettingsConfirm'); assert.ok(dialog)
-    assert.deepEqual(plain(dialog.props.targets), expected); assert.match(dialog.props.title, /"count":2/)
-    assert.deepEqual(ui.writes, []); dialog.props.onCancel(); ui.render(); assert.equal(byRole(ui, 'SettingsConfirm'), undefined)
-  }
+  byText(ui, 'page.showAll').props.onClick(); ui.render()
+  const dialog = byRole(ui, 'SettingsConfirm'); assert.ok(dialog)
+  assert.deepEqual(plain(dialog.props.targets), expected); assert.match(dialog.props.title, /"count":2/)
+  assert.match(dialog.props.description, /page.scopeCatalog/)
+  assert.deepEqual(ui.writes, []); dialog.props.onCancel(); ui.render(); assert.equal(byRole(ui, 'SettingsConfirm'), undefined)
   byText(ui, 'page.showAll').props.onClick(); ui.render(); byRole(ui, 'SettingsConfirm').props.onConfirm(); await pause()
   assert.equal(ui.writes.length, 1)
   assert.deepEqual(plain(ui.writes[0].value), editHiddenRoutes(['missing-provider/keep-this'], expected, true))
@@ -408,9 +412,11 @@ test('filtering to two of 239 hidden routes never presents a global reset or wri
   assert.deepEqual(titles(ui), [], 'filtering must not expand the persisted fold')
   byText(ui, 'page.expandMatches').props.onClick(); ui.render()
   assert.deepEqual(titles(ui), ['match-0', 'match-1'], 'the user can expand just the filtered results')
-  assert.match(byText(ui, 'group.matchCount').props.children[0], /"matches":2,"total":239,"enabled":0/)
-  assert.equal(byText(ui, 'page.showAll'), undefined); assert.match(byText(ui, 'page.showMatches').props.children[0], /"count":2/)
-  byText(ui, 'page.showMatches').props.onClick(); ui.render(); const dialog = byRole(ui, 'SettingsConfirm')
+  assert.deepEqual(JSON.parse(byText(ui, 'group.matchCount').props.children[0].slice('group.matchCount:'.length)), { matches: 2, total: 239 })
+  assert.equal(byText(ui, 'page.hideAll').props.disabled, true)
+  assert.equal(byText(ui, 'page.showAll').props.children[0], 'page.showAll')
+  byText(ui, 'page.showAll').props.onClick(); ui.render(); const dialog = byRole(ui, 'SettingsConfirm')
+  assert.match(dialog.props.description, /page.scopeFiltered/); assert.match(dialog.props.title, /"count":2/)
   assert.deepEqual(plain(dialog.props.targets).map(x => x.model), ['match-0', 'match-1']); assert.deepEqual(ui.writes, [])
   dialog.props.onConfirm(); await pause(); assert.deepEqual(plain(ui.writes[0].value), models.slice(2).map(m => 'relay/' + m.id))
   search(ui, ''); assert.deepEqual(titles(ui), [], 'clearing the search restores the unfiltered fold preference')
@@ -425,13 +431,32 @@ test('when the confirmed targets change identity but not count, confirmation is 
   props.onConfirm(); await pause(); assert.deepEqual(ui.writes, [])
 })
 
-test('visibility, keyword and capability filters scope the group action; read-only forms cannot write', async () => {
+test('a new filter or a newer revision invalidates a bulk action even if it would still target the same routes', async () => {
+  for (const reason of ['filter', 'revision']) {
+    const ui = await loaded()
+    search(ui, 'plain')
+    byText(ui, 'page.showAll').props.onClick(); ui.render()
+    assert.equal(byRole(ui, 'SettingsConfirm').props.targets.length, 1)
+    if (reason === 'filter') search(ui, 'plain-model')
+    else {
+      ui.formState.revision++
+      ui.remoteEvents.get('settings/document-updated')(); await pause(); ui.render()
+    }
+    assert.deepEqual(titles(ui), ['plain-model'])
+    const { props } = byRole(ui, 'SettingsConfirm')
+    assert.equal(props.changed, 'page.confirmChanged')
+    props.onConfirm(); await pause()
+    assert.deepEqual(ui.writes, [])
+  }
+})
+
+test('visibility, keyword and capability filters scope the toolbar action; read-only forms cannot write', async () => {
   const ui = await loaded()
   settingField(ui, 'page.visibility.label').props.onChange({ target: { value: 'disabled' } }); ui.render()
   assert.deepEqual(titles(ui), ['plain-model', 'gpt-image-2']); search(ui, 'grok'); assert.deepEqual(titles(ui), []); assert.ok(byText(ui, 'page.filterEmpty'))
   settingField(ui, 'page.visibility.label').props.onChange({ target: { value: 'enabled' } }); ui.render()
   assert.deepEqual(titles(ui), ['grok-4.7']); assert.equal(byText(ui, 'group.hideAll'), undefined)
-  byText(ui, 'group.hideFiltered').props.onClick(); ui.render(); byRole(ui, 'SettingsConfirm').props.onConfirm(); await pause()
+  byText(ui, 'page.hideAll').props.onClick(); ui.render(); byRole(ui, 'SettingsConfirm').props.onConfirm(); await pause()
   assert.deepEqual(plain(ui.writes[0].value).sort(), ['relay/grok-4.7', 'relay/plain-model'])
   const oldForm = await loaded({ revision: null }); const oldToggle = toggleFor(oldForm, 'grok-4.7'); assert.equal(oldToggle.props.disabled, true)
   oldToggle.props.onClick(); await pause(); assert.deepEqual(oldForm.writes, [])
@@ -447,9 +472,9 @@ test('family mode compares routes without conflating provider folds, actions or 
   ]
   const ui = await loaded({ catalog, formValue: { hidden: ['b/openai/gpt-5'] }, collapsed: ['b'] })
   assert.deepEqual(ui.elements.filter(node => node.props.className === 'mvp_groupName').map(node => node.props.children[0]), ['Relay (a)', 'Relay (b)', 'Claude'])
-  byText(ui, 'group.showAll').props.onClick(); ui.render()
+  byText(ui, 'page.showAll').props.onClick(); ui.render()
   const confirmation = byRole(ui, 'SettingsConfirm')
-  assert.match(confirmation.props.description, /Relay \(b\)/)
+  assert.deepEqual(plain(confirmation.props.targets).map(row => [row.provider, row.model]), [['b', 'openai/gpt-5']])
   confirmation.props.onCancel(); ui.render()
   const select = (label, value) => { settingField(ui, label).props.onChange({ target: { value } }); ui.render() }
   assert.equal(ui.elements.some(node => node.props.children.includes('page.filter.other 0')), false)
@@ -463,9 +488,9 @@ test('family mode compares routes without conflating provider folds, actions or 
   assert.equal(byClass(ui, 'mvp_groupName').props.children[0], 'gpt-5')
   const providerFolds = () => ui.elements.filter(node => node.props.className === 'mvp_foldedRoute')
   assert.deepEqual(providerFolds().map(node => node.props['aria-expanded']), [true, false])
-  assert.match(byText(ui, 'group.showFiltered').props.children[0], /"count":1/)
-  assert.match(byText(ui, 'group.hideFiltered').props.children[0], /"count":1/)
-  byText(ui, 'group.hideFiltered').props.onClick(); ui.render()
+  assert.equal(byText(ui, 'page.showAll').props.disabled, false)
+  assert.equal(byText(ui, 'page.hideAll').props.disabled, false)
+  byText(ui, 'page.hideAll').props.onClick(); ui.render()
   const hide = byRole(ui, 'SettingsConfirm')
   assert.deepEqual(plain(hide.props.targets).map(item => item.provider), ['a'])
   hide.props.onCancel(); ui.render()
@@ -474,7 +499,7 @@ test('family mode compares routes without conflating provider folds, actions or 
   const preciseEdit = () => settingField(ui, 'row.edit: Relay (b) / openai/gpt-5')
   preciseEdit().props.onClick(); ui.render()
   assert.deepEqual(plain(byRole(ui, 'ModelOverrideEditor').props.entry), { provider: 'b', model: 'openai/gpt-5' })
-  byText(ui, 'group.showFiltered').props.onClick(); ui.render()
+  byText(ui, 'page.showAll').props.onClick(); ui.render()
   const dialog = byRole(ui, 'SettingsConfirm')
   assert.deepEqual(plain(dialog.props.targets), [{ provider: 'b', model: 'openai/gpt-5', kind: 'chat', name: 'GPT 5' }])
   dialog.props.onConfirm(); await pause(); ui.render()
@@ -499,7 +524,10 @@ test('provider sync is scoped by the Host, not directory filters; one click star
     return calls.length === 2 ? new Response(null, { status: 503 })
       : Response.json({ ok: true, value: { added: 1, removed: 0, kept: 2 } })
   } })
-  assert.ok(byClass(ui, 'mvp_filters').props.children.includes(byRole(ui, 'ProviderToolbar')))
+  assert.ok(byClass(ui, 'mvp_directoryUpdates').props.children.includes(byRole(ui, 'ProviderToolbar')))
+  assert.ok(!byClass(ui, 'mvp_filters').props.children.includes(byRole(ui, 'ProviderToolbar')))
+  assert.ok(byClass(ui, 'mvp_headActions').props.children.includes(byRole(ui, 'ModelCsvExport')))
+  assert.ok(byClass(ui, 'mvp_headActions').props.children.includes(byText(ui, 'page.refresh')))
   search(ui, 'does-not-match-anything')
   ui.renderProviders()
   const select = () => settingField(ui, 'sync.scope')
@@ -570,13 +598,22 @@ test('old Host or no eligible providers: sync is disabled, never inferred from d
   assert.ok(!ui.fetches.some(url => url.endsWith('/sync-provider')))
 })
 
-test('refresh and force reload both pull the latest visibility revision', async () => {
+test('the single refresh action pulls the latest visibility revision in both directions', async () => {
   const ui = await loaded()
   const reads = () => ui.fetches.filter(url => url.endsWith('/visibility')).length
-  for (const [label, hidden] of [['page.refresh', true], ['page.reload', false]]) {
+  assert.equal(byText(ui, 'page.reload'), undefined)
+  const help = byRole(ui, 'DirectoryHelp')
+  assert.ok(byClass(ui, 'mvp_head').props.children.includes(help))
+  const details = help.type(help.props)
+  assert.equal(details.type, 'details')
+  assert.equal(details.props.children[0].props.children[0], 'page.listHelp')
+  for (const hint of ['directory.refreshHint', 'directory.syncHint', 'directory.exportHint', 'directory.visibilityHint']) {
+    assert.equal(byText(ui, hint).type, 'dd')
+  }
+  for (const hidden of [true, false]) {
     const before = reads()
     ui.formState.value.hidden = hidden ? ['relay/grok-4.7'] : []; ui.formState.revision++
-    byText(ui, label).props.onClick(); await pause(); ui.render()
+    byText(ui, 'page.refresh').props.onClick(); await pause(); ui.render()
     assert.equal(reads(), before + 1)
     assert.equal(toggleFor(ui, 'grok-4.7').props['aria-checked'], !hidden)
   }
@@ -595,7 +632,7 @@ test('tools open before catalog details and preserve a notes draft during same-H
   assert.ok(byRole(ui, 'CommandModeSettings')); assert.ok(byRole(ui, 'SubagentDescriptions'))
   assert.equal(byRole(ui, 'VerifyPanel').props.canUse, false)
   assert.equal(ui.fetches.some(url => url.endsWith('/overrides')), false)
-  ui.renderNotes().props.onToggle({ currentTarget: { open: true } }); await pause(); ui.renderNotes()
+  ui.renderNotes(); await pause(); ui.renderNotes()
   byClass(ui, 'mvp_sad_input').props.onChange({ currentTarget: { value: 'unsaved local draft' } })
   ui.render()
   openPage(ui, 'features.title')
@@ -1230,6 +1267,47 @@ test('the published ladder and the reasoning support flag cite their own fields'
   assert.equal(byRole(ui, 'ModelOverrideEditor').props.referenceSource, 'Example catalog')
 })
 
+test('shipped module controls cancel, uninstall and reinstall without changing the relay conflict lock', async () => {
+  const requests = []
+  const removed = new Set()
+  const ui = await loaded({ featureRequest(action, init) {
+    const body = init.body && JSON.parse(init.body)
+    requests.push([action, body?.id])
+    if (action === 'uninstall') removed.add(body.id)
+    if (action === 'install') removed.delete(body.id)
+    return Response.json({ ok: true, value: { writable: true,
+      ...createFeatureManifest(undefined, { removed, responseBlock: 'dsh-cc-relay' }) } })
+  } }, 'features.title')
+  ui.renderFeatures(); await settle(ui); ui.renderFeatures()
+  const find = name => ui.elements.find(el => el.type === 'button' && el.props['aria-label'] === name)
+  const click = async name => {
+    const control = find(name)
+    assert.ok(control && !control.props.disabled, name)
+    await control.props.onClick()
+    // Install/uninstall run asynchronously after the focus-restoration request.
+    await pause(); ui.renderFeatures()
+  }
+  const command = 'features.name.command-mode'
+  const response = 'features.name.response-compat'
+  assert.equal(find(response).props.disabled, true)
+  assert.equal(find(response).props['aria-checked'], false)
+  assert.ok(byText(ui, 'features.relayConflict'))
+  assert.equal(find('features.uninstall · ' + response), undefined)
+  assert.equal(find('features.name.model-catalog'), undefined)
+  assert.equal(find('features.uninstall · features.name.model-catalog'), undefined)
+  await click('features.uninstall · ' + command)
+  assert.equal(find(command).props.disabled, true)
+  await click('features.cancel · ' + command)
+  assert.deepEqual(requests, [['manage', undefined]])
+  await click('features.uninstall · ' + command)
+  await click('features.confirmRemove · ' + command)
+  assert.equal(find(command), undefined)
+  await click('features.reinstall · ' + command)
+  assert.equal(find(command).props['aria-checked'], true)
+  assert.equal(find(response).props.disabled, true)
+  assert.deepEqual(requests, [['manage', undefined], ['uninstall', 'command-mode'], ['install', 'command-mode']])
+})
+
 test('one navigation row opens modules directly and retains visited tools without running hidden panels', async () => {
   const ui = await loaded({}, 'page.providers')
   const nav = () => byClass(ui, 'mvp_modelNav')
@@ -1253,7 +1331,7 @@ test('one navigation row opens modules directly and retains visited tools withou
   assert.equal(byRole(ui, 'VerifyPanel').props.active, true)
   openPage(ui, 'features.title')
   assert.equal(byRole(ui, 'VerifyPanel').props.active, false)
-  assert.equal(byRole(ui, 'AboutPanel').props.active, false)
+  assert.equal(byRole(ui, 'ProviderFooter'), undefined)
   openPage(ui, 'page.title')
   assert.equal(modules().props.hidden, true)
   assert.equal(tools().props.hidden, true)
@@ -1303,14 +1381,12 @@ test('Models switches among providers, directory and tools while keeping a draft
   assert.ok(toolGroups[0].props.children.includes(byRole(ui, 'VerifyPanel')))
   assert.ok(toolGroups[1].props.children.includes(byRole(ui, 'CommandModeSettings')))
   assert.equal(byRole(ui, 'VerifyPanel').props.active, true)
-  assert.equal(tools().props.children.at(-1).type.name, 'AboutPanel')
+  assert.equal(byRole(ui, 'ProviderFooter'), undefined)
   assert.equal(byClass(ui, 'mvp_diagnosticsCard'), undefined)
-  const about = ui.renderAbout()
+  assert.equal(byRole(ui, 'AboutPanel'), undefined)
   assert.equal(byRole(ui, 'DebugPanel'), undefined)
-  about.props.onToggle({ currentTarget: { open: true } }); ui.renderAbout()
-  const diagnostics = byClass(ui, 'mvp_diagnosticsCard')
-  assert.ok(diagnostics.props.children.some(child => child?.type?.name === 'DebugPanel'))
-  ui.render(); choose('page.providers')
+  choose('page.providers')
+  assert.ok(byRole(ui, 'ProviderFooter'))
   assert.equal(page().props.hidden, true)
   assert.equal(byRole(ui, 'VerifyPanel').props.active, false)
   choose('page.title')
@@ -1339,6 +1415,7 @@ test('the command instructions switch loads on Model tools, waits for confirmati
   assert.equal(toggle().props['aria-checked'], false)
   assert.equal(toggle().props.disabled, false)
   assert.ok(byText(ui, 'commandMode.disabled'))
+  assert.equal(byText(ui, 'commandMode.description').props.id, toggle().props['aria-describedby'])
   const click = toggle().props.onClick
   const saving = click()
   void click()
@@ -1363,6 +1440,27 @@ test('the command instructions switch loads on Model tools, waits for confirmati
   assert.ok(ui.fetches.every(url => !url.endsWith('/subagent-descriptions')))
 })
 
+test('the subagent picker filters only new choices and preserves existing notes when projection is disabled or enabled', async () => {
+  const catalog = structuredClone(CATALOG)
+  catalog.value.learned.features.push('subagentDescriptions')
+  for (const takeover of [true, false]) {
+    const formValue = { hidden: ['relay/plain-model', 'relay/glm-5.3'], preferences: { takeover } }
+    const ui = await loaded({ catalog, formValue, subagentRequest: () => Response.json({ ok: true, value: {
+      instance: 'notes', revision: 2, nativeRevision: 3, nativeEnabled: true, nativeAvailable: true, enabled: true,
+      writable: true, nativeWritable: true, routes: [{ provider: 'relay', model: 'plain-model', description: 'existing note' }], retained: [],
+    } }) }, 'page.tools')
+    ui.renderNotes(); await pause(); ui.renderNotes()
+    assert.equal(byClass(ui, 'mvp_sad_input').props.value, 'existing note')
+    assert.equal(byText(ui, 'subagent.models').type, 'span')
+    const add = settingField(ui, 'subagent.add')
+    assert.equal(add.props.disabled, false)
+    add.props.onClick(); ui.renderNotes()
+    const choices = byClass(ui, 'mvp_sad_candidates').props.children.map(n => n.props.children[0].props.children[0])
+    assert.deepEqual(plain(choices), takeover ? ['grok-4.7'] : ['grok-4.7', 'gpt-image-2', 'glm-5.3'])
+    assert.deepEqual(ui.writes, [])
+  }
+})
+
 test('the notes card reads the native allowlist, preserves safe drafts and separates notes from sharing', async () => {
   const catalog = structuredClone(CATALOG)
   catalog.value.learned.features.push('subagentDescriptions')
@@ -1381,10 +1479,10 @@ test('the notes card reads the native allowlist, preserves safe drafts and separ
     }
     return Response.json({ ok: true, value: saved })
   } }, 'page.tools')
-  const closed = ui.renderNotes()
-  assert.equal(closed.props.open, false)
-  assert.equal(byClass(ui, 'mvp_sad_input'), undefined)
-  closed.props.onToggle({ currentTarget: { open: true } })
+  const card = ui.renderNotes()
+  assert.equal(card.type, 'section')
+  assert.equal(card.props.onToggle, undefined)
+  assert.equal(byClass(ui, 'mvp_sad_head').type, 'div')
   await pause(); ui.renderNotes()
   const inputs = () => ui.elements.filter(node => node.props.className === 'mvp_sad_input')
   const switches = () => ui.elements.filter(node => node.props.role === 'switch')
@@ -1434,61 +1532,32 @@ test('the notes card reads the native allowlist, preserves safe drafts and separ
   await toggle(0, 'enabled', false, 6); checkSwitches(false, false)
 })
 
-test('About reads the installed version locally and links safely to home, Star and Issues', async () => {
-  const catalog = structuredClone(CATALOG); catalog.value.learned.features.push('versionInfo')
-  const ui = await loaded({ catalog })
-  openPage(ui, 'page.tools')
-  ui.renderAbout().props.onToggle({ currentTarget: { open: true } })
-  ui.renderAbout()
+test('Providers alone shows the local version, Star and Issues; legacy Host flags never start checks or tracing', async () => {
+  const catalog = structuredClone(CATALOG)
+  catalog.value.learned.features.push('versionInfo', 'versionCheck', 'diagnostics')
+  const ui = await loaded({ catalog }, 'page.providers')
+  const footer = byRole(ui, 'ProviderFooter')
+  const panel = footer.type(footer.props)
+  assert.equal(panel.type, 'footer')
+  assert.equal(panel.props.className, 'mvp_providerFooter')
+  const [version, ...links] = panel.props.children
+  const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
+  assert.equal(version.props.children[0], 'support.current: ' + pkg.version)
   const repo = 'https://github.com/TZYCeng/DSH-The-Model-List'
-  const links = ui.elements.filter(node => node.type === 'a')
-  assert.deepEqual(links.map(node => [node.props.children[0], node.props.href]), [
-    ['support.successor', repo], ['support.star', repo], ['support.issues', repo + '/issues'],
+  assert.deepEqual(plain(links.map(node => [node.type, node.props.children[0], node.props.href])), [
+    ['a', 'support.star', repo], ['a', 'support.issues', repo + '/issues'],
   ])
   for (const { props } of links) {
     assert.equal(props.target, '_blank')
     assert.equal(props.rel, 'noopener noreferrer')
     assert.equal(props.onClick, undefined)
   }
-  assert.ok(ui.elements.some(node => node.type === 'style' && node.props.children[0].includes('.mvp_supportAbout a')), 'About supplies its own styles even without diagnostics')
-  await settle(ui); ui.renderAbout()
-  assert.ok(ui.elements.some(node => node.props.children.includes('support.current: 2.0.0-dev.1')))
-  assert.equal(byText(ui, 'support.check'), undefined)
-  const versionReads = ui.fetches.filter(url => url.includes('/version'))
-  assert.ok(versionReads.length > 0)
-  assert.equal(versionReads.every(url => url.endsWith('/version')), true)
-})
-
-test('About checks npm only on click and reports progress, a release link and retryable failure', async () => {
-  const catalog = structuredClone(CATALOG); catalog.value.learned.features.push('versionInfo', 'versionCheck')
-  const first = Promise.withResolvers()
-  const result = value => Response.json({ ok: true, value: { current: '2.0.0-dev.1', source: 'npm', ...value } })
-  const responses = [first.promise, result({ error: 'timeout' }), result({ latest: '2.0.0-dev.1', comparison: 'up-to-date' })]
-  const ui = await loaded({ catalog, versionRead: () => new Response(null, { status: 503 }), versionCheck: () => responses.shift() })
-  openPage(ui, 'page.tools')
-  ui.renderAbout().props.onToggle({ currentTarget: { open: true } })
-  ui.renderAbout(); await settle(ui); ui.renderAbout()
-  assert.ok(byText(ui, 'support.error'))
-  const checked = () => ui.fetches.filter(url => url.endsWith('/version?check=1')).length
-  assert.equal(checked(), 0)
-  const check = () => byText(ui, 'support.check')
-  check().props.onClick(); check().props.onClick(); ui.renderAbout()
-  assert.equal(checked(), 1)
-  assert.equal(check().props.disabled, true)
-  assert.equal(byText(ui, 'support.checking').props.role, 'status')
-  first.resolve(result({ latest: '2.0.10', comparison: 'update-available' })); await pause(); ui.renderAbout()
-  assert.ok(byText(ui, 'support.updateAvailable'))
-  assert.equal(byText(ui, 'support.error'), undefined)
-  assert.ok(ui.elements.some(node => node.props.children.includes('support.current: 2.0.0-dev.1')))
-  const release = byText(ui, 'support.releases')
-  assert.equal(release.props.href, 'https://github.com/TZYCeng/DSH-The-Model-List/releases')
-  assert.equal(release.props.rel, 'noopener noreferrer')
-  check().props.onClick(); await pause(); ui.renderAbout()
-  assert.ok(byText(ui, 'support.checkTimeout')); assert.equal(byText(ui, 'support.releases'), undefined)
-  assert.equal(check().props.disabled, false)
-  check().props.onClick(); await pause(); ui.renderAbout()
-  assert.ok(byText(ui, 'support.upToDate'))
-  assert.equal(checked(), 3)
+  for (const tab of ['page.tools', 'page.title', 'features.title']) {
+    openPage(ui, tab); await settle(ui); ui.render()
+    for (const component of ['ProviderFooter', 'AboutPanel', 'DebugPanel']) assert.equal(byRole(ui, component), undefined)
+    for (const label of ['support.check', 'support.debug']) assert.equal(byText(ui, label), undefined)
+  }
+  assert.equal(ui.fetches.some(url => url.includes('/version') || url.includes('/diagnostics')), false)
 })
 
 test('model updates are observed lazily and refresh only an active settings catalog', async () => {
@@ -1561,6 +1630,16 @@ test('the capped arrow toggles pin rather than moving a single step, and only th
   assert.deepEqual(ui.writes[0].value.pins,['["relay","gpt-image-2"]'])
   const tools=await loaded({},'page.tools');const options=byRole(tools,'SelectionOptions')
   tools.elements.length=0;options.type(options.props)
-  assert.equal(tools.elements.filter(n=>n.props.role==='switch').length,1)
-  assert.ok(byText(tools,'order.takeover'));assert.equal(byText(tools,'order.byFamily'),undefined)
+  const switches = tools.elements.filter(n => n.props.role === 'switch')
+  assert.equal(switches.length, 1)
+  const [toggle] = switches
+  assert.equal(toggle.type, 'button')
+  assert.equal(toggle.props.className, 'mvp_switch')
+  assert.equal(toggle.props['aria-labelledby'], byText(tools, 'order.takeover').props.id)
+  assert.equal(toggle.props['aria-describedby'], byText(tools, 'order.takeoverHint').props.id)
+  assert.equal(toggle.props['aria-checked'], true)
+  assert.equal(byText(tools, 'order.byFamily'), undefined)
+  await toggle.props.onClick(); await pause()
+  assert.equal(tools.writes.length, 1)
+  assert.equal(tools.writes[0].value.takeover, false)
 })

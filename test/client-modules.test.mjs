@@ -146,13 +146,15 @@ test('DICT keeps zh and en in lock-step and translates the new panels', () => {
   assert.ok(CSS.includes('mvp_exportStatus') && CSS.includes('mvp_checker'))
 })
 
-test('About has localized links and keeps the requested Chinese Star invitation', () => {
-  assert.deepEqual(Object.keys(SUPPORT_DICT.zh).sort(), Object.keys(SUPPORT_DICT.en).sort())
-  assert.equal(SUPPORT_DICT.zh['support.star'], '给作者点一个 Star，作者会开心一整天！')
+test('the provider footer localizes only the installed version and the two GitHub links', () => {
   for (const locale of [SUPPORT_DICT.zh, SUPPORT_DICT.en]) {
+    assert.deepEqual(Object.keys(locale).sort(), ['support.current', 'support.issues', 'support.star'])
+    assert.ok(locale['support.current'])
     assert.match(locale['support.issues'], /GitHub/)
-    assert.match(locale['support.successor'], /DSH-The-Model-List/)
+    assert.match(locale['support.star'], /GitHub/)
+    assert.match(locale['support.star'], /Star/)
   }
+  assert.notEqual(SUPPORT_DICT.zh['support.current'], SUPPORT_DICT.en['support.current'])
 })
 
 test('every dictionary placeholder is spelled the same in zh and en', () => {
@@ -503,6 +505,7 @@ test('the client bundle builds deterministically from the sources', (t) => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-bundle-'))
   t.after(() => fs.rmSync(fixture, { recursive: true, force: true }))
   fs.cpSync(path.join(root, 'client-src'), path.join(fixture, 'client-src'), { recursive: true })
+  fs.copyFileSync(path.join(root, 'package.json'), path.join(fixture, 'package.json'))
   fs.mkdirSync(path.join(fixture, 'lib'))
   fs.copyFileSync(path.join(root, 'lib/model-id.js'), path.join(fixture, 'lib/model-id.js'))
   // Use the actual builder and pinned dev dependency, writing only to the fixture.

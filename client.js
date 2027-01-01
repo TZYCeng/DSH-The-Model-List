@@ -46,7 +46,21 @@ var DIRECTORY_ZH = {
   "directory.family": "模型家族",
   "directory.family.all": "全部家族",
   "directory.family.other": "未识别家族",
-  "directory.family.count": "{count} 个提供商 · 匹配 {total} · 可见 {enabled} · 隐藏 {hidden}",
+  "directory.family.count": "{count} 个提供商 · 匹配 {total}",
+  "directory.update": "列表更新",
+  "directory.filters": "筛选模型",
+  "directory.traits": "更多条件",
+  "directory.visibility": "批量显隐",
+  "directory.allModels": "全部 {count} 个模型",
+  "directory.refreshHint": "刷新目录会重新读取模型、能力和显示设置，不会增删提供商的模型。",
+  "directory.syncHint": "选择一家或全部可同步的提供商，按上游完整列表增删模型。下方筛选不限制同步范围。",
+  "directory.exportHint": "下载所有提供商的模型、可见性和能力信息，包括未匹配筛选的模型。",
+  "directory.traitsHint": "模型类型只能选一种，数字表示整个目录中的数量。收藏、图像输入和推理可叠加，模型须同时满足所选条件。",
+  "directory.visibilityHint": "全部显示或全部隐藏只修改当前范围内需要变更的模型，包含折叠项。确认前可核对清单；逐行开关直接保存。",
+  "directory.order": "收藏与排序",
+  "directory.orderHint": "置顶优先，其次是收藏。按提供商分组时，可拖动手柄或在手柄上按 Alt + ↑ / ↓ 调整同一层级内的顺序。",
+  "directory.facts": "模型能力",
+  "directory.factsHint": "能力来源可查看标签依据。编辑能力可手动修改类型、上下文、输入模态和思考强度。",
   "directory.context": "上下文范围",
   "directory.context.any": "上下文不限",
   "directory.context.below128k": "低于 128K",
@@ -55,7 +69,9 @@ var DIRECTORY_ZH = {
   "directory.context.512k": "512K – 1M",
   "directory.context.1m": "1M 及以上",
   "directory.context.unknown": "上下文未知",
-  "directory.filterHint": "选择家族后，同一模型按提供商列出。筛选保留原有折叠状态。按钮数字是将更改的项数，包含折叠项；筛选后只更改匹配项。请在确认前核对清单。",
+  "directory.filterHint": "按模型名称或 ID 搜索，再按可见性筛选。选择家族可对比同一模型在各提供商中的配置。清除筛选后恢复原分组的折叠状态。",
+  "directory.folding": "展开与折叠",
+  "directory.foldingHint": "点击组名可展开或折叠该组。展开全部和折叠全部只影响当前结果，不会改变模型的可见性。",
   "directory.rangeHint": "上下文区间含下限、不含上限。1K = 1,000，1M = 1,000,000。",
   "directory.notesUnavailable": "当前宿主未提供子智能体描述。草稿仍保留在本页。"
 };
@@ -63,7 +79,21 @@ var DIRECTORY_EN = {
   "directory.family": "Model family",
   "directory.family.all": "All families",
   "directory.family.other": "Unrecognized family",
-  "directory.family.count": "Providers: {count} · Matched: {total} · {enabled} visible · {hidden} hidden",
+  "directory.family.count": "Providers: {count} · Matched: {total}",
+  "directory.update": "List updates",
+  "directory.filters": "Filter models",
+  "directory.traits": "More filters",
+  "directory.visibility": "Bulk visibility",
+  "directory.allModels": "All {count} models",
+  "directory.refreshHint": "Refresh reads models, capabilities and visibility settings without adding or removing provider models.",
+  "directory.syncHint": "Choose one or all eligible providers. Sync adds and removes models based on their full upstream lists, regardless of filters.",
+  "directory.exportHint": "Download models, visibility and capabilities for every provider, including models outside the current filters.",
+  "directory.traitsHint": "Choose one model type. Counts refer to the whole directory. Favorites, image input and reasoning can be combined; models must meet all selected conditions.",
+  "directory.visibilityHint": "Show all and Hide all affect only models in scope that need a change, including folded rows. Review the list before confirming. Row switches save immediately.",
+  "directory.order": "Favorites and order",
+  "directory.orderHint": "Pinned models come first, then favorites. In provider groups, drag the handle or focus it and press Alt + ↑ / ↓ to reorder within each tier.",
+  "directory.facts": "Capabilities",
+  "directory.factsHint": "Open Sources to see the evidence behind tags. Edit capabilities to adjust model type, context, input modalities and reasoning effort.",
   "directory.context": "Context range",
   "directory.context.any": "Any context",
   "directory.context.below128k": "Below 128K",
@@ -72,7 +102,9 @@ var DIRECTORY_EN = {
   "directory.context.512k": "512K – 1M",
   "directory.context.1m": "1M and above",
   "directory.context.unknown": "Unknown context",
-  "directory.filterHint": "Choose a family to compare providers by model. Filtering preserves folds. Button counts include only items that will change, even in folded groups. With filters on, only matches can change. Review the list before confirming.",
+  "directory.filterHint": "Search by model name or ID and filter by visibility. Choose a family to compare the same model across providers. Clear filters to restore the original folds.",
+  "directory.folding": "Expand and collapse",
+  "directory.foldingHint": "Select a group name to toggle it. Expand all and Collapse all affect only the current results and do not change visibility.",
   "directory.rangeHint": "Context ranges include the lower bound and exclude the upper bound. 1K = 1,000; 1M = 1,000,000.",
   "directory.notesUnavailable": "This Host does not currently offer subagent notes. Drafts are kept on this page."
 };
@@ -123,9 +155,11 @@ function moveRoute(prefs, orderedKeys, source, destination, fullKeys = orderedKe
 var React = require("react");
 var h = React.createElement;
 var ORDER_ZH = {
+  "order.failed": "模型列表接管设置未保存，请核对最新状态后重试。",
+  "order.readOnly": "暂时无法更新模型选择器设置，请刷新目录后重试。",
   "order.selectors": "模型选择器",
-  "order.takeover": "同步其他选模列表",
-  "order.takeoverHint": "让使用 DSH 共享目录的工具遵循显隐和排序。",
+  "order.takeover": "接管 DSH 的模型列表",
+  "order.takeoverHint": "开启后，子智能体和远程端等使用 DSH 共享目录的模型列表将沿用这里的显隐和排序。",
   "order.favorite": "收藏",
   "order.pin": "置顶",
   "order.drag": "拖动排序，或按 Alt + ↑ / ↓ 移动同组模型",
@@ -135,9 +169,11 @@ var ORDER_ZH = {
   "order.rankHint": "置顶优先，其次是收藏；同一层级内可拖动排序。"
 };
 var ORDER_EN = {
+  "order.failed": "The model list preference was not saved. Check the current setting and try again.",
+  "order.readOnly": "Model picker settings are read-only. Refresh the directory and try again.",
   "order.selectors": "Model pickers",
-  "order.takeover": "Sync other model pickers",
-  "order.takeoverHint": "Apply visibility and order to tools using the shared DSH catalog.",
+  "order.takeover": "Manage DSH model lists",
+  "order.takeoverHint": "Apply this visibility and order to pickers that use the shared DSH catalog, including subagents and remote clients.",
   "order.favorite": "Favorite",
   "order.pin": "Pin",
   "order.drag": "Drag or use Alt + ↑ / ↓ to reorder in the same group",
@@ -153,8 +189,8 @@ var ORDER_CSS = `
 .mvp_orderIcon:hover:not(:disabled),.mvp_orderIcon[aria-pressed=true]{color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-interactive-bg-hover)}
 .mvp_orderIcon[disabled]{opacity:.42;cursor:default}.mvp_orderIcon[draggable=true]{cursor:grab;user-select:none}.mvp_orderIcon[draggable=true]:active{cursor:grabbing}
 .mvp_orderIcon:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
-.mvp_pickerOption{display:flex;align-items:center;gap:8px;font-size:13px;line-height:1.5;margin:8px 0 0}
-.mvp_pickerOption input{accent-color:var(--dsw-alias-brand-primary)}
+.mvp_pickerOption{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;line-height:1.5;margin:8px 0 0;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.mvp_pickerOption:not(:has(:disabled)){cursor:pointer}
 .mvp_pickerOption small{display:block;font-size:12px;line-height:1.4;color:var(--dsw-alias-label-secondary)}
 /* An intrinsically wide tag must never push visibility below the name. */
 .mvp_directory .mvp_row{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;justify-content:stretch;gap:3px 10px;position:relative;padding:7px 0 8px 6px;min-width:0}
@@ -179,6 +215,8 @@ var ORDER_CSS = `
 }
 `;
 function SelectionOptions({ prefs, save, disabled, t }) {
+  const labelId = React.useId(), hintId = React.useId();
+  const checked = prefs.takeover !== false;
   return h(
     "section",
     { className: "mvp_card", "aria-label": t("order.selectors") },
@@ -186,15 +224,23 @@ function SelectionOptions({ prefs, save, disabled, t }) {
     h(
       "label",
       { className: "mvp_pickerOption" },
-      h("input", {
-        type: "checkbox",
-        role: "switch",
-        "aria-checked": prefs.takeover,
-        checked: prefs.takeover,
-        disabled,
-        onChange: (event) => save({ ...prefs, takeover: event.target.checked })
-      }),
-      h("span", null, t("order.takeover"), h("small", null, t("order.takeoverHint")))
+      h("span", null, h("span", { id: labelId }, t("order.takeover")), h("small", { id: hintId }, t("order.takeoverHint"))),
+      h(
+        "button",
+        {
+          type: "button",
+          className: "mvp_switch",
+          role: "switch",
+          "aria-checked": checked,
+          disabled,
+          "aria-labelledby": labelId,
+          "aria-describedby": hintId,
+          onClick: () => {
+            if (!disabled) save({ ...prefs, takeover: !checked });
+          }
+        },
+        h("span", { className: "mvp_thumb", "aria-hidden": true })
+      )
     )
   );
 }
@@ -335,9 +381,9 @@ function rowOrder({ prefs, save, disabled, group, model, keys: keys2, fullKeys =
 
 // client-src/subagent-extras.mjs
 var SUBAGENT_CSS = `
-.mvp_sad_select{display:flex;align-items:center;gap:8px}
-.mvp_sad_select>button:first-child{flex:1;justify-content:flex-start;text-align:start}
-.mvp_sad_select>button:first-child::before{margin-inline-end:6px}
+.mvp_sad_head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;cursor:default}
+.mvp_sad_head .mvp_sad_status{margin-inline-start:0}
+.mvp_sad_select{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 .mvp_sad_picker{display:grid;gap:6px;min-inline-size:0}
 .mvp_sad_candidates{display:grid;max-block-size:min(30vh,240px);overflow:auto;gap:2px;overscroll-behavior:contain}
 .mvp_sad_candidates .mvp_button{justify-content:space-between;gap:8px;min-inline-size:0;height:auto;padding-block:6px;text-align:start;overflow-wrap:anywhere;white-space:normal}
@@ -361,6 +407,7 @@ var DICT = {
     "page.title": "模型目录",
     "page.tools": "模型工具",
     "commandMode.title": "注入指挥指令",
+    "commandMode.description": "从下一次请求起，提示主智能体拆分任务、委派给子智能体并汇总结果。",
     "commandMode.help": "从下一次模型请求起，为主 Agent 加入指挥指令。完全接管系统提示的预设（如极简模式）不接收附加指令。委派使用当前预设提供的工具。",
     "commandMode.loading": "正在读取设置…",
     "commandMode.saving": "正在保存…",
@@ -393,17 +440,14 @@ var DICT = {
     "sync.failed": "未能确认同步，请核对后重试：{names}",
     "sync.refreshFailed": "目录未能刷新，请手动刷新。",
     "page.sections": "模型设置分区",
-    "page.diagnosticsTitle": "诊断",
     "page.clearFilters": "清除筛选",
-    "page.showMatches": "显示匹配的 {count} 个",
     "page.expandMatches": "展开匹配组",
     "page.collapseMatches": "折叠匹配组",
     "page.listHelp": "显示帮助",
-    "page.listHint": "隐藏只影响聊天菜单，不会停用模型或提供商；当前会话已经选中的模型仍保留，切换后才从菜单隐藏。",
-    "page.filterHint": "筛选不改变折叠状态。分组显示匹配项中的可见数和隐藏数；批量操作只更改确认清单里的模型。",
-    "page.confirmEnable": "在菜单显示 {count} 个模型？",
+    "page.listHint": "隐藏的模型仍可在本目录恢复，但不会出现在使用可见目录的模型选择器中。隐藏不会停用提供商，也不会切换当前会话的模型。",
+    "page.confirmEnable": "显示 {count} 个模型？",
     "page.confirmDisable": "隐藏 {count} 个模型？",
-    "page.confirmScope": "范围：{scope}。只更改下列 {count} 个模型在聊天列表中的可见性，不切换当前会话。",
+    "page.confirmScope": "范围：{scope}。只更改下列 {count} 个模型的可见性，不切换当前会话。",
     "page.confirmTargets": "查看这 {count} 个模型",
     "page.confirmChanged": "目标清单已变化。请取消并重新核对，不会写入旧清单。",
     "page.doEnable": "确认显示 {count} 个",
@@ -414,9 +458,10 @@ var DICT = {
     "page.visibilityFailed": "可见性未保存。配置可能已更改或只读，请核对最新状态后重试。",
     "page.visibilityReadOnly": "模型可见性只读：当前没有可安全更新的配置版本。",
     "page.dismissReceipt": "收起回执",
-    "group.count": "共 {total} · 可见 {enabled} · 隐藏 {hidden}",
-    "group.matchCount": "匹配 {matches} / {total} · 可见 {enabled} · 隐藏 {hidden}",
-    "row.visibilityNamed": "在聊天列表显示 {provider} 的 {name}",
+    "group.count": "共 {total} 个模型",
+    "group.matchCount": "匹配 {matches} / {total}",
+    "row.visibilityNamed": "显示 {provider} 的 {name}",
+    "row.hidden": "隐藏",
     "row.facts": "能力来源",
     "row.factsNamed": "查看 {name} 的能力来源",
     "row.closeFacts": "收起能力来源",
@@ -450,10 +495,10 @@ var DICT = {
     "override.discardDescription": "模型 {name} 的草稿不会保存。",
     "override.discard": "放弃草稿",
     "override.keepEditing": "保留草稿",
-    "page.description": "模型开关只改变聊天输入框的候选模型。当前会话已选中的模型不会被强制替换。能力标签区分已声明的值和参考信息。",
+    "page.description": "模型开关改变候选列表，不会切换当前会话的模型。能力标签区分已声明的值和参考信息。",
     "page.about": "说明",
     "page.aboutTitle": "展开标签含义、来源与颜色说明",
-    "page.summary": "聊天菜单可见 {visible} / {total}",
+    "page.summary": "可见 {visible} / {total}",
     "page.matchCount": "匹配 {count} 个模型",
     "page.hiddenSummary": "已关闭 {count}",
     "page.kindSummary": "生图/生视频 {count}",
@@ -464,17 +509,13 @@ var DICT = {
     "page.saveFailed": "保存失败，请重试。",
     "page.refresh": "刷新目录",
     "page.refreshing": "刷新中…",
-    "page.refreshTitle": "重新读取适配器与中转站的能力，跳过 TTL；可复用正在进行的探测。",
-    "page.reload": "重新获取能力",
-    "page.reloading": "正在获取…",
-    "page.reloadTitle": "清空本插件的能力缓存和正在进行的读取，重新询问适配器与所有中转站；不会改动任何模型开关。适配器没有公布的思考强度仍不会凭空出现。",
-    "page.reloadUnavailable": "当前 DSH 不支持强制重新获取能力。",
+    "page.refreshTitle": "重新读取模型和可见性，不更改提供商的模型列表。",
     "page.collapseGroups": "折叠全部",
     "page.expandGroups": "展开全部",
     "page.collapseGroupsTitle": "只保留分组标题，方便跳到其他分组",
     "page.expandGroupsTitle": "展开所有被折叠的分组",
-    "page.showAll": "显示全部隐藏模型（{count}）",
-    "page.showAllTitle": "只启用当前目录清单中已隐藏的模型；确认前不变更。",
+    "page.showAll": "全部显示",
+    "page.hideAll": "全部隐藏",
     "page.legend": "「可选思考强度」来自当前适配器；「目录参考档位」来自公开目录，不影响对话请求。上下文指输入窗口；多模态表示已标注图像能力。",
     "page.metaFallback": "模型能力信息暂不可用：上下文与模态显示为未知，推理档位仍来自官方目录。",
     "page.providerFailures": "部分提供方读不到模型：{names}",
@@ -641,15 +682,10 @@ var DICT = {
     "page.filter.embedding": "向量嵌入",
     "page.filter.decision": "决策模型",
     "page.filter.other": "其它",
-    "page.visibility.label": "聊天菜单可见性",
+    "page.visibility.label": "模型可见性",
     "page.visibility.all": "不限可见性",
-    "page.visibility.enabled": "菜单可见",
-    "page.visibility.disabled": "菜单隐藏",
-    "group.showAll": "显示已隐藏的 {count} 项",
-    "group.enabledCount": "全组菜单可见 / 模型总数",
-    "group.hideAll": "隐藏可见的 {count} 项",
-    "group.showFiltered": "显示匹配项（{count}）",
-    "group.hideFiltered": "隐藏匹配项（{count}）",
+    "page.visibility.enabled": "仅可见",
+    "page.visibility.disabled": "仅隐藏",
     "group.collapseNamed": "折叠 {name} 分组",
     "group.expandNamed": "展开 {name} 分组",
     "group.draftPending": "有未保存的编辑",
@@ -801,6 +837,7 @@ var DICT = {
     "page.title": "Model directory",
     "page.tools": "Model tools",
     "commandMode.title": "Inject command instructions",
+    "commandMode.description": "Starting with the next request, prompt the main agent to split tasks, delegate to subagents and summarize their results.",
     "commandMode.help": "Add command instructions to the main Agent’s system prompt on the next request. Presets that supply a complete system prompt ignore additions. Delegation uses the current preset’s tools.",
     "commandMode.loading": "Reading settings…",
     "commandMode.saving": "Saving…",
@@ -833,17 +870,14 @@ var DICT = {
     "sync.failed": "Could not confirm sync. Check and retry: {names}",
     "sync.refreshFailed": "Could not refresh the directory. Refresh it manually.",
     "page.sections": "Model settings sections",
-    "page.diagnosticsTitle": "Diagnostics",
     "page.clearFilters": "Clear filters",
-    "page.showMatches": "Show {count} matches",
     "page.expandMatches": "Expand matching groups",
     "page.collapseMatches": "Collapse matching groups",
-    "page.listHelp": "Visibility help",
-    "page.listHint": "Hiding affects the chat picker only. It does not disable the model or provider. The active session keeps its selection; the hidden model leaves the picker after you switch.",
-    "page.filterHint": "Filters preserve folded groups. Headers count visible and hidden matches. Bulk changes apply only to the confirmation list.",
-    "page.confirmEnable": "Show {count} models in the picker?",
+    "page.listHelp": "Directory help",
+    "page.listHint": "Hidden models remain available here for recovery, but not in pickers that use the visible catalog. Hiding does not disable a provider or change the current session’s model.",
+    "page.confirmEnable": "Show {count} models?",
     "page.confirmDisable": "Hide {count} models?",
-    "page.confirmScope": "Scope: {scope}. Only the {count} models listed below change visibility in the chat picker. The current session stays on its model.",
+    "page.confirmScope": "Scope: {scope}. Only the {count} models listed below change visibility. The current session keeps its model.",
     "page.confirmTargets": "Review these {count} models",
     "page.confirmChanged": "The target list changed. Cancel and review the new list; the old list will not be written.",
     "page.doEnable": "Confirm showing {count}",
@@ -854,9 +888,10 @@ var DICT = {
     "page.visibilityFailed": "Visibility was not saved. The settings may have changed or become read-only. Review the latest state and try again.",
     "page.visibilityReadOnly": "Model visibility is read-only: no safely writable settings revision is available.",
     "page.dismissReceipt": "Dismiss receipt",
-    "group.count": "{total} total · {enabled} visible · {hidden} hidden",
-    "group.matchCount": "{matches} / {total} match · {enabled} visible · {hidden} hidden",
-    "row.visibilityNamed": "Show {name} from {provider} in the chat picker",
+    "group.count": "{total} total",
+    "group.matchCount": "{matches} / {total} match",
+    "row.visibilityNamed": "Show {name} from {provider}",
+    "row.hidden": "Hidden",
     "row.facts": "Sources",
     "row.factsNamed": "Show capability sources for {name}",
     "row.closeFacts": "Close sources",
@@ -890,10 +925,10 @@ var DICT = {
     "override.discardDescription": "Changes in the draft for {name} will not be saved.",
     "override.discard": "Discard draft",
     "override.keepEditing": "Keep draft",
-    "page.description": "Model switches affect the chat picker without replacing a session’s current selection. Capability labels distinguish declared values from references.",
+    "page.description": "Model switches affect model pickers without replacing a session’s current selection. Capability labels distinguish declared values from references.",
     "page.about": "About",
     "page.aboutTitle": "Show what the tags, sources and colours mean",
-    "page.summary": "Shown in chat picker: {visible} / {total}",
+    "page.summary": "Visible: {visible} / {total}",
     "page.matchCount": "{count} matching models",
     "page.hiddenSummary": "{count} hidden",
     "page.kindSummary": "{count} image/video",
@@ -904,17 +939,13 @@ var DICT = {
     "page.saveFailed": "Could not save this change. Try again.",
     "page.refresh": "Refresh directory",
     "page.refreshing": "Refreshing…",
-    "page.refreshTitle": "Read adapter and relay capabilities again, skipping cache TTLs; may join an ongoing probe.",
-    "page.reload": "Re-fetch capabilities",
-    "page.reloading": "Re-fetching…",
-    "page.reloadTitle": "Drops this plugin’s capability caches and any in-flight read, then asks the adapter and every relay again. Model switches are untouched; effort levels the adapter does not publish still cannot appear.",
-    "page.reloadUnavailable": "The Host half does not support a hard re-fetch; restart DSH to enable it.",
+    "page.refreshTitle": "Read models and visibility again without changing provider model lists.",
     "page.collapseGroups": "Collapse all",
     "page.expandGroups": "Expand all",
     "page.collapseGroupsTitle": "Keep only group headers so other groups are easy to reach",
     "page.expandGroupsTitle": "Expand every collapsed group",
-    "page.showAll": "Show all hidden models ({count})",
-    "page.showAllTitle": "Enable only hidden models in the current catalog list, after confirmation.",
+    "page.showAll": "Show all",
+    "page.hideAll": "Hide all",
     "page.legend": "Selectable effort levels come from the current adapter. Public catalog reference levels do not change chat requests. Context is the input window; multimodal indicates reported image capability.",
     "page.metaFallback": "Model capability details are unavailable right now: context and modalities show as unknown, while effort levels still come from the shipped catalog.",
     "page.providerFailures": "Some providers could not be read: {names}",
@@ -1081,15 +1112,10 @@ var DICT = {
     "page.filter.embedding": "Embedding",
     "page.filter.decision": "Decision models",
     "page.filter.other": "Other",
-    "page.visibility.label": "Chat picker visibility",
+    "page.visibility.label": "Model visibility",
     "page.visibility.all": "Any visibility",
-    "page.visibility.enabled": "Shown in picker",
-    "page.visibility.disabled": "Hidden in picker",
-    "group.showAll": "Show {count} hidden",
-    "group.enabledCount": "Shown in picker / total in this group",
-    "group.hideAll": "Hide {count} visible",
-    "group.showFiltered": "Show {count} matches",
-    "group.hideFiltered": "Hide {count} matches",
+    "page.visibility.enabled": "Visible only",
+    "page.visibility.disabled": "Hidden only",
     "group.collapseNamed": "Collapse the {name} group",
     "group.expandNamed": "Expand the {name} group",
     "group.draftPending": "Unsaved edits",
@@ -1247,18 +1273,26 @@ var FEATURE_EN = {
   "features.name.model-catalog": "Model catalog",
   "features.name.capability-verifier": "Capability checks",
   "features.name.bulk-efforts": "Bulk reasoning settings",
-  "features.name.subagent-descriptions": "Subagent model descriptions",
-  "features.name.command-mode": "Command mode",
+  "features.name.subagent-descriptions": "Subagent models and notes",
+  "features.name.command-mode": "Inject command instructions",
   "features.name.official-auxiliary-model": "Default auxiliary model",
   "features.name.response-compat": "Response compatibility",
   "features.guide": "Capability check guide",
   "features.guide.locale": "en",
   "features.guide.note": "Download a guide from GitHub to interpret check results.",
-  "features.installed": "Guide installed.",
+  "features.installed": "Module installed.",
   "features.install": "Download and install",
-  "features.uninstall": "Remove",
+  "features.uninstall": "Uninstall",
+  "features.reinstall": "Reinstall",
+  "features.confirmRemove": "Confirm uninstall",
+  "features.cancel": "Cancel",
+  "features.removeHint": "Uninstall this module? You can reinstall it from this list.",
+  "features.removeCascade": "Uninstall capability checks and the dependent bulk reasoning module?",
+  "features.removeGuide": "Delete the local guide? Reinstalling it requires a download.",
   "features.required": "Required",
-  "features.independent": "Separate plugin",
+  "features.relayConflict": "Disabled automatically because dsh-cc-relay is installed.",
+  "features.relayUnknown": "Could not check for dsh-cc-relay. Compatibility is paused. Reopen this tab to retry.",
+  "features.responseDisabled": "Enable the response component in DSH and check its processing settings.",
   "features.pendingEnable": "Enabled after reload",
   "features.pendingDisable": "Disabled after reload",
   "features.pending": "Reload the plugin to apply module changes.",
@@ -1272,7 +1306,7 @@ var FEATURE_EN = {
   "features.readOnly": "Settings are unavailable. Modules are read-only.",
   "features.cascade": "Turning this off also disables bulk reasoning settings.",
   "features.requires": "Turning this on also enables capability checks.",
-  "features.removed": "Guide removed.",
+  "features.removed": "Module uninstalled.",
   "features.saved": "Settings saved."
 };
 var FEATURE_ZH = {
@@ -1282,18 +1316,26 @@ var FEATURE_ZH = {
   "features.name.model-catalog": "模型目录",
   "features.name.capability-verifier": "能力校验",
   "features.name.bulk-efforts": "批量设置推理档位",
-  "features.name.subagent-descriptions": "子代理模型说明",
-  "features.name.command-mode": "命令模式",
+  "features.name.subagent-descriptions": "子智能体模型与描述",
+  "features.name.command-mode": "注入指挥指令",
   "features.name.official-auxiliary-model": "默认辅助模型",
   "features.name.response-compat": "响应兼容",
   "features.guide": "能力校验指南",
   "features.guide.locale": "zh",
   "features.guide.note": "从 GitHub 下载，帮助解读校验结果。",
-  "features.installed": "指南已安装。",
+  "features.installed": "模块已安装。",
   "features.install": "下载并安装",
-  "features.uninstall": "移除",
+  "features.uninstall": "卸载",
+  "features.reinstall": "重新安装",
+  "features.confirmRemove": "确认卸载",
+  "features.cancel": "取消",
+  "features.removeHint": "卸载此模块？之后可在这里重新安装。",
+  "features.removeCascade": "卸载能力校验也会卸载依赖它的批量设置推理档位。确定继续？",
+  "features.removeGuide": "删除本地指南？重新安装时需要再次下载。",
   "features.required": "必需",
-  "features.independent": "独立入口",
+  "features.relayConflict": "检测到已安装 dsh-cc-relay，已自动停用响应兼容。",
+  "features.relayUnknown": "暂时无法确认是否已安装 dsh-cc-relay，已暂停响应兼容。请重新打开此页重试。",
+  "features.responseDisabled": "请在 DSH 插件管理中启用响应兼容组件，并检查其处理开关。",
   "features.pendingEnable": "重载后启用",
   "features.pendingDisable": "重载后停用",
   "features.pending": "重新加载插件后，模块更改生效。",
@@ -1307,7 +1349,7 @@ var FEATURE_ZH = {
   "features.readOnly": "设置文件不可用，当前仅可查看。",
   "features.cascade": "关闭后将无法批量设置推理档位。",
   "features.requires": "打开此项会同时启用能力校验。",
-  "features.removed": "指南已移除。",
+  "features.removed": "模块已卸载。",
   "features.saved": "设置已保存。"
 };
 
@@ -1566,67 +1608,13 @@ var CHECKER_EN = {
 // client-src/support-dict.mjs
 var SUPPORT_DICT = {
   zh: {
-    "support.debug": "调试记录",
-    "support.traceOn": "记录中",
-    "support.traceOff": "未开启",
-    "support.debugHint": "仅记录本机步骤、字段名和处理结果；不记录原文、上游请求值或密钥。关闭后停止采集，已有记录保留。",
-    "support.debugSwitch": "开启本机调试记录",
-    "support.view": "查看记录",
-    "support.hide": "收起记录",
-    "support.copy": "复制脱敏记录",
-    "support.copied": "已复制",
-    "support.clear": "清空本轮记录",
-    "support.refresh": "刷新",
-    "support.empty": "本轮还没有记录。开启后重做一次要排查的操作。",
-    "support.file": "本轮本机日志：{path}",
-    "support.diskError": "本机日志未能写入，仍可复制内存中的记录。",
-    "support.dropped": "有 {count} 条较早或超限记录未显示。",
-    "support.error": "操作未完成，请重试。",
-    "support.about": "关于插件",
     "support.current": "当前版本",
-    "support.check": "检查更新",
-    "support.checking": "正在查询 npm…",
-    "support.upToDate": "已是最新版（npm：{version}）。",
-    "support.updateAvailable": "发现新版本（npm：{version}）。",
-    "support.localNewer": "当前版本高于 npm 最新版（{version}）。",
-    "support.checkTimeout": "查询 npm 超时，请重试。",
-    "support.checkFailed": "未能获取 npm 最新版本，请重试。",
-    "support.releases": "查看发布说明",
-    "support.successor": "项目主页：DSH-The-Model-List",
-    "support.old": "当前宿主未提供版本信息。",
-    "support.star": "给作者点一个 Star，作者会开心一整天！",
-    "support.issues": "问题反馈：GitHub Issues"
+    "support.star": "在 GitHub 上给项目点个 Star",
+    "support.issues": "在 GitHub 上反馈问题"
   },
   en: {
-    "support.debug": "Debug trace",
-    "support.traceOn": "Recording",
-    "support.traceOff": "Off",
-    "support.debugHint": "Records local steps, field names, and outcomes only. No raw content, upstream parameter values, or secrets. Turning it off stops collection and retains existing records.",
-    "support.debugSwitch": "Record a local debug trace",
-    "support.view": "View events",
-    "support.hide": "Hide events",
-    "support.copy": "Copy redacted trace",
-    "support.copied": "Copied",
-    "support.clear": "Clear this trace",
-    "support.refresh": "Refresh",
-    "support.empty": "No events yet. Turn on recording and repeat the operation.",
-    "support.file": "Local log for this run: {path}",
-    "support.diskError": "Could not write the local log. In-memory events can still be copied.",
-    "support.dropped": "{count} earlier or excess events are not shown.",
-    "support.error": "The action did not complete. Please retry.",
-    "support.about": "About the plugin",
-    "support.current": "Installed version",
-    "support.check": "Check for updates",
-    "support.checking": "Checking npm…",
-    "support.upToDate": "Up to date (npm: {version}).",
-    "support.updateAvailable": "Update available (npm: {version}).",
-    "support.localNewer": "Installed version is newer than npm ({version}).",
-    "support.checkTimeout": "The npm check timed out. Please try again.",
-    "support.checkFailed": "Could not check the latest npm version. Please try again.",
-    "support.releases": "View release notes",
-    "support.successor": "Visit DSH-The-Model-List",
-    "support.old": "This Host does not report version information.",
-    "support.star": "Give the project a star and make the author’s day!",
+    "support.current": "Current version",
+    "support.star": "Star the project on GitHub",
     "support.issues": "Report an issue on GitHub"
   }
 };
@@ -1681,6 +1669,17 @@ var MODELS_CSS = `
     }
     & button[aria-haspopup="menu"]:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
   }
+  :scope > ${AUXILIARY_CARD} > div:first-child > h3::before,
+  .mvp_page :is(.mvp_title, .mvp_cardTitle)::before {
+    content: '';
+    display: inline-block;
+    inline-size: 3px;
+    block-size: .85em;
+    margin-inline-end: 7px;
+    border-radius: 999px;
+    background-color: var(--mvp-we-accent, var(--dsw-alias-brand-primary));
+    vertical-align: -.05em;
+  }
   :scope > [data-slot="settings.models.footer"] .mvp_modelNav {
     order: -1;
     display: grid;
@@ -1714,7 +1713,20 @@ var MODELS_CSS = `
     background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
     color: var(--dsw-alias-label-primary);
   }
-  .mvp_modelNav > button:focus-visible {
+  .mvp_providerFooter {
+    display: grid;
+    justify-items: start;
+    min-inline-size: 0;
+    gap: 3px;
+    padding-block: 8px;
+    color: var(--dsw-alias-label-secondary);
+    font-size: 12px;
+    line-height: 18px;
+    overflow-wrap: anywhere;
+  }
+  .mvp_providerFooter a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+  .mvp_providerFooter a:hover { color: var(--dsw-alias-brand-primary); }
+  .mvp_modelNav > button:focus-visible, .mvp_providerFooter a:focus-visible {
     outline: 2px solid var(--dsw-alias-brand-primary);
     outline-offset: 1px;
   }
@@ -1724,32 +1736,34 @@ var CSS = `
 /* ---------------------------------------------------------------- shell */
 :scope{box-sizing:border-box;min-inline-size:0;display:grid;gap:8px;margin-block-start:6px;container:mvp-catalog / inline-size;--mvp-card-fill:var(--dsw-alias-settings-card-fill);--mvp-card-stroke:var(--dsw-alias-settings-card-stroke);--mvp-inset-fill:var(--dsw-alias-bg-module-platform)}
 :scope > *{min-inline-size:0}
-.mvp_card,:scope .mvp_supportAbout{box-sizing:border-box;min-inline-size:0;padding:10px 12px;border:1px solid var(--mvp-card-stroke);border-radius:var(--dsw-radius-sm,8px);background-color:var(--mvp-card-fill)}
+.mvp_card{box-sizing:border-box;min-inline-size:0;padding:10px 12px;border:1px solid var(--mvp-card-stroke);border-radius:var(--dsw-radius-sm,8px);background-color:var(--mvp-card-fill)}
 .mvp_cardTitle{margin:0;font-size:13px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary)}
 .mvp_directory{scroll-margin-block-start:8px}
-.mvp_diagnosticsCard{margin-block-start:12px;border-block-start:1px solid var(--dsw-alias-border-l1);padding-block-start:10px}
-.mvp_diagnosticsCard .mvp_cardTitle{display:block;font-size:12px;margin-block-end:2px}
 .mvp_sad_input[aria-invalid=true]{border-color:var(--dsw-alias-state-warn-primary)}
 .mvp_cardNote{margin:4px 0 0;font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .mvp_modelTools{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--mvp-tools-gap,10px)}
 .mvp_features progress{display:block;width:100%;height:4px;margin-block-start:6px;accent-color:var(--dsw-alias-brand-primary)}
-.mvp_featureGroups{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));margin-block-start:10px}
-.mvp_featureGroup{min-inline-size:0;border-block-start:1px solid var(--dsw-alias-border-l1);padding-block-start:8px;font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.mvp_featureGroups{display:grid;gap:14px;grid-template-columns:minmax(0,1fr);margin-block-start:12px}
+.mvp_featureGroup{min-inline-size:0;font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.mvp_featureGroup > .mvp_cardTitle{font-size:12px;color:var(--dsw-alias-label-secondary);padding-block-end:4px}
 .mvp_featureHeading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
 .mvp_toolGroup{display:grid;gap:6px;min-inline-size:0;grid-template-columns:minmax(0,1fr)}
 .mvp_toolHeading{margin:4px 0 0;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}
 .mvp_featureRow .mvp_button{max-inline-size:100%;height:auto;min-height:26px;white-space:normal;overflow-wrap:anywhere}
 .mvp_featureGroup ul{margin:0;padding:0;list-style:none}
-.mvp_featureRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding-block:5px;font-size:12px;overflow-wrap:anywhere}
-.mvp_featureRow > div{flex:1 1 130px;min-inline-size:0}
-.mvp_featureRow .mvp_cardNote{margin:0}
-.mvp_featureGroup .mvp_details{margin-block:4px}
+.mvp_featureGroup li{border-block-start:1px solid var(--dsw-alias-border-l1)}
+.mvp_featureRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;min-block-size:26px;padding-block:8px;font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.mvp_featureName{flex:1 1 145px;min-inline-size:0}
+.mvp_featureControls,.mvp_featureConfirm{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px 10px;margin-inline-start:auto}
+.mvp_featureControls .mvp_switch{margin:0;flex:none}
+.mvp_featureConfirm{padding:8px 10px;margin-block-end:8px;background:var(--mvp-inset-fill);border-radius:var(--dsw-radius-sm,6px)}
+.mvp_featureConfirm > span{flex:1 1 155px;line-height:18px}
+.mvp_featureRow .mvp_cardNote{margin:2px 0 0}
+.mvp_featureGroup .mvp_details{margin-block:0 8px}
 .mvp_commandModeRow{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
 .mvp_commandModeActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
 :scope[hidden],.mvp_directory[hidden],.mvp_modelTools[hidden],.mvp_modules[hidden],.mvp_editor[hidden]{display:none}
-:scope .mvp_supportAbout{margin:0}
-.mvp_supportAbout summary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
-.mvp_sad_head{cursor:pointer;line-height:20px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.mvp_sad_head{line-height:20px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 .mvp_sad_head strong{font-size:13px;font-weight:600}
 .mvp_sad_head .mvp_sad_status{margin-inline-start:8px}
 .mvp_sad_body{display:grid;gap:8px;margin-block-start:9px;min-inline-size:0}
@@ -1768,14 +1782,20 @@ var CSS = `
 
 /* --------------------------------------------------------------- header */
 .mvp_head{flex:none;align-items:center;gap:6px 12px;padding-block-end:6px;display:flex;flex-wrap:wrap}
-.mvp_headMain{flex:1;min-width:0;align-items:baseline;gap:2px 10px;display:flex;flex-wrap:wrap}
+.mvp_headMain{flex:1 1 120px;min-width:0;align-items:baseline;gap:2px 10px;display:flex;flex-wrap:wrap}
 .mvp_title{color:var(--dsw-alias-label-primary);margin:0;font-size:16px;font-weight:600;line-height:22px}
 .mvp_summary{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;overflow-wrap:anywhere}
 .mvp_summary--dim{color:var(--dsw-alias-label-tertiary)}
 .mvp_headActions{flex:none;min-inline-size:0;max-inline-size:100%;align-items:center;gap:6px;display:flex;flex-wrap:wrap}
-.mvp_about{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);margin-bottom:10px;padding:8px 12px;background:transparent;background:color-mix(in srgb, var(--dsw-alias-label-primary) 2%, transparent)}
-.mvp_aboutP{color:var(--dsw-alias-label-secondary);margin:0 0 6px;font-size:12px;line-height:18px}
-.mvp_aboutP:last-child{margin-bottom:0}
+.mvp_directoryHelp[open]{flex:1 1 100%}
+.mvp_directoryHelp summary{margin-inline-start:auto;padding-block:4px;color:var(--dsw-alias-brand-primary)}
+.mvp_directoryHelp dl{display:grid;gap:7px;margin:4px 0;padding:10px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);border-radius:var(--dsw-radius-sm,6px);line-height:1.55;overflow-wrap:anywhere}
+.mvp_directoryHelp dl > div{display:grid;grid-template-columns:minmax(90px,22%) minmax(0,1fr);gap:8px}
+.mvp_directoryHelp dt{font-weight:550;color:var(--dsw-alias-label-primary)}
+.mvp_directoryHelp dd{margin:0}
+.mvp_directoryBar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:5px 10px;min-inline-size:0}
+.mvp_directoryUpdates,.mvp_filters{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:10px 0;border-block-start:1px solid var(--dsw-alias-border-l1)}
+.mvp_directoryBar .mvp_button,.mvp_syncControls .mvp_button,.mvp_listTools .mvp_button{max-inline-size:100%;white-space:normal;height:auto;min-height:28px;overflow-wrap:anywhere}
 
 /* -------------------------------------------------------------- buttons */
 .mvp_button{box-sizing:border-box;height:26px;color:var(--dsw-alias-label-primary);cursor:pointer;white-space:nowrap;background:0 0;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);padding:0 9px;font-family:inherit;font-size:12px;line-height:18px}
@@ -1793,13 +1813,14 @@ var CSS = `
 .mvp_checkerNote--warn{color:var(--dsw-alias-state-error-primary)}
 
 /* --------------------------------------------------------------- filters */
-.mvp_filters{flex:none;align-items:center;gap:8px 16px;border-bottom:1px solid var(--dsw-alias-border-l1);padding:8px 0 10px;display:flex;flex-wrap:wrap}
+.mvp_filterLabel{min-inline-size:6em;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.mvp_filterFields > .mvp_contextSelect{flex:1 1 115px;text-overflow:ellipsis;font-size:12px}
+.mvp_filterFields > .mvp_searchInput{flex:2 1 155px}
 .mvp_providerToolbar{display:grid;grid-template-columns:minmax(0,1fr);flex:1 1 100%;gap:5px;min-inline-size:0}
 .mvp_syncControls,.mvp_syncControls label,.mvp_syncFeedback{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-inline-size:0;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px}
 .mvp_syncControls label{flex-wrap:nowrap;white-space:nowrap;max-inline-size:100%}
 .mvp_syncControls select{inline-size:clamp(132px,30cqi,230px);font-size:12px;text-overflow:ellipsis}
 .mvp_syncControls select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
-.mvp_syncControls .mvp_button{height:28px}
 .mvp_syncHint{flex:1 1 175px;font-size:11px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .mvp_syncFeedback{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .mvp_syncFeedback[role=alert]{color:var(--dsw-alias-state-warn-primary)}
@@ -1821,10 +1842,7 @@ var CSS = `
 .mvp_directory .mvp_groupName{font-weight:600;max-inline-size:100%}
 .mvp_directory .mvp_rowTitle{overflow-wrap:anywhere;font-size:12px;font-weight:500}
 .mvp_directory .mvp_rowHead{gap:2px 8px}
-.mvp_directory .mvp_details,.mvp_directory .mvp_summary,.mvp_directory .mvp_listTools .mvp_button{font-size:11px}
-.mvp_supportAbout > summary{font-size:13px;font-weight:600;line-height:20px}
-.mvp_supportAbout > .mvp_supportResult{display:grid;gap:6px;font-size:11px;line-height:17px}
-.mvp_supportAbout .mvp_supportLine:empty{display:none}
+.mvp_directory .mvp_summary{font-variant-numeric:tabular-nums}
 
 /* ------------------------------------------------------- bulk capability row */
 .mvp_applyRow{flex:none;align-items:center;gap:10px;border-bottom:.5px solid var(--dsw-alias-border-l1);padding:8px 0;display:flex}
@@ -1842,8 +1860,6 @@ var CSS = `
 .mvp_groups{flex:none;flex-direction:column;display:flex}
 .mvp_group{flex:none;flex-direction:column;display:flex}
 .mvp_groupHead{justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 12px;border-bottom:.5px solid var(--dsw-alias-border-l2);padding:10px 0 6px;display:flex}
-.mvp_groupActions{display:flex;gap:2px 6px;flex-wrap:wrap;max-inline-size:100%;margin-inline-start:auto}
-.mvp_groupActions .mvp_button{font-size:11px;padding-inline:6px}
 .mvp_directory .mvp_groupTitle{flex-basis:min(205px,100%)}
 .mvp_groupTitle{flex:1;min-width:0;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;background:0 0;border:0;align-items:baseline;column-gap:8px;row-gap:2px;padding:0;font-family:inherit;font-size:13px;font-weight:500;line-height:20px;display:flex;flex-wrap:wrap}
 .mvp_groupTitle:hover .mvp_groupName{color:var(--dsw-alias-brand-primary)}
@@ -1852,14 +1868,13 @@ var CSS = `
 :scope details > summary{list-style:none}
 :scope details > summary::-webkit-details-marker{display:none}
 :scope details > summary::marker{content:''}
-:scope .mvp_chevron,:scope details > summary::before,:scope .mvp_sad_select > button:first-child::before{
+:scope .mvp_chevron,:scope details > summary::before{
   content:'';display:inline-block;box-sizing:border-box;flex:0 0 12px;inline-size:12px;block-size:12px;
   align-self:center;vertical-align:middle;color:var(--dsw-alias-label-secondary);background:currentColor;
   font-size:0;line-height:0;clip-path:polygon(23% 10%,87% 50%,23% 90%);transform-origin:center
 }
 :scope details > summary::before{margin-inline-end:7px;position:relative;inset-block-start:-1px}
-:scope details[open] > summary::before,:scope [aria-expanded=true] > .mvp_chevron,
-:scope .mvp_sad_select > button[aria-expanded=true]:first-child::before{transform:rotate(90deg)}
+:scope details[open] > summary::before,:scope [aria-expanded=true] > .mvp_chevron{transform:rotate(90deg)}
 .mvp_groupName{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .mvp_groupCount{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
 .mvp_groupCap{color:var(--dsw-alias-label-tertiary);align-items:baseline;gap:3px;font-size:11px;font-weight:400;display:inline-flex}
@@ -1941,11 +1956,13 @@ var CSS = `
 /* -------- shared list, field sources, confirmation and status surfaces */
 .mvp_page > *{min-width:0}
 .mvp_modelBlock{flex:none;min-width:0}
-.mvp_listTools{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:4px 0;font-size:12px}
+.mvp_listTools,.mvp_bulkVisibility{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-inline-size:0}
+.mvp_listTools{justify-content:space-between;padding-block-start:10px;border-block-start:1px solid var(--dsw-alias-border-l1)}
+.mvp_bulkVisibility .mvp_summary{margin-inline-end:6px;color:var(--dsw-alias-label-primary)}
 .mvp_details{font-size:12px;color:var(--dsw-alias-label-secondary);min-width:0}
 .mvp_details summary{cursor:pointer;width:fit-content;max-width:100%}
 .mvp_details p,.mvp_preview p{margin:4px 0;line-height:1.55}
-.mvp_listTools .mvp_details[open],.mvp_applyRow .mvp_details[open]{flex:1 1 100%}
+.mvp_applyRow .mvp_details[open]{flex:1 1 100%}
 .mvp_applyRow{flex-wrap:wrap}
 .mvp_visibilityLabel,.mvp_factsButton{font-size:11px}
 .mvp_factsButton{color:var(--dsw-alias-label-secondary);background:none;border:0;font-family:inherit;cursor:pointer;padding:1px 4px;text-decoration:underline;text-underline-offset:2px}
@@ -1969,9 +1986,19 @@ var CSS = `
 .mvp_dialog::backdrop{background:color-mix(in srgb,var(--dsw-alias-label-primary) 35%,transparent)}
 .mvp_dialogTitle{font-size:15px;line-height:1.5;margin:0}
 .mvp_dialog .mvp_editorActions{justify-content:flex-end;margin-top:12px}
-.mvp_debug,.mvp_aboutPanel{flex:none;min-width:0}
+@container mvp-catalog (max-width:560px){
+  .mvp_filterFields > .mvp_searchInput{flex-basis:100%}
+  .mvp_filterFields > .mvp_contextSelect{flex-basis:100px}
+  .mvp_filterLabel{flex-basis:100%}
+  .mvp_syncHint{flex-basis:100%}
+}
 @container mvp-catalog (max-width:420px){
-  .mvp_card,:scope .mvp_supportAbout{padding-inline:9px}
+  .mvp_directoryHelp dl > div{grid-template-columns:minmax(0,1fr);gap:1px}
+  .mvp_filterFields > .mvp_contextSelect{flex-basis:max(120px,calc(50% - 3px))}
+  .mvp_bulkVisibility .mvp_summary{flex-basis:100%}
+  .mvp_syncControls label{flex:1 1 150px}
+  .mvp_syncControls select{flex:1;min-inline-size:0}
+  .mvp_card{padding-inline:9px}
   .mvp_card.mvp_checker{padding:0}
   .mvp_card.mvp_checker--unavailable{padding:9px}
   .mvp_headActions{flex:1 1 100%;min-inline-size:0}
@@ -2053,8 +2080,12 @@ var CHECKER_CSS = `
 :is(.mvp_checker,.mvp_editor) .mvp_chips{gap:6px}
 .mvp_checker :is(.mvp_checkerNote,.mvp_applyHint,.mvp_checkerProgressText,.mvp_checkerSummary,.mvp_checkerDetails,.mvp_checkerHint,.mvp_sourceList,.mvp_errorList,.mvp_sourcesTitle,.mvp_checkerErrorsTitle),.mvp_editor :is(.mvp_editorNote,.mvp_editorError,.mvp_rowMeta){font-size:12px;line-height:18px}
 .mvp_checker :is(.mvp_checkerNote:not(.mvp_checkerNote--warn):not(.mvp_checkerOptionNote),.mvp_applyHint,.mvp_sourcesTitle),.mvp_editor .mvp_editorNote{color:var(--dsw-alias-label-secondary)}
-.mvp_checker .mvp_checkerHead{font-size:13px;line-height:20px;padding:10px 12px}
-.mvp_checker .mvp_checkerTitle{font-weight:600;max-width:100%}
+.mvp_checker .mvp_checkerTitle{display:block;padding:10px 12px 0;font-weight:600}
+.mvp_checker .mvp_checkerBar{flex-wrap:wrap;row-gap:0}
+.mvp_checkerBar .mvp_button{margin-inline-start:auto}
+.mvp_checker .mvp_checkerHead{flex:1 1 12rem;align-items:center;font-size:13px;line-height:20px;padding:6px 12px 8px;overflow-wrap:anywhere}
+.mvp_checkerHead .mvp_checkerSummary{flex:1 1 min(7rem,calc(100% - 20px))}
+.mvp_checkerHead .mvp_badge{box-sizing:border-box;max-inline-size:100%}
 .mvp_checker .mvp_checkerBody{padding:12px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
 .mvp_checkerBody > :is(.mvp_checkerHint,.mvp_checkerModes,.mvp_checkerProgress,.mvp_checkerNotice,.mvp_checkerDetails,.mvp_sources,.mvp_checkerErrors){margin:0}
 .mvp_checkerBody .mvp_checkerForm,.mvp_checkerBody .mvp_checkerAdvanced{gap:8px 16px;align-items:center}
@@ -2121,6 +2152,7 @@ var CHECKER_CSS = `
 .mvp_editorFooter .mvp_editorActions{margin-inline-start:auto}
 .mvp_editor .mvp_editorNote{margin:0}
 @container mvp-catalog (max-width:420px){
+  .mvp_checker .mvp_checkerTitle,.mvp_checker .mvp_checkerHead,.mvp_card.mvp_checker--unavailable{padding-inline:9px}
   .mvp_editor:not([hidden]),.mvp_checker .mvp_checkerBody,.mvp_bulkSection{padding:10px}
   .mvp_checkerForm .mvp_field{flex-basis:100%}
   .mvp_checkerLaunch .mvp_button{flex:1 1 100%}
@@ -2163,8 +2195,7 @@ var WALLPAPER_MODELS_CSS = `
   :scope > ul > li,
   :scope > ul + div > div:has(> div),
   :scope > ${AUXILIARY_CARD},
-  .mvp_page .mvp_card,
-  .mvp_page .mvp_support.mvp_supportAbout {
+  .mvp_page .mvp_card {
     border: 1px solid var(--mvp-we-edge);
     border-radius: 12px;
     box-shadow: inset 0 1px 0 var(--mvp-we-rim);
@@ -2225,18 +2256,6 @@ var WALLPAPER_MODELS_CSS = `
     background-color: var(--mvp-we-inset);
     border-block-end: 0;
     border-radius: 8px;
-  }
-
-  :scope > ${AUXILIARY_CARD} > div:first-child > h3::before,
-  .mvp_page :is(.mvp_title, .mvp_cardTitle, .mvp_checkerTitle, .mvp_sad_head > strong)::before {
-    content: "";
-    display: inline-block;
-    inline-size: 3px;
-    block-size: .85em;
-    margin-inline-end: 7px;
-    border-radius: 999px;
-    background-color: var(--mvp-we-accent);
-    vertical-align: -.05em;
   }
 
   .mvp_page :is(.mvp_editor, .mvp_facts) {
@@ -2624,7 +2643,11 @@ function normalizeFeatureManifest(value) {
       version: typeof row.version === "string" ? row.version : null,
       enabled: row.enabled !== false,
       defaultEnabled: row.defaultEnabled !== false,
-      removable: row.removable !== false,
+      installed: row.installed !== false,
+      locked: row.locked === true,
+      blockedReason: typeof row.blockedReason === "string" ? row.blockedReason : null,
+      pending: typeof row.pending === "boolean" ? row.pending : void 0,
+      removable: id2 !== "model-catalog" && id2 !== "response-compat" && row.removable !== false,
       requires: Array.isArray(row.requires) ? row.requires.filter((item) => typeof item === "string") : []
     });
   }
@@ -2929,17 +2952,31 @@ function createCatalog(ctx, options) {
     timeoutMs,
     read: async (signal, priority, stage) => {
       let native, early, finished = false;
-      const fallback = () => native ??= Promise.resolve().then(async () => {
-        const response = await ctx.remote.session.modelCatalog();
+      const namespace = (name) => ctx.get ? ctx.get("remote:" + name) : ctx.remote?.[name];
+      const models = namespace("models");
+      const session = typeof models?.catalog === "function" ? void 0 : namespace("session");
+      const nativeCatalog = async () => {
+        let response;
+        if (typeof models?.catalog === "function") {
+          try {
+            return await request("/visibility/catalog", signal);
+          } catch (error) {
+            if (error.status !== 404 || signal.aborted) throw error;
+            response = await models.catalog();
+          }
+        } else response = await session?.modelCatalog?.();
         if (response?.ok !== true) throw new Error(failureText(response?.error?.message ?? "Catalog unavailable."));
-        const value = response.value ?? {};
+        return response.value ?? {};
+      };
+      const fallback = () => native ??= Promise.resolve().then(async () => {
+        const value = await nativeCatalog();
         const groups = Array.isArray(value.groups) ? value.groups.map((group) => ({
           ...group,
           models: Array.isArray(group.models) ? group.models.map((model) => model.reasoning?.efforts?.length ? { ...model, requestReasoning: model.reasoning } : model) : []
         })) : [];
         return { groups, failures: Array.isArray(value.failures) ? value.failures : [], features: normalizeFeatureManifest(value.features), source: "catalog" };
       });
-      if (!priority && typeof ctx.remote?.session?.modelCatalog === "function" && !store.getSnapshot().groups.length) {
+      if (!priority && (typeof models?.catalog === "function" || typeof session?.modelCatalog === "function") && !store.getSnapshot().groups.length) {
         early = setTimeout(() => {
           if (!signal.aborted && !finished) void fallback().then((next) => {
             if (!finished && !signal.aborted && next.groups.length) stage(next);
@@ -3546,16 +3583,13 @@ function directoryGroups(groups, hidden, byModel) {
   }
   return [...blocks.values()];
 }
-function groupVisibility(block, { activeFilters = false, byModel = false, allCount = block.rows.length } = {}) {
+function groupSummary(block, { activeFilters = false, byModel = false, allCount = block.rows.length } = {}) {
   const matches2 = block.rows.length;
-  const enabled = block.shown.length;
-  const hidden = block.hidden.length;
-  const filtered = activeFilters || byModel;
-  const summary = byModel ? { key: "directory.family.count", values: { count: block.providers.size, enabled, total: matches2, hidden } } : filtered ? { key: "group.matchCount", values: { matches: matches2, total: allCount, enabled, hidden } } : { key: "group.count", values: { enabled, total: matches2, hidden } };
-  const actions = [];
-  if (hidden) actions.push({ key: filtered ? "group.showFiltered" : "group.showAll", visible: true, routes: block.hidden });
-  if (enabled) actions.push({ key: filtered ? "group.hideFiltered" : "group.hideAll", visible: false, routes: block.shown });
-  return { summary, actions };
+  if (byModel) return { key: "directory.family.count", values: { count: block.providers.size, total: matches2 } };
+  return activeFilters ? { key: "group.matchCount", values: { matches: matches2, total: allCount } } : { key: "group.count", values: { total: matches2 } };
+}
+function visibilityTargets(blocks, visible) {
+  return blocks.flatMap((block) => visible ? block.hidden : block.shown);
 }
 
 // client-src/model-kinds.mjs
@@ -4095,27 +4129,39 @@ function marked(model, suffix) {
   originals.set(display, original);
   return display;
 }
-function makeProjection(value, entries = EMPTY) {
+function createVisibilityPolicy(value, entries = EMPTY) {
   const preferences2 = value?.preferences;
-  if (preferences2?.takeover === false) return (catalog) => catalog;
+  if (preferences2?.takeover === false) return null;
   const hidden = hiddenIndex(value?.[FIELD]);
   const rank = ranking(preferences2);
   const kinds = /* @__PURE__ */ new Map();
   for (const entry of entries) {
     if (MODEL_KINDS.includes(entry?.kind)) kinds.set(keyOf2(entry.provider, entry.model), entry.kind);
   }
-  return (catalog, current = catalog?.current ?? catalog?.default) => {
+  return {
+    rank,
+    visible(provider, id2, kind, name) {
+      const override = kinds.size ? kinds.get(keyOf2(provider, id2)) : void 0;
+      return !hidden.hasRoute(provider, id2, override ?? kind, name);
+    }
+  };
+}
+function makeProjection(value, entries, { decorate = true } = {}) {
+  const policy = createVisibilityPolicy(value, entries);
+  if (!policy) return (catalog) => catalog;
+  const { rank } = policy;
+  return (catalog) => {
     if (!Array.isArray(catalog?.groups)) return catalog;
     let changed = false;
     const groups = [];
     for (const group of catalog.groups) {
-      if (!Array.isArray(group?.models)) return catalog;
+      if (typeof group?.id !== "string" || !Array.isArray(group.models)) return catalog;
       const visible = [];
       for (const row of group.models) {
+        if (typeof row?.id !== "string") return catalog;
         const model = originals.get(row) ?? row;
-        const key = kinds.size || !rank.empty ? keyOf2(group.id, model.id) : void 0;
-        if (!matches(current, group.id, model.id) && !matches(catalog.pending, group.id, model.id) && !matches(catalog.default, group.id, model.id) && hidden.hasRoute(group.id, model.id, kinds.get(key) ?? model.kind, model.name)) continue;
-        visible.push(marked(row, rank.empty ? "" : rank.suffix(key)));
+        if (!policy.visible(group.id, model.id, model.kind, model.name)) continue;
+        visible.push(decorate ? marked(row, rank.empty ? "" : rank.suffix(keyOf2(group.id, model.id))) : model);
       }
       const models = sorted(visible, group.id, rank);
       if (models.length === group.models.length && models.every((m, i) => m === group.models[i])) groups.push(group);
@@ -4526,7 +4572,7 @@ function component(React15, form) {
   }
   return function FamilyPicker(props) {
     const preferences2 = React15.useSyncExternalStore((fn) => form.subscribe(fn), () => form.getSnapshot()?.value?.preferences);
-    return props.picker ? h14(Choices, { ...props, preferences: preferences2 }) : null;
+    return props.picker && preferences2?.takeover !== false ? h14(Choices, { ...props, preferences: preferences2 }) : null;
   };
 }
 function installFamilyPicker(scope, form) {
@@ -4658,8 +4704,24 @@ function installComposerFilter(scope, form, overrides) {
   scope.effect(() => {
     let active2 = true;
     const records = /* @__PURE__ */ new Map();
+    let previous, previousKinds, queued = false;
     const notify = () => {
       for (const record2 of records.values()) record2.emit();
+      const state = form.getSnapshot();
+      if (!state?.value || state.pending || state.refreshing || typeof models.refreshCatalog !== "function") return;
+      const next = JSON.stringify(state.value);
+      const manual = overrides?.getSnapshot();
+      const kinds = manual?.status === "ready" && !manual.pending && !manual.refreshing ? JSON.stringify(manual.entries.filter((row) => row.kind).map((row) => [row.provider, row.model, row.kind])) : previousKinds;
+      const changed = previous !== next || previousKinds !== void 0 && kinds !== previousKinds;
+      previous = next;
+      previousKinds = kinds;
+      if (!changed || queued) return;
+      queued = true;
+      void Promise.resolve().then(() => {
+        queued = false;
+        if (active2) return models.refreshCatalog();
+      }).catch(() => {
+      });
     };
     let stopKinds;
     const ensure = (directory) => {
@@ -4668,14 +4730,16 @@ function installComposerFilter(scope, form, overrides) {
       let record2;
       try {
         record2 = patchDirectoryStore(store, form, view);
-        let restoreDispose;
+        let restoreDispose, restoreLoad, stopped = false;
         const stop = (notifyReaders) => {
           if (!records.delete(store)) return;
+          stopped = true;
           if (!records.size) {
             stopKinds?.();
             stopKinds = void 0;
           }
           clientTrace("composer", "detach", { count: records.size });
+          restoreLoad?.();
           restoreDispose?.();
           record2.restore({ notifyReaders });
         };
@@ -4686,6 +4750,17 @@ function installComposerFilter(scope, form, overrides) {
           return dispose.apply(this, args);
         });
         records.set(store, { emit: record2.emit, stop });
+        const load = directory.load;
+        if (typeof load === "function") {
+          try {
+            restoreLoad = replaceMethod(directory, "load", async function(...args) {
+              const result = await load.apply(this, args);
+              if (!active2 || stopped || result === store.getSnapshot()) return result;
+              return view.project(result);
+            });
+          } catch {
+          }
+        }
         if (records.size === 1) stopKinds = overrides?.subscribe(notify, { selector: true });
         clientTrace("composer", "attach", { count: records.size });
         record2.emit();
@@ -4707,6 +4782,7 @@ function installComposerFilter(scope, form, overrides) {
     const live = models.live?.directories?.values;
     if (live instanceof Set) for (const directory of live) ensure(directory);
     const stopForm = form.subscribe(notify);
+    if (form.getSnapshot()?.value) notify();
     return () => {
       active2 = false;
       restoreResolver();
@@ -4718,10 +4794,10 @@ function installComposerFilter(scope, form, overrides) {
     scope.provide?.("modelListSelectors", view);
   } catch {
   }
-  scope.inject?.(["commandUi", "sessions", "remote", "remote.session"], (child) => {
+  scope.inject?.(["commandUi", "sessions"], (child) => {
     child.effect(() => patchModelCommand(child, form), "the-model-list: /model family headings");
   });
-  scope.inject?.(["slots", "locale", "sessions", "remote", "remote.session"], (child) => {
+  scope.inject?.(["slots", "locale", "sessions"], (child) => {
     installFamilyPicker(child, form);
   });
 }
@@ -4997,7 +5073,7 @@ function modelRow({ order, model, group, provider, folded = false, onFold, rowId
             h3("span", { className: folded ? "mvp_groupCount" : "mvp_rowTitle" }, provider)
           ) : h3("span", { className: "mvp_rowTitle", title: label2 }, label2),
           meta ? h3("span", { className: "mvp_rowMeta", title: meta }, meta) : null,
-          !shown ? h3("span", { className: "mvp_visibilityLabel" }, t("page.visibility.disabled")) : null
+          !shown ? h3("span", { className: "mvp_visibilityLabel" }, t("row.hidden")) : null
         ),
         !folded && h3(
           "div",
@@ -5901,7 +5977,7 @@ function routeLabel(checker) {
 var noSubscription = () => () => {
 };
 var noBulk = () => null;
-function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, observeVerify = true, canFullScan = false, canSetMode = false, canSetSourceMode = false, onFinished }) {
+function VerifyPanel({ verify, catalog, pickerGroups, t, canUse, active: active2 = true, observeVerify = true, canFullScan = false, canSetMode = false, canSetSourceMode = false, onFinished }) {
   const cachedVerify = verify.getSnapshot();
   const keepVerify = cachedVerify.pending || cachedVerify.snapshot?.state?.running || cachedVerify.snapshot?.state?.pendingWrite;
   const state = React9.useSyncExternalStore(observeVerify || keepVerify ? verify.subscribe : noSubscription, verify.getSnapshot);
@@ -5944,12 +6020,13 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
   const needsFull = policy.overwrite && !selectedFull;
   const writeBack = usesChecker && !policy.protectedMode && pick.writeBack;
   const groups = catalog?.groups;
-  const routeOptions = React9.useMemo(() => checkerRoutesOf(groups), [groups]);
+  const choices2 = running ? groups : pickerGroups ?? groups;
+  const routeOptions = React9.useMemo(() => checkerRoutesOf(choices2), [choices2]);
   const selectedRoute = running && progress?.checker ? progress.checker : pick;
   const route = routeOptions.find((entry) => entry.id === selectedRoute.provider) ?? null;
   const models = React9.useMemo(
-    () => checkerModelsOf((groups ?? []).find((group) => group.id === selectedRoute.provider)),
-    [groups, selectedRoute.provider]
+    () => checkerModelsOf((choices2 ?? []).find((group) => group.id === selectedRoute.provider)),
+    [choices2, selectedRoute.provider]
   );
   const validModel = models.some((model) => model.id === selectedRoute.model);
   const auxiliary = usesChecker && hasAuxiliary && pick.auxiliary && !running;
@@ -6098,16 +6175,24 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
   return h8(
     "div",
     { className: "mvp_card mvp_checker" },
+    h8("strong", { className: "mvp_cardTitle mvp_checkerTitle", id: panelId + "-title" }, t("checker.title")),
     h8(
       "div",
       { className: "mvp_checkerBar" },
       h8(
         "button",
-        { type: "button", className: "mvp_checkerHead", "aria-expanded": open, "aria-controls": open ? panelId : void 0, onClick: () => setOpen((previous) => !previous) },
+        {
+          type: "button",
+          className: "mvp_checkerHead",
+          "aria-labelledby": panelId + "-title " + panelId + "-summary",
+          "aria-describedby": errors.length ? panelId + "-badge" : void 0,
+          "aria-expanded": open,
+          "aria-controls": open ? panelId : void 0,
+          onClick: () => setOpen((previous) => !previous)
+        },
         h8("span", { className: "mvp_chevron", "aria-hidden": true }),
-        h8("span", { className: "mvp_checkerTitle" }, t("checker.title")),
-        h8("span", { className: "mvp_checkerSummary", "aria-live": "polite", "aria-atomic": true }, summary),
-        errors.length > 0 ? h8("span", { className: "mvp_badge" }, t("checker.errorBadge", { count: errors.length })) : null
+        h8("span", { className: "mvp_checkerSummary", id: panelId + "-summary", "aria-live": "polite", "aria-atomic": true }, summary),
+        errors.length > 0 ? h8("span", { className: "mvp_badge", id: panelId + "-badge" }, t("checker.errorBadge", { count: errors.length })) : null
       ),
       running ? h8("button", {
         type: "button",
@@ -6336,204 +6421,26 @@ function VerifyPanel({ verify, catalog, t, canUse, active: active2 = true, obser
   );
 }
 
+// package.json
+var version = "3.4.0";
+
 // client-src/support-panels.mjs
 var React10 = require("react");
 var h9 = React10.createElement;
 var PROJECT_URL = "https://github.com/TZYCeng/DSH-The-Model-List";
-var has = (features, flag) => Array.isArray(features) && features.includes(flag);
 var externalLink = (href, label2) => h9(
   "a",
   { href, target: "_blank", rel: "noopener noreferrer" },
   label2,
   h9("span", { "aria-hidden": true }, " ↗")
 );
-var button = (label2, click, disabled = false) => h9("button", { className: "mvp_button mvp_button--quiet", type: "button", onClick: click, disabled }, label2);
-var supportCss = `.mvp_support{margin:6px 0;color:var(--dsw-alias-label-primary);font-size:12px}.mvp_supportLine{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.mvp_supportResult{margin-top:6px;overflow-wrap:anywhere}`;
-var debugCss = `${supportCss}.mvp_support .mvp_supportHint{font-size:11px;color:var(--dsw-alias-label-secondary)}.mvp_support input{cursor:pointer}.mvp_support .mvp_supportList{max-height:13rem;overflow:auto;display:grid;gap:2px;padding:4px;background:var(--dsw-alias-bg-layer-1);border-radius:5px}.mvp_supportList code{overflow-wrap:anywhere;font:11px/1.4 ui-monospace,monospace}`;
-var aboutCss = `${supportCss}.mvp_supportAbout{margin-top:12px;border-top:1px solid var(--dsw-alias-border-l2);padding-top:9px}.mvp_supportAbout summary{cursor:pointer;font-weight:500}.mvp_supportAbout a{color:var(--dsw-alias-label-primary);text-decoration:underline;text-underline-offset:2px}`;
-async function supportRequest(endpoint, signal, body) {
-  const fetcher = endpoint.startsWith("diagnostics") ? fetch : tracedFetch;
-  const response = await fetcher(API + "/" + endpoint, {
-    credentials: "same-origin",
-    cache: "no-store",
-    redirect: "error",
-    signal,
-    method: body ? "POST" : "GET",
-    headers: body ? { "content-type": "application/json" } : { accept: "application/json" },
-    ...body ? { body: JSON.stringify(body) } : {}
-  });
-  if (!response.ok) throw new Error("HTTP " + response.status);
-  const reply = await response.json();
-  if (reply?.ok !== true || !reply.value || typeof reply.value !== "object") throw new Error("Invalid status");
-  return reply.value;
-}
-function useSupportRequest(enabled, receive) {
-  const [state, update] = React10.useState({ data: null, busy: false, error: false });
-  const ref = React10.useRef({ previous: null, active: true });
-  React10.useEffect(() => {
-    ref.current.active = true;
-    return () => {
-      ref.current.active = false;
-      ref.current.previous?.abort();
-    };
-  }, [enabled]);
-  const call = async (path, body, { silent = false } = {}) => {
-    if (!enabled || !ref.current.active) return;
-    const slot = ref.current;
-    if (slot.mutation) return;
-    if (body) slot.mutation = true;
-    slot.previous?.abort();
-    const controller = new AbortController();
-    slot.previous = controller;
-    const timeout = setTimeout(() => controller.abort(), 8500);
-    if (!silent) update((s) => ({ ...s, busy: true, error: false }));
-    try {
-      const data = await supportRequest(path, controller.signal, body);
-      if (slot.active && slot.previous === controller) {
-        receive?.(data);
-        update({ data, busy: false, error: false });
-      }
-    } catch {
-      if (slot.active && slot.previous === controller) update((s) => ({ ...s, busy: false, error: true }));
-    } finally {
-      clearTimeout(timeout);
-      if (slot.previous === controller) {
-        slot.previous = null;
-        slot.mutation = false;
-      }
-    }
-  };
-  return { ...state, call, idle: () => ref.current.previous === null };
-}
-function DebugPanel({ t, features }) {
-  const supported = has(features, "diagnostics");
-  const [open, setOpen] = React10.useState(false);
-  const [copied, setCopied] = React10.useState(null);
-  const s = useSupportRequest(supported, (data2) => setClientTraceSession(data2.enabled ? data2.epoch : null));
-  const load = () => s.call("diagnostics" + (open ? "?detail=1" : ""));
-  React10.useEffect(() => {
-    if (supported) void load();
-  }, [open, supported]);
-  React10.useEffect(() => {
-    if (!supported || !open || !s.data?.enabled) return;
-    const timer2 = setInterval(() => {
-      if (s.idle()) void s.call("diagnostics?detail=1", void 0, { silent: true });
-    }, 3e3);
-    return () => clearInterval(timer2);
-  }, [open, supported, s.data?.enabled]);
-  if (!supported) return null;
-  const data = s.data, enabled = !!data?.enabled, entries = Array.isArray(data?.events) ? data.events : [];
-  const toggle = () => {
-    setCopied(null);
-    void s.call("diagnostics", { action: "toggle", enabled: !enabled, detail: open });
-  };
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(entries.map((e) => JSON.stringify(e)).join("\n"));
-      setCopied("support.copied");
-    } catch {
-      setCopied("support.error");
-    }
-  };
+function ProviderFooter({ t }) {
   return h9(
-    "div",
-    { className: "mvp_support" },
-    h9("style", null, debugCss),
-    h9(
-      "div",
-      { className: "mvp_supportLine" },
-      h9(
-        "label",
-        { className: "mvp_supportLine" },
-        h9("input", { type: "checkbox", role: "switch", checked: enabled, "aria-checked": enabled, disabled: !data || s.busy, "aria-label": t("support.debugSwitch"), onChange: toggle }),
-        t("support.debug")
-      ),
-      enabled ? h9("small", { role: "status" }, t("support.traceOn")) : null,
-      h9("button", { className: "mvp_button mvp_button--quiet", type: "button", "aria-expanded": open, disabled: s.busy, onClick: () => {
-        setCopied(null);
-        setOpen(!open);
-      } }, t(open ? "support.hide" : "support.view")),
-      s.error ? h9("span", { role: "alert" }, t("support.error"), button(t("support.refresh"), load, s.busy)) : null
-    ),
-    open ? h9(
-      "div",
-      { className: "mvp_supportResult" },
-      h9("p", { className: "mvp_supportHint" }, t("support.debugHint")),
-      data?.file ? h9("p", { className: "mvp_supportHint" }, t("support.file", { path: data.file })) : null,
-      data?.diskError ? h9("p", { role: "alert" }, t("support.diskError")) : null,
-      data?.dropped ? h9("span", { className: "mvp_supportHint" }, t("support.dropped", { count: data.dropped })) : null,
-      entries.length ? h9("div", { className: "mvp_supportList", tabIndex: 0, "aria-label": t("support.debug") }, entries.slice().reverse().map((e) => h9(
-        "code",
-        { key: e.seq },
-        new Date(e.at).toLocaleTimeString() + "  " + e.origin + " · " + e.module + " / " + e.step + "  " + JSON.stringify(e.data)
-      ))) : h9("p", { className: "mvp_supportHint" }, t("support.empty")),
-      h9("div", { className: "mvp_supportLine" }, button(t("support.copy"), copy, !entries.length), button(t("support.clear"), () => {
-        setCopied(null);
-        void s.call("diagnostics", { action: "clear" });
-      }, !entries.length || s.busy), copied ? h9("span", { role: "status" }, t(copied)) : null)
-    ) : null
-  );
-}
-function versionCheckLabel(state, t) {
-  if (state.busy) return t("support.checking");
-  const data = state.data;
-  if (!state.error && !data) return null;
-  if (!state.error && typeof data?.latest === "string") {
-    const args = { version: data.latest };
-    if (data.comparison === "up-to-date") return t("support.upToDate", args);
-    if (data.comparison === "local-newer") return t("support.localNewer", args);
-    if (data.comparison === "update-available") return t("support.updateAvailable", args);
-  }
-  return t(!state.error && data?.error === "timeout" ? "support.checkTimeout" : "support.checkFailed");
-}
-function AboutPanel({ t, features, active: active2 = true }) {
-  const supported = has(features, "versionInfo");
-  const canCheck = supported && has(features, "versionCheck");
-  const [open, setOpen] = React10.useState(false);
-  const s = useSupportRequest(supported);
-  const check = useSupportRequest(canCheck);
-  React10.useEffect(() => {
-    if (active2 && open && supported) void s.call("version");
-  }, [active2, open, supported]);
-  const current = s.data?.current ?? check.data?.current;
-  const updateAvailable = !check.busy && !check.error && check.data?.comparison === "update-available";
-  return h9(
-    "details",
-    { className: "mvp_support mvp_supportAbout", open, onToggle: (e) => setOpen(e.currentTarget.open) },
-    h9("summary", null, t("support.about")),
-    h9("style", null, aboutCss),
-    open ? h9(
-      "div",
-      { className: "mvp_supportResult" },
-      supported ? h9(
-        "div",
-        { className: "mvp_supportLine" },
-        h9("span", null, t("support.current") + ": " + (typeof current === "string" ? current : "—")),
-        canCheck ? button(t("support.check"), () => {
-          if (check.idle()) void check.call("version?check=1");
-        }, check.busy) : null,
-        s.error && typeof current !== "string" ? h9("small", { role: "alert" }, t("support.error")) : null
-      ) : h9("p", null, t("support.old")),
-      canCheck ? h9(
-        "div",
-        { className: "mvp_supportLine" },
-        h9("span", { role: "status" }, versionCheckLabel(check, t)),
-        updateAvailable ? externalLink(PROJECT_URL + "/releases", t("support.releases")) : null
-      ) : null,
-      h9(
-        "div",
-        { className: "mvp_supportLine" },
-        externalLink(PROJECT_URL, t("support.successor")),
-        externalLink(PROJECT_URL, t("support.star")),
-        externalLink(PROJECT_URL + "/issues", t("support.issues"))
-      ),
-      active2 && has(features, "diagnostics") ? h9(
-        "section",
-        { className: "mvp_diagnosticsCard", "aria-label": t("page.diagnosticsTitle") },
-        h9("strong", { className: "mvp_cardTitle" }, t("page.diagnosticsTitle")),
-        h9(DebugPanel, { t, features })
-      ) : null
-    ) : null
+    "footer",
+    { className: "mvp_providerFooter", "aria-label": "DSH-The-Model-List" },
+    h9("span", null, t("support.current") + ": " + version),
+    externalLink(PROJECT_URL, t("support.star")),
+    externalLink(PROJECT_URL + "/issues", t("support.issues"))
   );
 }
 
@@ -6684,25 +6591,31 @@ function availableModels(groups, selected, query) {
   }
   return results;
 }
-function SubagentDescriptions({ api, catalog, t }) {
+function SubagentDescriptions({ api, catalog, visibility, overrides, t }) {
   const state = useSource(api);
   const { snapshot } = state;
-  const [open, setOpen] = React11.useState(false);
-  const [expanded, setExpanded] = React11.useState(false);
   const [search, setSearch] = React11.useState(null);
   const [local, setLocal] = React11.useState(null);
   const [feedback, setFeedback] = React11.useState(null);
-  const shareId = React11.useId(), promptId = React11.useId(), listId = React11.useId(), pickerId = React11.useId();
+  const shareId = React11.useId(), promptId = React11.useId(), titleId = React11.useId(), pickerId = React11.useId();
   const addButton = React11.useRef(null);
   const identity = { epoch: state.epoch, instance: snapshot?.instance };
   const draft = belongs(local, state) ? local : null;
   const { selected, retained, conflicts, patch } = project(snapshot, draft);
   const locked = state.status !== "ready" || state.pending || state.refreshing || !snapshot?.writable;
-  const canAdd = !locked && snapshot.nativeWritable && catalog?.groups && (catalog.epoch === void 0 || catalog.epoch === state.epoch);
+  const canAdd = !locked && snapshot.nativeWritable && Array.isArray(catalog?.groups) && (catalog.epoch === void 0 || catalog.epoch === state.epoch) && (!visibility || Boolean(visibility.value));
   const picking = belongs(search, state) && Boolean(canAdd);
+  const kinds = picking && catalog.source === "catalog" && visibility?.value?.preferences?.takeover !== false ? overrides : null;
+  const subscribeKinds = React11.useCallback((fn) => kinds?.subscribe(fn, { selector: true }) ?? (() => {
+  }), [kinds]);
+  const entries = React11.useSyncExternalStore(subscribeKinds, () => kinds?.getSnapshot().entries);
+  const choices2 = React11.useMemo(
+    () => picking ? makeProjection(visibility?.value, entries)({ groups: catalog.groups }).groups : null,
+    [picking, visibility?.value, entries, catalog?.groups]
+  );
   const dirty = Object.keys(patch).length > 0;
   const both = (patch.add || patch.remove) && (patch.edits || patch.enabled !== void 0 || patch.injectIntoPrompt !== void 0);
-  const flags = snapshot?.nativeAvailable ? [t(snapshot.nativeEnabled ? "subagent.nativeOn" : "subagent.nativeOff"), t("subagent.models", { count: selected.size })] : snapshot ? [t("subagent.nativeUnavailable")] : [];
+  const flags = snapshot?.nativeAvailable ? [t(snapshot.nativeEnabled ? "subagent.nativeOn" : "subagent.nativeOff")] : snapshot ? [t("subagent.nativeUnavailable")] : [];
   if (dirty || conflicts.size) flags.push(t("subagent.dirty"));
   const notice = belongs(feedback, state) ? feedback.key : null;
   const change = (update) => {
@@ -6794,7 +6707,7 @@ function SubagentDescriptions({ api, catalog, t }) {
     addButton.current?.focus();
   };
   const picker = () => {
-    const options = availableModels(catalog.groups, selected, search.query);
+    const options = availableModels(choices2, selected, search.query);
     return h10(
       "div",
       { id: pickerId, className: "mvp_sad_picker", onKeyDown: (event) => {
@@ -6821,55 +6734,50 @@ function SubagentDescriptions({ api, catalog, t }) {
         "aria-label": t("subagent.addNamed", route),
         onClick: () => {
           edit(route, true, draft?.rows.get(key)?.description);
-          setExpanded(true);
           closeSearch();
         }
       }, h10("span", null, route.model), h10("small", null, route.provider)))) : h10("p", { className: "mvp_sad_status", role: "status" }, t("subagent.noMatches"))
     );
   };
-  const modelList = () => h10(
-    "div",
-    { id: listId, hidden: !expanded },
-    selected.size ? h10("div", { className: "mvp_sad_models" }, [...selected].map(([key, row]) => {
-      const { provider, model, description } = row;
-      const conflicted = conflicts.has(key);
-      const removeLabel = t("subagent.removeModel", { provider, model });
-      return h10(
-        "div",
-        { key, className: "mvp_sad_row mvp_sad_choice" },
-        h10("span", { className: "mvp_sad_model" }, h10("strong", null, model), h10("small", null, provider)),
-        h10("input", {
-          type: "text",
-          className: "mvp_sad_input",
-          "aria-label": t("subagent.description", { provider, model }),
-          maxLength: DESCRIPTION_LIMIT,
-          placeholder: t("subagent.placeholder"),
-          disabled: locked || conflicted,
-          "aria-invalid": conflicted || void 0,
-          value: description,
-          onChange: (event) => edit(row, true, event.currentTarget.value)
-        }),
-        snapshot.nativeWritable ? h10("button", {
-          type: "button",
-          className: "mvp_button mvp_button--quiet mvp_sad_remove",
-          title: removeLabel,
-          "aria-label": removeLabel,
-          disabled: locked || conflicted,
-          onClick: () => edit(row, false)
-        }, "×") : null
-      );
-    })) : canAdd ? h10("p", { className: "mvp_sad_status" }, t("subagent.empty")) : null
-  );
+  const modelList = () => selected.size ? h10("div", { className: "mvp_sad_models" }, [...selected].map(([key, row]) => {
+    const { provider, model, description } = row;
+    const conflicted = conflicts.has(key);
+    const removeLabel = t("subagent.removeModel", { provider, model });
+    return h10(
+      "div",
+      { key, className: "mvp_sad_row mvp_sad_choice" },
+      h10("span", { className: "mvp_sad_model" }, h10("strong", null, model), h10("small", null, provider)),
+      h10("input", {
+        type: "text",
+        className: "mvp_sad_input",
+        "aria-label": t("subagent.description", { provider, model }),
+        maxLength: DESCRIPTION_LIMIT,
+        placeholder: t("subagent.placeholder"),
+        disabled: locked || conflicted,
+        "aria-invalid": conflicted || void 0,
+        value: description,
+        onChange: (event) => edit(row, true, event.currentTarget.value)
+      }),
+      snapshot.nativeWritable ? h10("button", {
+        type: "button",
+        className: "mvp_button mvp_button--quiet mvp_sad_remove",
+        title: removeLabel,
+        "aria-label": removeLabel,
+        disabled: locked || conflicted,
+        onClick: () => edit(row, false)
+      }, "×") : null
+    );
+  })) : canAdd ? h10("p", { className: "mvp_sad_status" }, t("subagent.empty")) : null;
   return h10(
-    "details",
-    { className: "mvp_card", open, onToggle: (event) => setOpen(event.currentTarget.open) },
+    "section",
+    { className: "mvp_card", "aria-labelledby": titleId },
     h10(
-      "summary",
+      "div",
       { className: "mvp_sad_head" },
-      h10("strong", null, t("subagent.title")),
+      h10("strong", { className: "mvp_cardTitle", id: titleId }, t("subagent.title")),
       flags.length ? h10("span", { className: "mvp_sad_status" }, flags.join(" · ")) : null
     ),
-    open ? h10(
+    h10(
       "div",
       { className: "mvp_sad_body" },
       !snapshot && state.status !== "error" ? h10("p", { className: "mvp_sad_status", role: "status" }, t("subagent.loading")) : null,
@@ -6884,13 +6792,7 @@ function SubagentDescriptions({ api, catalog, t }) {
       snapshot?.nativeAvailable ? h10(
         "div",
         { className: "mvp_sad_select" },
-        h10("button", {
-          type: "button",
-          className: "mvp_button mvp_button--quiet",
-          "aria-expanded": expanded,
-          "aria-controls": listId,
-          onClick: () => setExpanded(!expanded)
-        }, t("subagent.models", { count: selected.size })),
+        h10("span", null, t("subagent.models", { count: selected.size })),
         snapshot.nativeWritable ? h10("button", {
           type: "button",
           className: "mvp_button",
@@ -6966,7 +6868,7 @@ function SubagentDescriptions({ api, catalog, t }) {
           t(state.pending ? "subagent.saving" : notice)
         ) : null
       ) : null
-    ) : null
+    )
   );
 }
 
@@ -7017,7 +6919,7 @@ function CommandModeSettings({ api, t }) {
         h11("span", { className: "mvp_thumb" })
       )
     ),
-    h11("span", { id: helpId, hidden: true }, t("commandMode.help")),
+    h11("p", { id: helpId, className: "mvp_cardNote" }, t("commandMode.description")),
     status ? h11("p", { className: "mvp_cardNote", role: "status" }, t(status)) : null,
     snapshot && !snapshot.writable ? h11("p", { className: "mvp_cardNote" }, t("commandMode.readOnly")) : null,
     failed ? h11(
@@ -7039,38 +6941,65 @@ var knownNames = /* @__PURE__ */ new Set([
   "subagent-descriptions",
   "command-mode"
 ]);
-function FeatureOverview({ h: h14, t, features, React: React15, request: request2 }) {
+var guideId = "verification-guide";
+var locks = /* @__PURE__ */ new Map([
+  ["dsh-cc-relay", "relayConflict"],
+  ["relay-status-unknown", "relayUnknown"],
+  ["response-disabled", "responseDisabled"]
+]);
+function FeatureOverview({ h: h14, t, features, React: React15, request: request2, active: active2 = true }) {
   const label2 = (key) => t("features." + key);
   const [state, setState] = React15.useState(null);
   const [busy, setBusy] = React15.useState("");
   const [error, setError] = React15.useState(null);
   const [notice, setNotice] = React15.useState("");
+  const [removing, setRemoving] = React15.useState(null);
   const current = React15.useRef(null);
+  const actionButtons = React15.useRef(/* @__PURE__ */ new Map());
+  const restoreAction = React15.useRef(null);
   const hintId = React15.useId();
   React15.useEffect(() => {
-    void run("manage");
-    return () => {
-      current.current?.abort();
-      current.current = null;
-    };
+    if (!active2) restoreAction.current = null;
+    if (removing || busy || !restoreAction.current) return;
+    const target = actionButtons.current.get(restoreAction.current);
+    restoreAction.current = null;
+    const doc = target?.ownerDocument;
+    if (doc && !target.disabled && (!doc.activeElement || doc.activeElement === doc.body)) target.focus();
+  }, [removing, busy, active2]);
+  React15.useEffect(() => () => {
+    current.current?.abort();
+    current.current = null;
   }, []);
+  React15.useEffect(() => {
+    if (active2) void run("manage");
+    else setRemoving(null);
+  }, [active2]);
   async function run(action, payload) {
     if (current.current) return;
     const controller = new AbortController();
     current.current = controller;
+    setRemoving(null);
     setError(null);
     setNotice("");
-    setBusy(action === "install" ? "downloading" : payload ? "saving" : "loading");
+    const download2 = action === "install" && payload.id === guideId;
+    setBusy(download2 ? "downloading" : payload ? "saving" : "loading");
     try {
       const next = await request2("/features/" + action, controller.signal, payload);
       if (controller.signal.aborted) return;
       if (!Array.isArray(next?.features)) throw new Error("invalid feature manifest");
       setState(next);
-      if (payload) setNotice(action === "install" ? "installed" : payload.id === "verification-guide" ? "removed" : "saved");
-    } catch {
+      if (payload) setNotice(action === "install" ? "installed" : action === "uninstall" ? "removed" : "saved");
+    } catch (cause) {
+      if (!controller.signal.aborted && payload && cause?.status === 409) {
+        try {
+          const next = await request2("/features/manage", controller.signal);
+          if (!controller.signal.aborted && Array.isArray(next?.features)) setState(next);
+        } catch {
+        }
+      }
       if (!controller.signal.aborted) setError({
         id: payload?.id,
-        message: action === "install" ? "downloadError" : payload ? "saveError" : "loadError"
+        message: download2 ? "downloadError" : payload ? "saveError" : "loadError"
       });
     } finally {
       if (current.current === controller) current.current = null;
@@ -7079,54 +7008,102 @@ function FeatureOverview({ h: h14, t, features, React: React15, request: request
   }
   const groups = groupFeatures(state?.features ?? features);
   const running = new Map(normalizeFeatureManifest(features).map((item) => [item.id, item.enabled]));
-  const enabled = (id2) => groups.get("models").some((item) => item.id === id2 && item.enabled);
-  const disabled = Boolean(busy) || !state?.writable;
-  const name = (item) => knownNames.has(item.id) ? label2("name." + item.id) : item.id;
+  const models = groups.get("models");
+  const verifier = models.find((item) => item.id === "capability-verifier");
+  const bulk = models.find((item) => item.id === "bulk-efforts");
+  const disabled = Boolean(busy || !state?.writable || error && !error.id);
   const note = (text, id2) => h14("p", { className: "mvp_cardNote", id: id2 }, text);
-  const rowError = (id2) => error?.id === id2 && h14("div", { role: "alert", className: "mvp_editorError" }, label2(error.message));
+  const button = (key, title, onClick, extra = {}) => h14("button", {
+    type: "button",
+    className: "mvp_button",
+    disabled,
+    "aria-label": `${label2(key)} · ${title}`,
+    onClick,
+    ...extra
+  }, label2(key));
   function row(item) {
-    const title = name(item);
-    const pending = state?.pending && running.has(item.id) && running.get(item.id) !== item.enabled;
-    const dependency = item.id === "capability-verifier" && enabled("bulk-efforts") ? "cascade" : item.id === "bulk-efforts" && !enabled("capability-verifier") ? "requires" : null;
-    const hint = [pending && label2(item.enabled ? "pendingEnable" : "pendingDisable"), dependency && label2(dependency)].filter(Boolean).join(" · ");
-    const descriptionId = hint ? `${hintId}-${item.id}` : void 0;
+    const { id: id2, installed, enabled, removable } = item;
+    const guide = id2 === guideId;
+    const response = id2 === "response-compat";
+    const title = guide ? label2("guide") : knownNames.has(id2) ? label2("name." + id2) : id2;
+    const required = !removable && !response;
+    const pending = !response && (item.pending ?? (state?.pending && running.has(id2) && running.get(id2) !== enabled));
+    const dependency = id2 === "capability-verifier" && bulk?.enabled ? "cascade" : id2 === "bulk-efforts" && !verifier?.enabled ? "requires" : null;
+    const reason = locks.get(item.blockedReason);
+    const hint = [
+      reason && label2(reason),
+      guide && !installed && label2("guide.note"),
+      pending && label2(enabled ? "pendingEnable" : "pendingDisable"),
+      dependency && label2(dependency)
+    ].filter(Boolean).join(" · ");
+    const descriptionId = hint ? `${hintId}-${id2}` : void 0;
+    const locked = disabled || item.locked || Boolean(reason);
+    const confirm = removing === id2;
+    const ref = (node) => {
+      if (node) actionButtons.current.set(id2, node);
+      else actionButtons.current.delete(id2);
+    };
+    const dismiss = () => {
+      restoreAction.current = id2;
+      setRemoving(null);
+    };
+    const commit = (action) => {
+      restoreAction.current = id2;
+      void run(action, { id: id2 });
+    };
+    const locale = label2("guide.locale") === "zh" ? "zh" : "en";
     return h14(
       "li",
-      { key: item.id, className: "mvp_featureRow" },
-      h14("div", null, title, hint && note(hint, descriptionId), rowError(item.id)),
-      h14("button", {
-        type: "button",
-        className: "mvp_switch",
-        role: "switch",
-        disabled,
-        "aria-label": title,
-        "aria-checked": item.enabled,
-        "aria-describedby": descriptionId,
-        onClick: () => run("change", { id: item.id, enabled: !item.enabled })
-      }, h14("span", { className: "mvp_thumb", "aria-hidden": true }))
-    );
-  }
-  function guide() {
-    const locale = label2("guide.locale") === "zh" ? "zh" : "en";
-    const payload = { id: "verification-guide" };
-    const action = label2(state.guide ? "uninstall" : "install");
-    return h14(
-      "div",
-      null,
+      { key: id2, onKeyDown: (event) => {
+        if (confirm && event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          dismiss();
+        }
+      } },
       h14(
         "div",
         { className: "mvp_featureRow" },
-        h14("div", null, label2("guide"), !state.guide && note(label2("guide.note"), `${hintId}-guide`), rowError(payload.id)),
-        h14("button", {
-          type: "button",
-          className: "mvp_button",
-          disabled,
-          "aria-label": `${action} · ${label2("guide")}`,
-          "aria-describedby": state.guide ? void 0 : `${hintId}-guide`,
-          onClick: () => state.guide ? run("change", { ...payload, enabled: false }) : run("install", payload)
-        }, action)
+        h14(
+          "div",
+          { className: "mvp_featureName" },
+          title,
+          hint && note(hint, descriptionId),
+          error?.id === id2 && h14("div", { role: "alert", className: "mvp_editorError" }, label2(error.message))
+        ),
+        h14(
+          "div",
+          { className: "mvp_featureControls" },
+          required ? h14("span", { className: "mvp_summary" }, label2("required")) : !installed && removable ? button(guide ? "install" : "reinstall", title, () => commit("install"), { ref, disabled: locked }) : h14(
+            React15.Fragment,
+            null,
+            removable && button("uninstall", title, () => confirm ? dismiss() : setRemoving(id2), {
+              ref,
+              className: "mvp_button mvp_button--quiet",
+              disabled: locked,
+              "aria-expanded": confirm
+            }),
+            h14("button", {
+              type: "button",
+              className: "mvp_switch",
+              role: "switch",
+              disabled: locked || confirm,
+              "aria-label": title,
+              "aria-checked": enabled,
+              "aria-describedby": descriptionId,
+              onClick: () => run("change", { id: id2, enabled: !enabled })
+            }, h14("span", { className: "mvp_thumb", "aria-hidden": true }))
+          )
+        )
       ),
-      state.guide?.map((entry) => h14(
+      confirm && h14(
+        "div",
+        { className: "mvp_featureConfirm", role: "group", "aria-label": title },
+        h14("span", { role: "status" }, label2(guide ? "removeGuide" : id2 === "capability-verifier" && bulk?.installed ? "removeCascade" : "removeHint")),
+        button("cancel", title, dismiss),
+        button("confirmRemove", title, () => commit("uninstall"), { disabled: locked })
+      ),
+      guide && enabled && state.guide?.map((entry) => h14(
         "details",
         { className: "mvp_details", key: entry.key },
         h14("summary", null, entry[locale].title),
@@ -7134,7 +7111,7 @@ function FeatureOverview({ h: h14, t, features, React: React15, request: request
       ))
     );
   }
-  const fixed = [...groups.values()].flat().filter((item) => !item.removable);
+  if (state) models.push({ id: guideId, installed: Boolean(state.guide), enabled: Boolean(state.guide) && state.guideEnabled !== false, removable: true });
   const feedback = [notice && label2(notice), state?.pending && label2("pending")].filter(Boolean).join(" ");
   return h14(
     "div",
@@ -7146,7 +7123,7 @@ function FeatureOverview({ h: h14, t, features, React: React15, request: request
       h14("span", { role: "status", className: "mvp_summary" }, busy ? label2(busy) : feedback)
     ),
     busy && h14("progress", { "aria-label": label2(busy) }),
-    error && !state && h14(
+    error && !error.id && h14(
       "div",
       { role: "alert", className: "mvp_featureRow" },
       label2(error.message),
@@ -7156,20 +7133,13 @@ function FeatureOverview({ h: h14, t, features, React: React15, request: request
     h14(
       "div",
       { className: "mvp_featureGroups", "aria-busy": Boolean(busy) },
-      [...groups].map(([id2, items]) => {
-        const switches = items.filter((item) => item.removable);
-        const showGuide = id2 === "models" && state;
-        if (!switches.length && !showGuide) return null;
-        return h14(
-          "section",
-          { key: id2, className: "mvp_featureGroup" },
-          h14("h4", { className: "mvp_cardTitle" }, label2("group." + id2)),
-          switches.length > 0 && h14("ul", null, switches.map(row)),
-          showGuide && guide()
-        );
-      })
-    ),
-    fixed.length > 0 && note(fixed.map((item) => `${name(item)} (${label2(item.id === "response-compat" ? "independent" : "required")})`).join(" · "))
+      [...groups].map(([id2, items]) => items.length > 0 && h14(
+        "section",
+        { key: id2, className: "mvp_featureGroup" },
+        h14("h4", { className: "mvp_cardTitle" }, label2("group." + id2)),
+        h14("ul", null, items.map(row))
+      ))
+    )
   );
 }
 
@@ -7182,6 +7152,32 @@ function focusFirstAvailable(...targets) {
   const target = targets.find((node) => typeof node?.focus === "function" && node.isConnected !== false && !node.disabled && !node.closest?.("[hidden]"));
   target?.focus();
 }
+function DirectoryHelp({ t }) {
+  const entries = [
+    ["page.refresh", "directory.refreshHint"],
+    ["sync.one", "directory.syncHint"],
+    ["export.models", "directory.exportHint"],
+    ["directory.filters", "directory.filterHint"],
+    ["directory.context", "directory.rangeHint"],
+    ["directory.traits", "directory.traitsHint"],
+    ["directory.folding", "directory.foldingHint"],
+    ["directory.visibility", "directory.visibilityHint"],
+    ["page.visibility.label", "page.listHint"],
+    ["directory.order", "directory.orderHint"],
+    ["directory.facts", "directory.factsHint"]
+  ];
+  return h12(
+    "details",
+    { className: "mvp_details mvp_directoryHelp" },
+    h12("summary", null, t("page.listHelp")),
+    h12("dl", null, entries.map(([label2, hint]) => h12(
+      "div",
+      { key: label2 },
+      h12("dt", null, t(label2)),
+      h12("dd", null, t(hint))
+    )))
+  );
+}
 function makeSection(visibilityStore, catalog, overrides, verify, subagentDescriptions, commandMode) {
   function ModelDirectory({ t, state, features, active: active2, directoryId }) {
     const { hidden, snapshot } = useHidden(visibilityStore);
@@ -7193,7 +7189,6 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const busy = syncing || operation?.epoch === writeEpoch;
     const error = writeError?.epoch === writeEpoch ? writeError.message : null;
     const [refreshing, setRefreshing] = React13.useState(false);
-    const [reloading, setReloading] = React13.useState(false);
     const [collapsed, setCollapsed] = React13.useState(readCollapsedGroups);
     const [matchFold, setMatchFold] = React13.useState(null);
     const [editing, setEditing] = React13.useState(null);
@@ -7256,7 +7251,10 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       const providers = groups.map((group) => ({ id: group.id, name: providerLabel(group, t) }));
       return new Map(providerChoices(providers).map((item) => [item.id, item.name]));
     }, [groups, t]);
-    const hiddenMatches = React13.useMemo(() => blocks.flatMap((block) => block.hidden), [blocks]);
+    const hiddenMatches = React13.useMemo(() => visibilityTargets(blocks, true), [blocks]);
+    const shownMatches = React13.useMemo(() => visibilityTargets(blocks, false), [blocks]);
+    const scopeId = React13.useId();
+    const filterKey = JSON.stringify([normalized, family, contextRange, visibility, filter, onlyFavorites, multimodalOnly, reasoningOnly]);
     const hiddenCount = React13.useMemo(() => {
       if (!activeFilters) return hiddenMatches.length;
       let count = 0;
@@ -7341,7 +7339,6 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       editTrigger.current = trigger;
       pendingFocus.current = null;
       setEditing({ id: id2, epoch: overrideState.epoch, revision: overrideState.revisions.get(id2) ?? null, entry: entryById.get(id2) ?? { provider: group.id, model: model.id }, model, dirty: false });
-      clientTrace("editor", "open", { provider: group.id, model: model.id });
     };
     const closeEditor = (restoreFocus = true) => {
       pendingFocus.current = restoreFocus ? [editTrigger.current, editGroupTrigger.current] : null;
@@ -7359,14 +7356,11 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       if (editing?.id === id2) closeEditor();
       else openEditor(group, model, target);
     };
-    const runCatalogAction = (hard) => {
-      if (busy || reloading || !hard && refreshing) return;
-      const set = hard ? setReloading : setRefreshing;
-      if (hard) setRefreshing(false);
-      set(true);
+    const refreshDirectory = () => {
+      if (busy || refreshing) return;
+      setRefreshing(true);
       setError(null);
-      void Promise.all([visibilityStore.load(), hard ? overrides.load() : null, hard ? catalog.reload() : catalog.refresh()]).catch(() => {
-      }).finally(() => set(false));
+      void Promise.allSettled([visibilityStore.load(), catalog.refresh()]).finally(() => setRefreshing(false));
     };
     const activeGroup = editing ? active2 ? catalogById.get(editing.entry.provider) : state.groups.find((group) => group.id === editing.entry.provider) : null;
     const currentModel = activeGroup?.models?.find((model) => model.id === editing.entry.model);
@@ -7435,7 +7429,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       const countId = groupId + "-" + index;
       const ownsEditor = editorGroup === block;
       const draftHintId = ownsEditor && editorFolded && editing.dirty ? countId + "-draft" : void 0;
-      const { summary, actions } = groupVisibility(block, { activeFilters, byModel, allCount });
+      const summary = groupSummary(block, { activeFilters, byModel, allCount });
       rows.push(h12(
         "div",
         { key: (byModel ? "model:" : "head:") + key, className: "mvp_groupHead" },
@@ -7454,18 +7448,6 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           h12("span", { className: "mvp_groupName", title: name }, name),
           h12("span", { className: "mvp_groupCount", id: countId }, t(summary.key, summary.values)),
           draftHintId ? h12("span", { className: "mvp_groupCount", id: draftHintId }, t("group.draftPending")) : null
-        ),
-        h12(
-          "div",
-          { className: "mvp_groupActions", role: "group", "aria-label": name },
-          actions.map(({ key: actionKey, visible, routes }) => h12("button", {
-            key: actionKey,
-            type: "button",
-            className: "mvp_button mvp_button--quiet",
-            disabled,
-            "aria-describedby": countId,
-            onClick: (event) => startConfirm({ kind: "visibility", routes, visible, group: key, byModel, scope: name }, event)
-          }, t(actionKey, { count: routes.length })))
         )
       ));
       if (ownsEditor && !editedShown) rows.push(editor);
@@ -7535,17 +7517,29 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       onClick: () => {
         setMatchFold(null);
         action();
-        clientTrace("filters", "change", { status: key });
       }
     }, label2);
-    const actionButton = (label2, title, action, off) => h12("button", { type: "button", className: "mvp_button", disabled: off, title: t(title), onClick: action }, t(label2));
+    const bulkBlocked = disabled || !active2 || refreshing || state.pending || state.refreshing;
+    const bulkButton = (visible, routes) => h12("button", {
+      type: "button",
+      className: "mvp_button",
+      "aria-describedby": scopeId,
+      disabled: bulkBlocked || !routes.length,
+      onClick: (event) => startConfirm({
+        kind: "visibility",
+        visible,
+        routes,
+        filterKey,
+        visibilityEpoch: snapshot.epoch,
+        scope: t(activeFilters ? "page.scopeFiltered" : "page.scopeCatalog")
+      }, event)
+    }, t(visible ? "page.showAll" : "page.hideAll"));
     const banner = (text, warn = false) => h12("div", { className: "mvp_banner" + (warn ? " mvp_banner--warn" : ""), role: warn ? "alert" : "status" }, text);
     let confirmation = null;
     if (confirm?.kind === "visibility") {
-      const block = confirm.byModel === byModel && blocks.find((item) => item.key === confirm.group);
-      const current = confirm.group === void 0 ? hiddenMatches : (confirm.visible ? block?.hidden : block?.shown) ?? [];
+      const current = confirm.visible ? hiddenMatches : shownMatches;
       const currentIds = new Set(current.map((r) => overrideIdentity(r.provider, r.model)));
-      const changed = confirm.epoch !== state.epoch || confirm.visibilityInstance !== snapshot.instance || confirm.visibilityRevision !== snapshot.revision || currentIds.size !== confirm.routes.length || confirm.routes.some((r) => !currentIds.has(overrideIdentity(r.provider, r.model)));
+      const changed = confirm.epoch !== state.epoch || confirm.filterKey !== filterKey || confirm.visibilityEpoch !== snapshot.epoch || confirm.visibilityInstance !== snapshot.instance || confirm.visibilityRevision !== snapshot.revision || current.length !== confirm.routes.length || currentIds.size !== current.length || confirm.routes.some((r) => !currentIds.delete(overrideIdentity(r.provider, r.model)));
       const count = confirm.routes.length;
       confirmation = h12(SettingsConfirm, {
         title: t(confirm.visible ? "page.confirmEnable" : "page.confirmDisable", { count }),
@@ -7554,12 +7548,12 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         targetLabel: t("page.confirmTargets", { count }),
         confirmLabel: t(confirm.visible ? "page.doEnable" : "page.doDisable", { count }),
         cancelLabel: t("page.cancel"),
-        disabled,
+        disabled: bulkBlocked,
         changed: changed ? t("page.confirmChanged") : null,
         onCancel: cancelConfirm,
         onConfirm: () => {
-          if (disabled || changed) return;
-          changeVisibility(confirm.routes, confirm.visible);
+          if (bulkBlocked || changed || catalog.getSnapshot() !== state) return;
+          changeVisibility(current, confirm.visible);
           cancelConfirm();
         }
       });
@@ -7596,18 +7590,28 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           h12("h2", { className: "mvp_title" }, t("page.title")),
           h12("span", { className: "mvp_summary", role: loading ? "status" : void 0 }, total ? t("page.summary", { visible: total - hiddenCount, total }) : t(loading ? "page.loading" : "page.empty"))
         ),
+        h12(DirectoryHelp, { t })
+      ),
+      h12(
+        "section",
+        { className: "mvp_directoryUpdates", "aria-label": t("directory.update") },
         h12(
           "div",
-          { className: "mvp_headActions" },
-          h12(ModelCsvExport, { catalog, epoch: state.epoch, t }),
-          actionButton(refreshing ? "page.refreshing" : "page.refresh", "page.refreshTitle", () => runCatalogAction(false), busy || refreshing || reloading),
-          actionButton(reloading ? "page.reloading" : "page.reload", features.includes("reload") ? "page.reloadTitle" : "page.reloadUnavailable", () => runCatalogAction(true), busy || reloading || !features.includes("reload"))
-        )
-      ),
-      rankHint ? h12("div", { role: "status", className: "mvp_cardNote" }, rankHint) : null,
-      h12(
-        "div",
-        { className: "mvp_filters" },
+          { className: "mvp_directoryBar" },
+          h12("h3", { className: "mvp_cardTitle" }, t("directory.update")),
+          h12(
+            "div",
+            { className: "mvp_headActions" },
+            h12("button", {
+              type: "button",
+              className: "mvp_button",
+              disabled: busy || refreshing,
+              title: t("page.refreshTitle"),
+              onClick: refreshDirectory
+            }, t(refreshing ? "page.refreshing" : "page.refresh")),
+            h12(ModelCsvExport, { catalog, epoch: state.epoch, t })
+          )
+        ),
         h12(ProviderToolbar, {
           React: React13,
           t,
@@ -7617,8 +7621,18 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
           SettingsConfirm,
           onBusy: setSyncing,
           draft: editing?.dirty,
-          blocked: busy || !!confirm || refreshing || reloading || overrideState.pending || snapshot.pending
-        }),
+          blocked: busy || !!confirm || refreshing || overrideState.pending || snapshot.pending
+        })
+      ),
+      h12(
+        "section",
+        { className: "mvp_filters", "aria-label": t("directory.filters") },
+        h12(
+          "div",
+          { className: "mvp_directoryBar" },
+          h12("h3", { className: "mvp_cardTitle" }, t("directory.filters")),
+          h12("button", { type: "button", className: "mvp_button mvp_button--quiet", disabled: !activeFilters, onClick: resetFilters }, t("page.clearFilters"))
+        ),
         h12(
           "div",
           { className: "mvp_filterFields" },
@@ -7648,10 +7662,16 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
             ["all", "enabled", "disabled"].map((key) => h12("option", { key, value: key }, t("page.visibility." + key)))
           )
         ),
-        h12("div", { className: "mvp_filterGroup", role: "group", "aria-label": t("override.kind") }, options.map(([key, count]) => filterButton(key, t("page.filter." + key) + " " + count, filter === key, () => setFilter(key)))),
         h12(
           "div",
-          { className: "mvp_filterGroup" },
+          { className: "mvp_filterGroup", role: "group", "aria-label": t("override.kind") },
+          h12("span", { className: "mvp_filterLabel" }, t("override.kind")),
+          options.map(([key, count]) => filterButton(key, t("page.filter." + key) + " " + count, filter === key, () => setFilter(key)))
+        ),
+        h12(
+          "div",
+          { className: "mvp_filterGroup", role: "group", "aria-label": t("directory.traits") },
+          h12("span", { className: "mvp_filterLabel" }, t("directory.traits")),
           filterButton("favorites", t("order.only"), onlyFavorites, () => setOnlyFavorites(!onlyFavorites), t("order.rankHint")),
           filterButton("multimodal", t("page.capability.multimodal"), multimodalOnly, () => setMultimodalOnly(!multimodalOnly), t("page.capability.multimodalTitle")),
           filterButton("reasoning", t("page.capability.reasoning"), reasoningOnly, () => setReasoningOnly(!reasoningOnly), t("page.capability.reasoningTitle"))
@@ -7660,25 +7680,20 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
       h12(
         "div",
         { className: "mvp_listTools" },
-        activeFilters ? h12("span", { className: "mvp_summary", role: "status" }, t("page.matchCount", { count: matchCount })) : null,
-        activeFilters ? h12("button", { type: "button", className: "mvp_button mvp_button--quiet", onClick: resetFilters }, t("page.clearFilters")) : null,
         h12(
-          "button",
-          {
-            type: "button",
-            className: "mvp_button mvp_button--quiet",
-            disabled: disabled || !hiddenMatches.length,
-            onClick: (event) => startConfirm({ kind: "visibility", visible: true, routes: hiddenMatches, scope: t(activeFilters ? "page.scopeFiltered" : "page.scopeCatalog") }, event)
-          },
-          t(activeFilters ? "page.showMatches" : "page.showAll", { count: hiddenMatches.length })
+          "div",
+          { className: "mvp_bulkVisibility", role: "group", "aria-label": t("directory.visibility") },
+          h12("span", { className: "mvp_summary", id: scopeId, role: "status" }, t(activeFilters ? "page.matchCount" : "directory.allModels", { count: matchCount })),
+          bulkButton(true, hiddenMatches),
+          bulkButton(false, shownMatches)
         ),
         h12(
           "button",
           { type: "button", className: "mvp_button mvp_button--quiet", disabled: !blocks.length, onClick: () => fold(blocks, !anyCollapsed) },
           t(activeFilters ? anyCollapsed ? "page.expandMatches" : "page.collapseMatches" : anyCollapsed ? "page.expandGroups" : "page.collapseGroups")
-        ),
-        h12("details", { className: "mvp_details" }, h12("summary", null, t("page.listHelp")), h12("p", null, t("page.listHint")), h12("p", null, t("directory.filterHint")), h12("p", null, t("directory.rangeHint")))
+        )
       ),
+      rankHint ? h12("div", { role: "status", className: "mvp_cardNote" }, rankHint) : null,
       !hiddenWritable && !snapshot.refreshing && !snapshot.pending && snapshot.status !== "loading" && snapshot.status !== "idle" ? banner(t("page.visibilityReadOnly")) : null,
       failed.length ? banner(t("page.probeFailures", { names: failed.map((entry) => entry.name || entry.id).join(" · ") }), true) : null,
       state.source === "catalog" && state.detailsError ? banner(t("page.metaFallback")) : null,
@@ -7713,6 +7728,10 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
     const activeTools = view.active === "tools";
     const vis = useSource(visibilityStore);
     const [pickerError, setPickerError] = React13.useState(false);
+    const pickerGroups = React13.useMemo(() => {
+      if (!view.tools || !vis.value) return EMPTY2;
+      return makeProjection(vis.value, void 0, { decorate: false })({ groups: state.groups }).groups;
+    }, [view.tools, vis.value, state.groups]);
     const canReadNotes = featureEnabled(state, "subagent-descriptions") && (!featuresKnown || features.includes("subagentDescriptions"));
     const keepNotes = canReadNotes || Boolean(subagentDescriptions?.getSnapshot().snapshot);
     const showCommand = featureEnabled(state, "command-mode") && commandMode && (!featuresKnown || features.includes("commandMode"));
@@ -7740,12 +7759,13 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
             }
           }
         }),
-        pickerError ? h12("p", { key: "picker-error", role: "alert", className: "mvp_cardNote" }, t("page.visibilityFailed")) : null,
+        pickerError ? h12("p", { key: "picker-error", role: "alert", className: "mvp_cardNote" }, t("order.failed")) : !vis.refreshing && (vis.status === "error" || vis.status === "ready" && !vis.writable) ? h12("p", { key: "picker-readonly", role: "status", className: "mvp_cardNote" }, t("order.readOnly")) : null,
         featureEnabled(state, "capability-verifier") && h12(VerifyPanel, {
           key: "verify",
           active: activeTools,
           verify,
           catalog: state,
+          pickerGroups,
           t,
           observeVerify,
           canUse: featuresKnown && state.status === "ready" && supportsVerify,
@@ -7760,10 +7780,9 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         { key: "agent", className: "mvp_toolGroup" },
         h12("h3", { className: "mvp_toolHeading" }, t("features.group.agent-tools")),
         showCommand ? h12(CommandModeSettings, { key: "command", api: commandMode, t }) : null,
-        subagentDescriptions && keepNotes ? h12("div", { key: "notes", hidden: !canReadNotes }, h12(SubagentDescriptions, { api: subagentDescriptions, catalog: state, t })) : null,
+        subagentDescriptions && keepNotes ? h12("div", { key: "notes", hidden: !canReadNotes }, h12(SubagentDescriptions, { api: subagentDescriptions, catalog: state, visibility: vis, overrides, t })) : null,
         !canReadNotes && keepNotes ? h12("p", { className: "mvp_cardNote", role: "status" }, t("directory.notesUnavailable")) : null
-      ) : null,
-      h12(AboutPanel, { key: "about:" + state.epoch, t, features, active: activeTools })
+      ) : null
     ] : null);
     const sections = [["providers", "page.providers"], ["catalog", "page.title", directoryId], ["tools", "page.tools", toolsId], ["modules", "features.title", modulesId]];
     return h12(
@@ -7788,9 +7807,10 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
         h12(
           "section",
           { className: "mvp_modules", id: modulesId, "aria-label": t("features.title"), hidden: view.active !== "modules" },
-          view.modules && h12(FeatureOverview, { h: h12, t, React: React13, request, features: state.features })
+          view.modules && h12(FeatureOverview, { h: h12, t, React: React13, request, features: state.features, active: view.active === "modules" })
         )
-      )
+      ),
+      view.active === "providers" ? h12(ProviderFooter, { t }) : null
     );
   }
   return function HostModelVisibilitySection({ t }) {
@@ -7802,7 +7822,7 @@ function makeSection(visibilityStore, catalog, overrides, verify, subagentDescri
 // client-src/index.mjs
 var React14 = require("react");
 var h13 = React14.createElement;
-var inject = ["slots", "locale", "remote", "remote.session"];
+var inject = ["slots", "locale", "remote"];
 function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, {
     ...DICT,

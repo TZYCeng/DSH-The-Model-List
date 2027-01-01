@@ -48,7 +48,7 @@ function modelRow({ order, model, group, provider, folded = false, onFold, rowId
             h('span', { className: folded ? 'mvp_groupCount' : 'mvp_rowTitle' }, provider))
             : h('span', { className: 'mvp_rowTitle', title: label }, label),
           meta ? h('span', { className: 'mvp_rowMeta', title: meta }, meta) : null,
-          !shown ? h('span', { className: 'mvp_visibilityLabel' }, t('page.visibility.disabled')) : null,
+          !shown ? h('span', { className: 'mvp_visibilityLabel' }, t('row.hidden')) : null,
         ),
         !folded && h('div', { className: 'mvp_tags' }, tags.map((tag) => h('span', { key: tag.key, className: tagClassOf(tag), title: tag.title || undefined }, tag.label)),
           h('button', { type: 'button', className: 'mvp_factsButton', 'aria-label': t('row.factsNamed', { name: accessibleName }), 'aria-expanded': facts,

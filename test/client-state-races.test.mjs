@@ -184,17 +184,19 @@ test('composer hot attach and removal notify existing subscribers; session dispo
   const baseGet = existing.store.getSnapshot
   const baseSubscribe = existing.store.subscribe
   const seen = []
-  const record = () => seen.push(existing.store.getSnapshot().groups[0].models.map((model) => model.id))
+  const record = () => seen.push(existing.store.getSnapshot().groups.flatMap(group => group.models.map(model => model.id)))
   const unsubscribe = existing.store.subscribe(record)
   const originalResolver = (id) => id === 'future' ? future : existing
   const models = { directoryFor: originalResolver, live: { directories: { values: new Set([existing]) } } }
   const form = source({ value: { hidden: ['relay/hidden', 'relay/active'] } })
   let teardown
   installComposerFilter({ modelDirectories: models, effect: (run) => { teardown = run() } }, form)
-  assert.deepEqual(seen, [['active']], 'even an already mounted subscriber sees hot attach')
+  assert.deepEqual(seen, [[]], 'even an already mounted subscriber sees hot attach and removal of the active candidate')
+  assert.equal(existing.store.getSnapshot().current, selection)
   assert.equal(existing.store.subscribe, baseSubscribe)
   assert.equal(models.directoryFor('future'), future)
-  assert.equal(future.store.getSnapshot().groups[0].models.length, 1)
+  assert.deepEqual(future.store.getSnapshot().groups, [])
+  assert.equal(future.store.getSnapshot().current, selection)
   const rawFuture = future.store.getSnapshot
   future.dispose()
   assert.equal(future.disposed, true)
@@ -203,7 +205,7 @@ test('composer hot attach and removal notify existing subscribers; session dispo
   assert.equal(future.store.getSnapshot().groups[0].models.length, 2)
   form.set({ value: { hidden: [] } })
   form.set({ value: { hidden: ['relay/hidden'] } })
-  assert.deepEqual(seen, [['active'], ['hidden', 'active'], ['active']])
+  assert.deepEqual(seen, [[], ['hidden', 'active'], ['active']])
   teardown()
   assert.deepEqual(seen.at(-1), ['hidden', 'active'])
   assert.equal(existing.store.getSnapshot, baseGet)

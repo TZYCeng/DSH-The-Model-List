@@ -256,16 +256,31 @@ export function createCatalog(ctx, options) {
   const store = mirror({ name: 'catalog', initial, timeoutMs,
     read: async (signal, priority, stage) => {
       let native, early, finished = false
-      const fallback = () => native ??= Promise.resolve().then(async () => {
-        const response = await ctx.remote.session.modelCatalog()
+      const namespace = name => ctx.get ? ctx.get('remote:' + name) : ctx.remote?.[name]
+      const models = namespace('models')
+      const session = typeof models?.catalog === 'function' ? undefined : namespace('session')
+      const nativeCatalog = async () => {
+        let response
+        if (typeof models?.catalog === 'function') {
+          // The RPC is now a picker view. Prefer its unprojected management
+          // counterpart; only a previous Host does not have this endpoint.
+          try { return await request('/visibility/catalog', signal) }
+          catch (error) {
+            if (error.status !== 404 || signal.aborted) throw error
+            response = await models.catalog()
+          }
+        } else response = await session?.modelCatalog?.()
         if (response?.ok !== true) throw new Error(failureText(response?.error?.message ?? 'Catalog unavailable.'))
-        const value = response.value ?? {}
+        return response.value ?? {}
+      }
+      const fallback = () => native ??= Promise.resolve().then(async () => {
+        const value = await nativeCatalog()
         const groups = Array.isArray(value.groups) ? value.groups.map(group => ({ ...group,
           models: Array.isArray(group.models) ? group.models.map(model => model.reasoning?.efforts?.length
             ? { ...model, requestReasoning: model.reasoning } : model) : [] })) : []
         return { groups, failures: Array.isArray(value.failures) ? value.failures : [], features: normalizeFeatureManifest(value.features), source: 'catalog' }
       })
-      if (!priority && typeof ctx.remote?.session?.modelCatalog === 'function' && !store.getSnapshot().groups.length) {
+      if (!priority && (typeof models?.catalog === 'function' || typeof session?.modelCatalog === 'function') && !store.getSnapshot().groups.length) {
         early = setTimeout(() => {
           if (!signal.aborted && !finished) void fallback().then(next => {
             if (!finished && !signal.aborted && next.groups.length) stage(next)

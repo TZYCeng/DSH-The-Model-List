@@ -1,5 +1,6 @@
 import { overrideIdentity } from './catalog-store.mjs'
 import { useSource } from './hooks.mjs'
+import { makeProjection } from './selector-models.mjs'
 
 const React = require('react')
 const h = React.createElement
@@ -155,26 +156,32 @@ function availableModels(groups, selected, query) {
   return results
 }
 
-export function SubagentDescriptions({ api, catalog, t }) {
+export function SubagentDescriptions({ api, catalog, visibility, overrides, t }) {
   const state = useSource(api)
   const { snapshot } = state
-  const [open, setOpen] = React.useState(false)
-  const [expanded, setExpanded] = React.useState(false)
   const [search, setSearch] = React.useState(null)
   const [local, setLocal] = React.useState(null)
   const [feedback, setFeedback] = React.useState(null)
-  const shareId = React.useId(), promptId = React.useId(), listId = React.useId(), pickerId = React.useId()
+  const shareId = React.useId(), promptId = React.useId(), titleId = React.useId(), pickerId = React.useId()
   const addButton = React.useRef(null)
   const identity = { epoch: state.epoch, instance: snapshot?.instance }
   const draft = belongs(local, state) ? local : null
   const { selected, retained, conflicts, patch } = project(snapshot, draft)
   const locked = state.status !== 'ready' || state.pending || state.refreshing || !snapshot?.writable
-  const canAdd = !locked && snapshot.nativeWritable && catalog?.groups && (catalog.epoch === undefined || catalog.epoch === state.epoch)
+  const canAdd = !locked && snapshot.nativeWritable && Array.isArray(catalog?.groups) &&
+    (catalog.epoch === undefined || catalog.epoch === state.epoch) && (!visibility || Boolean(visibility.value))
   const picking = belongs(search, state) && Boolean(canAdd)
+  // Native fallback rows may lack a kind. Subscribe only while this picker needs the manual kinds.
+  const kinds = picking && catalog.source === 'catalog' && visibility?.value?.preferences?.takeover !== false ? overrides : null
+  const subscribeKinds = React.useCallback(fn => kinds?.subscribe(fn, { selector: true }) ?? (() => {}), [kinds])
+  const entries = React.useSyncExternalStore(subscribeKinds, () => kinds?.getSnapshot().entries)
+  // Project new choices only, without a chat's current/default exceptions. Hidden saved rows stay editable.
+  const choices = React.useMemo(() => picking ? makeProjection(visibility?.value, entries)({ groups: catalog.groups }).groups : null,
+    [picking, visibility?.value, entries, catalog?.groups])
   const dirty = Object.keys(patch).length > 0
   const both = (patch.add || patch.remove) && (patch.edits || patch.enabled !== undefined || patch.injectIntoPrompt !== undefined)
   const flags = snapshot?.nativeAvailable
-    ? [t(snapshot.nativeEnabled ? 'subagent.nativeOn' : 'subagent.nativeOff'), t('subagent.models', { count: selected.size })]
+    ? [t(snapshot.nativeEnabled ? 'subagent.nativeOn' : 'subagent.nativeOff')]
     : snapshot ? [t('subagent.nativeUnavailable')] : []
   if (dirty || conflicts.size) flags.push(t('subagent.dirty'))
   const notice = belongs(feedback, state) ? feedback.key : null
@@ -242,7 +249,7 @@ export function SubagentDescriptions({ api, catalog, t }) {
   }
   const closeSearch = () => { setSearch(null); addButton.current?.focus() }
   const picker = () => {
-    const options = availableModels(catalog.groups, selected, search.query)
+    const options = availableModels(choices, selected, search.query)
     return h('div', { id: pickerId, className: 'mvp_sad_picker', onKeyDown: event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSearch() }
     } },
@@ -252,12 +259,12 @@ export function SubagentDescriptions({ api, catalog, t }) {
     options.size ? h('div', { className: 'mvp_sad_candidates' }, [...options].map(([key, route]) =>
       h('button', { key, type: 'button', className: 'mvp_button mvp_button--quiet', disabled: conflicts.has(key),
         'aria-label': t('subagent.addNamed', route), onClick: () => {
-          edit(route, true, draft?.rows.get(key)?.description); setExpanded(true); closeSearch()
+          edit(route, true, draft?.rows.get(key)?.description); closeSearch()
         } }, h('span', null, route.model), h('small', null, route.provider))))
       : h('p', { className: 'mvp_sad_status', role: 'status' }, t('subagent.noMatches')))
   }
-  const modelList = () => h('div', { id: listId, hidden: !expanded },
-    selected.size ? h('div', { className: 'mvp_sad_models' }, [...selected].map(([key, row]) => {
+  const modelList = () => selected.size
+    ? h('div', { className: 'mvp_sad_models' }, [...selected].map(([key, row]) => {
       const { provider, model, description } = row
       const conflicted = conflicts.has(key)
       const removeLabel = t('subagent.removeModel', { provider, model })
@@ -268,13 +275,13 @@ export function SubagentDescriptions({ api, catalog, t }) {
           'aria-invalid': conflicted || undefined, value: description, onChange: event => edit(row, true, event.currentTarget.value) }),
         snapshot.nativeWritable ? h('button', { type: 'button', className: 'mvp_button mvp_button--quiet mvp_sad_remove',
           title: removeLabel, 'aria-label': removeLabel, disabled: locked || conflicted, onClick: () => edit(row, false) }, '×') : null)
-    })) : canAdd ? h('p', { className: 'mvp_sad_status' }, t('subagent.empty')) : null)
+    })) : canAdd ? h('p', { className: 'mvp_sad_status' }, t('subagent.empty')) : null
 
-  return h('details', { className: 'mvp_card', open, onToggle: event => setOpen(event.currentTarget.open) },
-    h('summary', { className: 'mvp_sad_head' },
-      h('strong', null, t('subagent.title')),
+  return h('section', { className: 'mvp_card', 'aria-labelledby': titleId },
+    h('div', { className: 'mvp_sad_head' },
+      h('strong', { className: 'mvp_cardTitle', id: titleId }, t('subagent.title')),
       flags.length ? h('span', { className: 'mvp_sad_status' }, flags.join(' · ')) : null),
-    open ? h('div', { className: 'mvp_sad_body' },
+    h('div', { className: 'mvp_sad_body' },
       !snapshot && state.status !== 'error' ? h('p', { className: 'mvp_sad_status', role: 'status' }, t('subagent.loading')) : null,
       snapshot ? deliverySwitch(shareId, 'subagent.sharing', 'subagent.shareHelp', 'enabled') : null,
       typeof snapshot?.injectIntoPrompt === 'boolean'
@@ -285,8 +292,7 @@ export function SubagentDescriptions({ api, catalog, t }) {
           : !snapshot.nativeEnabled ? 'subagent.nativeSetup' : selected.size ? 'subagent.sessionScope' : 'subagent.clearLast')) : null,
       snapshot && !snapshot.writable ? h('p', { className: 'mvp_sad_status' }, t('subagent.readOnly')) : null,
       snapshot?.nativeAvailable ? h('div', { className: 'mvp_sad_select' },
-        h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', 'aria-expanded': expanded,
-          'aria-controls': listId, onClick: () => setExpanded(!expanded) }, t('subagent.models', { count: selected.size })),
+        h('span', null, t('subagent.models', { count: selected.size })),
         snapshot.nativeWritable ? h('button', { type: 'button', className: 'mvp_button', disabled: !canAdd, ref: addButton,
           'aria-label': t('subagent.add'), title: t('subagent.add'), 'aria-expanded': picking, 'aria-controls': picking ? pickerId : undefined,
           onClick: () => setSearch(picking ? null : { ...identity, query: '' }) }, '+') : null) : null,
@@ -315,5 +321,5 @@ export function SubagentDescriptions({ api, catalog, t }) {
         draft ? h('button', { type: 'button', className: 'mvp_button mvp_button--quiet', disabled: state.pending,
           onClick: () => { setLocal(null); setFeedback(null); setSearch(null) } }, t('subagent.discard')) : null,
         state.pending || notice ? h('span', { className: 'mvp_sad_status', role: notice && notice !== 'subagent.saved' ? 'alert' : 'status' },
-          t(state.pending ? 'subagent.saving' : notice)) : null) : null) : null)
+          t(state.pending ? 'subagent.saving' : notice)) : null) : null))
 }

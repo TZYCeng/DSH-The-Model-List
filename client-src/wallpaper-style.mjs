@@ -38,8 +38,7 @@ export const WALLPAPER_MODELS_CSS = `
   :scope > ul > li,
   :scope > ul + div > div:has(> div),
   :scope > ${AUXILIARY_CARD},
-  .mvp_page .mvp_card,
-  .mvp_page .mvp_support.mvp_supportAbout {
+  .mvp_page .mvp_card {
     border: 1px solid var(--mvp-we-edge);
     border-radius: 12px;
     box-shadow: inset 0 1px 0 var(--mvp-we-rim);
@@ -100,18 +99,6 @@ export const WALLPAPER_MODELS_CSS = `
     background-color: var(--mvp-we-inset);
     border-block-end: 0;
     border-radius: 8px;
-  }
-
-  :scope > ${AUXILIARY_CARD} > div:first-child > h3::before,
-  .mvp_page :is(.mvp_title, .mvp_cardTitle, .mvp_checkerTitle, .mvp_sad_head > strong)::before {
-    content: "";
-    display: inline-block;
-    inline-size: 3px;
-    block-size: .85em;
-    margin-inline-end: 7px;
-    border-radius: 999px;
-    background-color: var(--mvp-we-accent);
-    vertical-align: -.05em;
   }
 
   .mvp_page :is(.mvp_editor, .mvp_facts) {

@@ -9,8 +9,12 @@ export const CHECKER_CSS = `
 :is(.mvp_checker,.mvp_editor) .mvp_chips{gap:6px}
 .mvp_checker :is(.mvp_checkerNote,.mvp_applyHint,.mvp_checkerProgressText,.mvp_checkerSummary,.mvp_checkerDetails,.mvp_checkerHint,.mvp_sourceList,.mvp_errorList,.mvp_sourcesTitle,.mvp_checkerErrorsTitle),.mvp_editor :is(.mvp_editorNote,.mvp_editorError,.mvp_rowMeta){font-size:12px;line-height:18px}
 .mvp_checker :is(.mvp_checkerNote:not(.mvp_checkerNote--warn):not(.mvp_checkerOptionNote),.mvp_applyHint,.mvp_sourcesTitle),.mvp_editor .mvp_editorNote{color:var(--dsw-alias-label-secondary)}
-.mvp_checker .mvp_checkerHead{font-size:13px;line-height:20px;padding:10px 12px}
-.mvp_checker .mvp_checkerTitle{font-weight:600;max-width:100%}
+.mvp_checker .mvp_checkerTitle{display:block;padding:10px 12px 0;font-weight:600}
+.mvp_checker .mvp_checkerBar{flex-wrap:wrap;row-gap:0}
+.mvp_checkerBar .mvp_button{margin-inline-start:auto}
+.mvp_checker .mvp_checkerHead{flex:1 1 12rem;align-items:center;font-size:13px;line-height:20px;padding:6px 12px 8px;overflow-wrap:anywhere}
+.mvp_checkerHead .mvp_checkerSummary{flex:1 1 min(7rem,calc(100% - 20px))}
+.mvp_checkerHead .mvp_badge{box-sizing:border-box;max-inline-size:100%}
 .mvp_checker .mvp_checkerBody{padding:12px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
 .mvp_checkerBody > :is(.mvp_checkerHint,.mvp_checkerModes,.mvp_checkerProgress,.mvp_checkerNotice,.mvp_checkerDetails,.mvp_sources,.mvp_checkerErrors){margin:0}
 .mvp_checkerBody .mvp_checkerForm,.mvp_checkerBody .mvp_checkerAdvanced{gap:8px 16px;align-items:center}
@@ -77,6 +81,7 @@ export const CHECKER_CSS = `
 .mvp_editorFooter .mvp_editorActions{margin-inline-start:auto}
 .mvp_editor .mvp_editorNote{margin:0}
 @container mvp-catalog (max-width:420px){
+  .mvp_checker .mvp_checkerTitle,.mvp_checker .mvp_checkerHead,.mvp_card.mvp_checker--unavailable{padding-inline:9px}
   .mvp_editor:not([hidden]),.mvp_checker .mvp_checkerBody,.mvp_bulkSection{padding:10px}
   .mvp_checkerForm .mvp_field{flex-basis:100%}
   .mvp_checkerLaunch .mvp_button{flex:1 1 100%}
